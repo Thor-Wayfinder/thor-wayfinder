@@ -39,13 +39,18 @@ object DeckSettings {
     /** 1.3 (GitHub #26): the PC keys in their Simple layout ([PC_SIMPLE]). */
     var simpleKeys by mutableStateOf(false)
         private set
-    /** 1.3 (GitHub #36): the trackpad sends finger touches (a pointer on the game's screen), not a mouse. */
+    /** 1.3 (GitHub #36): the trackpad sends finger touches (a pointer on the game's screen), not a mouse.
+     *  1.5-beta3 (F14): the mode the deck works in: the stored one ([storedTouch], [storedDirect]) unless it is hidden, then
+     *  the next shown one ([DeckShown.effective]); with nothing hidden, exactly the stored values (as before). */
     var touchMode by mutableStateOf(false)
         private set
     /** 1.4 (GitHub #65): Touch mode as Direct — the pad maps onto the game's screen, one finger touches / swipes there. */
     var directTouch by mutableStateOf(false)
         private set
-    fun chooseDirect(on: Boolean) { directTouch = on; prefs.edit().putBoolean("direct_touch", on).apply() }
+    /** 1.5-beta3 (F14): what `touch_mode` / `direct_touch` hold (never rewritten by hiding a mode). */
+    private var storedTouch = false
+    private var storedDirect = false
+    fun chooseDirect(on: Boolean) { storedDirect = on; prefs.edit().putBoolean("direct_touch", on).apply(); applyModes() }
     /** Build 18 (GitHub #65): Direct shows the pointer on the game's screen; off = touches only, nothing drawn over the game. */
     var directPointer by mutableStateOf(true)
         private set
@@ -57,13 +62,62 @@ object DeckSettings {
     fun choosePointerSpeed(s: Int) { pointerSpeed = PointerSpeed.clamp(s); prefs.edit().putInt("pointer_speed", pointerSpeed).apply() }
     private val perApp = HashMap<String, String>()
 
+    /** 1.5-beta3 (F14, GitHub #65): the pads hidden from the deck's tabs and the trackpad modes left out of its mode tab
+     *  ([DeckShown]; new keys `pads_hidden`, `modes_hidden`: absent = all shown, as before). */
+    var hiddenPads by mutableStateOf(emptySet<String>())
+        private set
+    var hiddenModes by mutableStateOf(emptySet<String>())
+        private set
+
+    /** A press on [id]'s tile (Keyboard › Which pads show): hidden or shown again; false = refused (the last pad shown). */
+    fun togglePadShown(id: String): Boolean {
+        if (DeckShown.shows(id, hiddenPads) && !DeckShown.canHide(id, hiddenPads)) return false
+        hiddenPads = DeckShown.togglePad(id, hiddenPads)
+        write(DeckShown.KEY_PADS, DeckShown.formatPads(hiddenPads))
+        return true
+    }
+
+    /** A press on [m]'s tile; false = refused (the last mode shown). The stored mode is kept: hidden, the next shown works. */
+    fun toggleModeShown(m: DeckShown.Mode): Boolean {
+        if (m in DeckShown.shownModes(hiddenModes) && !DeckShown.canHideMode(m, hiddenModes)) return false
+        hiddenModes = DeckShown.toggleMode(m, hiddenModes)
+        write(DeckShown.KEY_MODES, DeckShown.formatModes(hiddenModes))
+        applyModes()
+        return true
+    }
+
+    /** "" removes the key: nothing hidden reads as today's deck. */
+    private fun write(key: String, value: String) {
+        if (!::prefs.isInitialized) return
+        prefs.edit().apply { if (value.isEmpty()) remove(key) else putString(key, value) }.apply()
+    }
+
+    /** The mode tab's press ([DeckShown.next]): both stored values written, as the cycle always set them. */
+    fun chooseMode(m: DeckShown.Mode) {
+        storedTouch = m != DeckShown.Mode.MOUSE; storedDirect = m == DeckShown.Mode.DIRECT
+        prefs.edit().putBoolean("touch_mode", storedTouch).putBoolean("direct_touch", storedDirect).apply()
+        applyModes()
+    }
+
+    /** [touchMode] / [directTouch] from the stored mode and the hidden ones. */
+    private fun applyModes() {
+        val stored = DeckShown.modeOf(storedTouch, storedDirect)
+        val m = DeckShown.effective(stored, hiddenModes)
+        if (m == stored) { touchMode = storedTouch; directTouch = storedDirect }
+        else { touchMode = m != DeckShown.Mode.MOUSE; directTouch = m == DeckShown.Mode.DIRECT }
+    }
+
     fun init(ctx: Context) {
         if (::prefs.isInitialized) return
         prefs = ctx.applicationContext.getSharedPreferences("thor_deck", Context.MODE_PRIVATE)
         autoPick = prefs.getBoolean("auto_pick", true)
         simpleKeys = prefs.getBoolean("simple_keys", false)
-        touchMode = prefs.getBoolean("touch_mode", false)
-        directTouch = prefs.getBoolean("direct_touch", false)
+        storedTouch = prefs.getBoolean("touch_mode", false)
+        storedDirect = prefs.getBoolean("direct_touch", false)
+        // 1.5-beta3 (F14): new keys, absent = nothing hidden
+        hiddenPads = DeckShown.parse(runCatching { prefs.getString(DeckShown.KEY_PADS, null) }.getOrNull())
+        hiddenModes = DeckShown.parse(runCatching { prefs.getString(DeckShown.KEY_MODES, null) }.getOrNull())
+        applyModes()
         directPointer = prefs.getBoolean("direct_pointer", true)
         pointerSpeed = PointerSpeed.clamp(runCatching { prefs.getInt("pointer_speed", PointerSpeed.DEFAULT) }.getOrDefault(PointerSpeed.DEFAULT))
         lastPad = prefs.getString("last_pad", PAD_PC) ?: PAD_PC
@@ -77,8 +131,12 @@ object DeckSettings {
         }.getOrDefault(emptyList())
     }
 
-    /** The pad to open for [pkg]. */
-    fun padFor(ctx: Context, pkg: String?): String {
+    /** The pad to open for [pkg]. 1.5-beta3 (F14): a shown one ([DeckShown.open]): an app whose pad is hidden opens on the
+     *  last pad used, or the first shown; its own pad is remembered for when it shows again. */
+    fun padFor(ctx: Context, pkg: String?): String = DeckShown.open(wanted(ctx, pkg), lastPad, hiddenPads)
+
+    /** The pad [pkg] would open on with every pad shown (as before F14). */
+    private fun wanted(ctx: Context, pkg: String?): String {
         if (!autoPick) return lastPad
         pkg?.let { perApp[it] }?.let { return it }
         val category = pkg?.let { runCatching { ctx.packageManager.getApplicationInfo(it, 0).category }.getOrNull() }
@@ -96,7 +154,7 @@ object DeckSettings {
     fun setAutoPickOn(on: Boolean) { autoPick = on; prefs.edit().putBoolean("auto_pick", on).apply() }
 
     fun chooseSimpleKeys(on: Boolean) { simpleKeys = on; prefs.edit().putBoolean("simple_keys", on).apply() }
-    fun chooseTouchMode(on: Boolean) { touchMode = on; prefs.edit().putBoolean("touch_mode", on).apply() }
+    fun chooseTouchMode(on: Boolean) { storedTouch = on; prefs.edit().putBoolean("touch_mode", on).apply(); applyModes() }
 
     fun setCustomKeys(keys: List<CustomKey>) {
         custom = keys

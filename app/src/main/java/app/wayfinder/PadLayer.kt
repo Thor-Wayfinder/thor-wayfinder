@@ -648,7 +648,7 @@ object PadLayer {
             val (path, name) = resolveOriginal(adopt) ?: run {
                 // repair: a node that could not be put back and no other AYN pad: no Thor controller until a restart — said
                 // once (it was a silent loop)
-                if (PadPark.failed && !restoreFailSaid) { restoreFailSaid = true; status("error park-restore: AYN's controller could not be put back, restart the Thor") }
+                if (PadPark.failed && !restoreFailSaid) { restoreFailSaid = true; status("error park-restore: AYN's controller could not be restored, restart the Thor") }
                 Thread.sleep(1000); null } ?: continue
             val exe = trustedBinary() ?: run { status("error binary-not-trusted: $untrustedWhy"); wanted = false; null } ?: break
             // The number the copy should end up with: the lowest one no OTHER pad holds (AYN's

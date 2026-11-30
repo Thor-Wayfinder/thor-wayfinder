@@ -31,6 +31,11 @@
 //                                             for Wayfinder's shortcuts; keys as PRINTED codes (b18l review:
 //                                             never the release of a button held before the gate opened —
 //                                             the copy let it go then)
+//                                             1.5-beta3 D-10: also L2 / R2 / a stick a combo's game-button
+//                                             modifier holds back while it is held (profile "cm" tokens), and
+//                                             a stick's position as its hold-back begins (fx/wfmap.h wf_chord_said)
+//                                             1.5-beta3 O-TRA2: also a press in the report that opens the gate, written
+//                                             before Home's line (fx/wfmap.h wf_take_fresh): said at Home's press
 //                         "X <code> <1|0>"    a button mapped to a keyboard key / action
 //                                             (printed code; 0x220..0x223 = a D-pad direction): Wayfinder performs it
 //                         "T <0|1> <x> <y>"   1.3: a stick that is Wayfinder's (0 left, 1 right): its
@@ -511,6 +516,7 @@ static const wf_state *resync_state(int fd) {
     init_state(fd, was);                          // b18n: the held keys in the order they went down
     memcpy(S.latch, latch, sizeof latch); memcpy(S.vkey, vkey, sizeof vkey);
     S.gyro_stick = gs; S.gyro_x = gx; S.gyro_y = gy;
+    wf_chord_follow(&S);                          // 1.5-beta3 D-10 review: a toggle modifier's latch, kept, holds again
     return was;
 }
 
@@ -542,6 +548,14 @@ static void shift_tap_say(void) {
     for (int i = 0; i < n; i++) out("X %d %d", c[i], v[i]);
 }
 
+/* 1.5-beta3 D-10: a stick the combos' hold just started to hold back, said where it is ("J 3 <axis> <value>", both axes:
+   fx/wfmap.h [wf_chord_said]) — the app's gated flicks start from there. After each event and in every emit (a profile, a
+   state made again). */
+static void chord_say(void) {
+    int c[4], v[4], n = wf_chord_said(&S, c, v);
+    for (int i = 0; i < n; i++) out("J %d %d %d", EV_ABS, c[i], v[i]);
+}
+
 /** 1.5-beta2 (gv2 F3, h_diag B): the UHID copy's settle frame (fx/wfuhid.h [wfu_settle]), on its own node (a UHID report
  *  can't carry an MSC_SCAN that changes nothing). Nobody grabs the copy, so every reader gets it. The node not open: the
  *  last report again, as in the t6 fix (it clears a kept time, it can't show a hidden SYN_DROPPED). */
@@ -565,6 +579,8 @@ static void emit(void) {
     S.now_ms = now_us() / 1000;
     turbo_say();
     shift_tap_say();
+    chord_say();                                  // 1.5-beta3 D-10
+    wf_fresh_sent(&S);                            // 1.5-beta3 O-TRA2: a frame went: what it pressed is the copy's now
     if (hfd >= 0) {                               // the UHID copy: whole reports, each when it changes something
         S.now_ms = now_us() / 1000;
         wf_out n; wf_compute(&S, &M, &n);
@@ -835,7 +851,15 @@ static void engine_event(int type, int code, int value) {
     int p;
     if (type == EV_KEY) S.now_ms = now_us() / 1000;   // before: the shift tap is timed from it
     int hat_old = type == EV_ABS && (code == WF_HX || code == WF_HY) ? S.abs[code] : 0;
-    if (wf_event(&S, type, code, value, &p)) out("J %d %d %d", type, p, value);
+    // 1.5-beta3 D-10 review: a trigger the combos' hold took is said as the copy's trigger it is (fx/wfmap.h [wf_echo_code])
+    if (wf_event(&S, type, code, value, &p)) out("J %d %d %d", type, wf_echo_code(&S, p), value);
+    {   // 1.5-beta3 O-TRA2: Home (Back, the shift button) opened the gate: what this report pressed before its line is
+        // pressed under it, as if its line came after (X then Home in one report: Home + X, X never lost)
+        int ft[WF_NK + WF_NA], fc[WF_NK + WF_NA], fv[WF_NK + WF_NA];
+        int fn = wf_take_fresh(&S, &M, ft, fc, fv, WF_NK + WF_NA);
+        for (int i = 0; i < fn; i++) out("J %d %d %d", ft[i], fc[i], fv[i]);
+    }
+    chord_say();                                  // 1.5-beta3 D-10: a modifier just went down: where the held-back stick is
     if (type == EV_KEY && wf_ext_event(&S, &M, p, value)) out("X %d %d", p, value);
     if (type == EV_ABS && (code == WF_HX || code == WF_HY)) {   // 1.3: D-pad directions Wayfinder plays
         int dc[4], dv[4], dn = wf_dir_ext(&S, &M, code, hat_old, value, dc, dv);

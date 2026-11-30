@@ -248,6 +248,26 @@ internal object ExtRules {
         return AwayOrder(rest.subList(0, after) + moved + rest.subList(after, rest.size), moved.toSet())
     }
 
+    // ── 1.5-beta3 b3zb (T16, 2026-11-29): how long an away controller keeps its place ──
+
+    /** thor_extpads' "Keep a player's place" ([KeepPlace.pref]; absent = [KeepPlace.MINUTES], the default). */
+    const val KEEP_AWAY = "keep_away"
+    /** The choice as apply()'s line, sent always (as "E combine"): a helper that outlived the app learns the default too. */
+    fun keepLine(k: KeepPlace): String = "E keep ${k.wire}"
+    /**
+     * The helper (ExtPads dropAway): whether a controller away for [awayMs] gives up its kept pad, and so its player place,
+     * now. [KeepPlace.MINUTES]: after [idleMs] ([ExtPads.IDLE_MS], a debug build's `debug.wayfinder.extidle`), as before.
+     * [KeepPlace.GAME]: once the game it was playing when it went is no longer running ([gameRuns] false; no game then, or
+     * one that is gone: at once), and after [gameMaxMs] ([ExtPads.GAME_KEEP_MS]) whatever the game seems to do: a game whose
+     * app looks alive for ever (a background service, an unreadable /proc) never keeps it for ever. [KeepPlace.NONE]: at once. The caller leaves out a controller coming back right now (its
+     * kept pad being taken again), so a quick reconnect is never cut in the middle.
+     */
+    fun awayGoes(keep: KeepPlace, awayMs: Long, idleMs: Long, gameRuns: Boolean, gameMaxMs: Long = ExtPads.GAME_KEEP_MS): Boolean = when (keep) {
+        KeepPlace.MINUTES -> awayMs > idleMs
+        KeepPlace.GAME -> !gameRuns || awayMs > gameMaxMs
+        KeepPlace.NONE -> true
+    }
+
     // ── C3: the list stays as games had it ──
 
     /** [readers] = Android ids (InputDevice ids, the order Eden walks) along the order games keep (controller numbers):
@@ -526,4 +546,26 @@ internal object ExtRules {
         if (!k.startsWith("pface_") || v !is String) return@mapNotNull null
         FaceChoice.ofStore(v).takeIf { it != FaceChoice.AUTO }?.let { "${k.removePrefix("pface_")}=${it.wire}" }
     }.take(64).joinToString(",")).trimEnd()
+}
+
+/**
+ * 1.5-beta3 b3zb (T16, 2026-11-29): "Keep a player's place" (Controller › Settings for every controller), how long a
+ * controller that goes away (turned off, out of battery or out of range) keeps its player place, its pad kept at rest (C4).
+ * One rule on both sides ([ExtRules.awayGoes]): the app stores it ([pref] in thor_extpads' [ExtRules.KEEP_AWAY], null =
+ * absent) and tells the helper ([wire], "E keep"). Its order is the card's choices' ([CtlWords.KEEP_CHOICES]).
+ */
+enum class KeepPlace(val wire: String, val pref: String?) {
+    /** [ExtPads.IDLE_MS] (30 minutes), the default: as before b3zb. */
+    MINUTES("m", null),
+    /** While the game it was playing when it went is still running (the last game that had the controllers), and
+     *  [ExtPads.GAME_KEEP_MS] at most. */
+    GAME("g", "game"),
+    /** Not kept: it goes on the helper's next pass, and gets a new place when it comes back. */
+    NONE("n", "none");
+
+    companion object {
+        fun ofWire(w: String?): KeepPlace? = values().firstOrNull { it.wire == w }
+        /** A stored value; anything else (absent, a later build's, a bad backup's) is the default. */
+        fun ofPref(p: String?): KeepPlace = values().firstOrNull { it.pref != null && it.pref == p } ?: MINUTES
+    }
 }

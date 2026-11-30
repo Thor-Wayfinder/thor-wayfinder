@@ -25,6 +25,8 @@ object HeadphoneEq {
 
     /** The ten bands' centres (Hz). */
     val FREQS = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+    /** 1.5-beta3 step H1: how far a band goes up or down (dB; the curve and the help text read it). */
+    const val RANGE_DB = 12f
     /** The choices, in order; "Custom" is the user's own ten bands. */
     val PRESETS: List<Pair<String, List<Float>?>> = listOf(
         "Off" to null,
@@ -51,7 +53,7 @@ object HeadphoneEq {
 
     fun preset(o: Out): Int = if (!::app.isInitialized) 0 else prefs.getInt("hpeq_${o.name}", 0).coerceIn(0, PRESETS.size - 1)
     fun custom(o: Out): List<Float> = prefs.getString("hpeq_${o.name}_custom", null)?.split(',')
-        ?.mapNotNull { it.toFloatOrNull()?.coerceIn(-12f, 12f) }?.takeIf { it.size == FREQS.size } ?: List(FREQS.size) { 0f }
+        ?.mapNotNull { it.toFloatOrNull()?.coerceIn(-RANGE_DB, RANGE_DB) }?.takeIf { it.size == FREQS.size } ?: List(FREQS.size) { 0f }
     fun gains(o: Out): List<Float>? = if (preset(o) == CUSTOM) custom(o) else PRESETS[preset(o)].second
 
     fun choose(o: Out, i: Int) {
@@ -62,7 +64,7 @@ object HeadphoneEq {
     /** One point moved: the curve shown (a preset, or flat when Off) becomes the Custom one, with that change. */
     fun edit(o: Out, band: Int, db: Float) {
         val base = gains(o) ?: List(FREQS.size) { 0f }
-        saveCustom(o, base.toMutableList().apply { this[band] = db.coerceIn(-12f, 12f) })
+        saveCustom(o, base.toMutableList().apply { this[band] = db.coerceIn(-RANGE_DB, RANGE_DB) })
         prefs.edit().putInt("hpeq_${o.name}", CUSTOM).apply(); changed()
     }
     private fun saveCustom(o: Out, g: List<Float>) = prefs.edit().putString("hpeq_${o.name}_custom", g.joinToString(",")).apply()

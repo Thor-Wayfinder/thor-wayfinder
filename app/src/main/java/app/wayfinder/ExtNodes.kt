@@ -151,7 +151,7 @@ internal object ExtNodes {
         // …and whatever of that controller Android still has off (merged with a switched-off device) on again
         runCatching { enableControllers(hids) }
         persist()
-        if (failed.isNotEmpty()) noUnlink("a node could not be put back")
+        if (failed.isNotEmpty()) noUnlink("a node could not be restored")
         return failed
     }
 

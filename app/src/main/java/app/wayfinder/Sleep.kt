@@ -67,7 +67,7 @@ object SleepSettings {
     val jamesDsp get() = b("jamesdsp", false)
     val syncthing get() = b("syncthing", true)
     /** Seconds after screen-off before acting. */
-    val graceSec get() = i("grace", 10)
+    val graceSec get() = i("grace", GRACE_DEFAULT)
     /** Only below/above: 0 = no battery condition; else only when battery ≤ this %. */
     val maxBattery get() = i("max_battery", 0)
     val notCharging get() = b("not_charging", false)
@@ -77,12 +77,18 @@ object SleepSettings {
     val toHour get() = i("to_hour", 7)
     val lidProtection get() = b("lid", otherSleepApp == null)
     val pauseOnLid get() = b("lid_pause", true)
+    /** 1.5-beta3 (GitHub D#149): a lid close that comes with the charger is a magnetic cable's magnet ([LidMagnet]). Off by default. */
+    val lidMagnet get() = b("lid_magnet", false)
+    /** 1.5-beta3 (GitHub D#149): the engine follows [lidMagnet] (the card's switch, or a restore that clears the file). */
+    fun listen(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) { prefs.registerOnSharedPreferenceChangeListener(l) }
     val sleepOnDisplayGone get() = b("display_gone", false)
     // 1.5-beta2 (big test t2): "Lid closed: Direct power off" (Q3) is removed before release: AYN's own
     // settings app already charges the battery whenever the screen sleeps. A test build's
     // "lid_direct" key may stay in thor_sleep (and in its backups): nothing reads it, restoring it changes nothing.
 
     val GRACE_OPTIONS = listOf(0, 5, 10, 60, 300, 600, 1800)
+    /** 1.5-beta3 step H1: the wait before the sleep actions at first (s; the help text reads it). */
+    const val GRACE_DEFAULT = 10
     fun graceLabel(s: Int) = when { s == 0 -> "Now"; s < 60 -> "$s s"; else -> "${s / 60} min" }
 }
 
@@ -96,19 +102,47 @@ data class SleepSession(val end: Long, val durMs: Long, val pctDrop: Float, val 
     }
 }
 
+/** 1.5-beta3 (D-15, GSL-094): JamesDSP's two apps — the Sleep card shows for either, and the engine acts on the ones of them
+ *  installed and running (it acted only on `james.dsp`: with the rootless one nothing turned off). Pure (SleepJamesDspTest). */
+object SleepRules {
+    /** JamesDSP (root) and Rootless JamesDSP: both answer the rootless app's SET_POWER_STATE broadcast. */
+    val JAMESDSP = listOf("james.dsp", "me.timschneeberger.rootlessjamesdsp")
+    /** The card is drawn: one of them is installed. */
+    fun dspCard(installed: (String) -> Boolean): Boolean = JAMESDSP.any(installed)
+    /** What going to sleep turns off: each one installed and running (only what runs: waking must not start one). */
+    fun dspToTurnOff(installed: (String) -> Boolean, running: (String) -> Boolean): List<String> =
+        JAMESDSP.filter { installed(it) && running(it) }
+    /** What "did" records for [pkg] (woken: only that one back on). */
+    fun dspDid(pkg: String): String = "jamesdsp:$pkg"
+    /** The packages a "did" entry turns back on: its own one; an older record ("jamesdsp", before 1.5-beta3) every one installed. */
+    fun dspToWake(did: String, installed: (String) -> Boolean): List<String> = when {
+        did == "jamesdsp" -> JAMESDSP.filter(installed)
+        did.startsWith("jamesdsp:") -> listOf(did.removePrefix("jamesdsp:")).filter { it in JAMESDSP && installed(it) }
+        else -> emptyList()
+    }
+}
+
 object SleepEngine {
     private const val TAG = "ThorSleep"
     private const val ACTION_ALARM = "app.wayfinder.SLEEP_ALARM"
-    private const val MIN_STATS_MS = 3 * 3_600_000L   // only long sleeps count for drain figures
+    internal const val MIN_STATS_MS = 3 * 3_600_000L   // only long sleeps count for drain figures
     private lateinit var app: Context
     private val main = Handler(Looper.getMainLooper())
     private val prefs by lazy { app.getSharedPreferences("thor_sleep_state", Context.MODE_PRIVATE) }
     private var wakeLock: PowerManager.WakeLock? = null
-    @Volatile var lidClosed = false
-        private set
+    /** 1.5-beta3 (GitHub D#149): the lid as Wayfinder counts it (main thread): the sensor's, except a close that came with the
+     *  charger while "Magnetic charging cable" is on ([LidMagnet]). The lid guard and the screen-on sleep read this. */
+    private val magnet = LidMagnet()
+    val lidClosed: Boolean get() = magnet.closed
     /** 1.5-beta2 (Q3 review; kept when the lid card went, big test t2): lid events seen ([onLid], main thread): the start's
      *  `dumpsys window` probe counts only if none came while it ran (a newer event's [lidClosed] wins: the lid guard's). */
     @Volatile private var lidEvents = 0
+    /** 1.5-beta3 (GitHub D#149): keeps the CPU up through a [LidMagnet] wait (a handler post doesn't wake a suspended CPU).
+     *  Its own lock, not reference counted (each wait acquires it again), never [wakeLock] (the screen-on releases that). */
+    private var magnetWake: PowerManager.WakeLock? = null
+    internal const val MAGNET_WAKE_MARGIN_MS = 500L
+    /** The charger is watched (only while the option is on: off, no receiver at all). */
+    private var watchingPlug = false
     private var started = false
 
     // ── lifecycle ────────────────────────────────────────────────────────
@@ -123,18 +157,22 @@ object SleepEngine {
         // bridge (plug and play — no trip to "Alarms & reminders").
         if (!app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
             Thread { PServiceBridge.exec("appops set ${app.packageName} SCHEDULE_EXACT_ALARM allow") }.start()
+        // 1.5-beta3 (GitHub D#149): the charger watch first (the probe reads its plug), then the option's changes
+        SleepSettings.listen(prefsListener)
+        syncMagnet()
         // `dumpsys window` lists a lid state per display policy (LID_ABSENT, LID_OPEN…).
         // 1.5-beta2 (Q3 review): a lid event while the probe runs is newer than what it read: the probe's lid state is dropped
+        // 1.5-beta3 (GitHub D#149): the check and the result on the main thread, where every lid event lands (no race)
         val seen = lidEvents
         Thread {
             val closed = PServiceBridge.exec("dumpsys window | grep -c mLidState=LID_CLOSED")?.trim()?.toIntOrNull()?.let { it > 0 }
-            if (lidEvents == seen) lidClosed = closed == true
+            main.post { if (lidEvents == seen) applyLid(magnet.probe(closed == true, SleepSettings.lidMagnet)) }
         }.start()
         started = true
         // A sleep that was running when we died (the battery ran out overnight, a reboot): with
         // the screen already on no screen-on comes — put the radios back now (review 2026-09-25)
         if (prefs.getBoolean("asleep", false) && app.getSystemService(PowerManager::class.java).isInteractive)
-            Thread { log("Started while marked asleep — waking up"); wakeUp() }.start()
+            Thread { log("Started while marked asleep: waking up"); wakeUp() }.start()
     }
 
     // ── screen off / on (from the service's screen receiver) ─────────────
@@ -143,7 +181,7 @@ object SleepEngine {
         beginSession()
         if (!SleepSettings.enabled) return
         val why = blockReason()
-        if (why != null) { log("Screen off — no sleep actions: $why"); return }
+        if (why != null) { log("Screen off, no sleep actions: $why"); return }
         val g = SleepSettings.graceSec
         if (g <= 30) {
             // Short grace: hold a partial wake lock so it runs before the CPU suspends.
@@ -157,7 +195,7 @@ object SleepEngine {
             if (am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, alarmIntent())
             else am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, alarmIntent())
         }
-        log("Screen off — sleep actions in ${SleepSettings.graceLabel(g)}")
+        log("Screen off: sleep actions in ${SleepSettings.graceLabel(g)}")
     }
 
     fun onScreenOn() {
@@ -172,16 +210,21 @@ object SleepEngine {
 
     // ── lid (hall sensor, from the root input helper) ────────────────────
     fun onLid(closed: Boolean) {
-        lidClosed = closed
         lidEvents++                                     // 1.5-beta2 (Q3 review): the start's probe is older now
-        log(if (closed) "Lid closed" else "Lid opened")
+        log(if (closed) "Lid closed" else "Lid opened")   // the sensor, as it reads
+        // 1.5-beta3 (GitHub D#149): LidMagnet says whether this close or open counts (off: every event, as before)
+        applyLid(magnet.onLid(closed, SystemClock.elapsedRealtime(), SleepSettings.lidMagnet))
+    }
+
+    /** What a lid close or open does: [onLid]'s body until 1.5-beta3, moved as it was (nothing cut); [LidMagnet] says when. */
+    private fun lidActs(closed: Boolean) {
         main.removeCallbacks(lidGuard); guardTries = 0; hotLogged = false
         if (!closed && hotDropped) {
             hotDropped = false
             val mode = Settings.System.getInt(app.contentResolver, "performance_mode", 0).coerceIn(0, 2)
             if (Tuners.installed(app) == null) Thread { PServiceBridge.exec("setprop persist.vendor.debug.mode $mode") }.start()
             PerfProfiles.forget(); ForegroundAppService.reapplyPolicy()   // a game's own mode comes back too
-            log("Lid opened — performance back to normal")
+            log("Lid opened: performance back to normal")
         }
         if (!closed) return
         if (SleepSettings.pauseOnLid && !externalDisplay()) pauseMedia()
@@ -189,12 +232,68 @@ object SleepEngine {
         main.postDelayed(lidGuard, GUARD_MS)
     }
 
+    // ── 1.5-beta3 (GitHub D#149): Magnetic charging cable ───────────────
+    /** Runs a [LidMagnet] step (main thread): its log line, the body it names, then its wait (a tick and a wake lock) or none. */
+    private fun applyLid(s: LidMagnet.Step) {
+        s.why?.let { log(it) }
+        when (s.act) {
+            LidMagnet.Act.CLOSE -> lidActs(true)
+            LidMagnet.Act.OPEN -> lidActs(false)
+            LidMagnet.Act.NONE -> {}
+        }
+        main.removeCallbacks(magnetTick)
+        val at = s.at
+        if (magnet.waiting && at != null) {
+            main.postDelayed(magnetTick, (at - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+            runCatching {
+                val wl = magnetWake ?: app.getSystemService(PowerManager::class.java)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Wayfinder:lidMagnet").also { it.setReferenceCounted(false); magnetWake = it }
+                wl.acquire(LidMagnet.WINDOW_MS + MAGNET_WAKE_MARGIN_MS)
+            }
+        } else runCatching { magnetWake?.takeIf { it.isHeld }?.release() }
+    }
+
+    private val magnetTick = Runnable { applyLid(magnet.onTimer(SystemClock.elapsedRealtime())) }
+
+    /** The charger, watched only while the option is on: acts (and logs) only when "plugged" changes. */
+    private val plugReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            if (i == null || isInitialStickyBroadcast) return
+            val p = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+            if (p == magnet.plugged) return
+            log(if (p) "Charger connected" else "Charger unplugged")
+            applyLid(magnet.onPlug(p, SystemClock.elapsedRealtime(), SleepSettings.lidMagnet))
+        }
+    }
+
+    /** Any change in thor_sleep (the switch; a restore clears the file first, key null): [syncMagnet] sorts it out. Held
+     *  here, strongly (Android keeps these listeners weakly). */
+    private val prefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> syncMagnet() }
+
+    /** The watch follows the option (idempotent): on → watch the charger, its plug now (no time: long ago), then
+     *  [LidMagnet.setOn]; off → stop watching, the lid as its sensor reads it. */
+    private fun syncMagnet() {
+        val on = SleepSettings.lidMagnet
+        if (on == watchingPlug) return
+        watchingPlug = on
+        if (on) {
+            val sticky = runCatching {
+                app.registerReceiver(plugReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), null, main, Context.RECEIVER_NOT_EXPORTED)
+            }.getOrNull()
+            magnet.knowPlugged((sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0)
+            applyLid(magnet.setOn(true))
+        } else {
+            runCatching { app.unregisterReceiver(plugReceiver) }
+            applyLid(magnet.setOn(false))
+        }
+    }
+
     private fun pauseMedia() {
         val am = app.getSystemService(android.media.AudioManager::class.java)
         if (!am.isMusicActive) return
         for (a in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP))
             am.dispatchMediaKeyEvent(android.view.KeyEvent(a, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE))
-        log("Lid closed — paused what was playing")
+        log("Lid closed: paused what was playing")
     }
 
     // ── lid guard: airtight in a case ─────────────────────────────────────
@@ -202,8 +301,10 @@ object SleepEngine {
     // land again, and a Thor awake in a closed case burns its OLED and cooks. While the lid
     // is closed (and not docked) this checks every few seconds: screen on → sleep again
     // (after 3 misses, the power key); running hot → stop the music, performance Standard.
-    private const val GUARD_MS = 5_000L
-    private const val HOT_C = 45f
+    /** 1.5-beta3 step H1: internal, so the help text reads them (never typed); [LID_TRIES] wakes, then the power key. */
+    internal const val GUARD_MS = 5_000L
+    internal const val HOT_C = 45f
+    internal const val LID_TRIES = 3
     private var guardTries = 0
     private var hotLogged = false
     /** The heat guard dropped performance: undone when the lid opens (it stayed at Standard —
@@ -216,8 +317,8 @@ object SleepEngine {
             val pm = app.getSystemService(PowerManager::class.java)
             if (pm.isInteractive) {
                 guardTries++
-                val key = if (guardTries > 3) "KEYCODE_POWER" else "KEYCODE_SLEEP"
-                log("Lid guard: screen still on in the case (try $guardTries) — $key")
+                val key = if (guardTries > LID_TRIES) "KEYCODE_POWER" else "KEYCODE_SLEEP"
+                log("Lid guard: screen still on in the case (try $guardTries). $key")
                 Thread { PServiceBridge.exec("input keyevent $key") }.start()
             } else guardTries = 0
             val t = batteryTempC()
@@ -225,7 +326,7 @@ object SleepEngine {
                 if (!hotLogged) {
                     // Once per hot spell. Only the PROP (what acts): writing the performance
                     // SETTING to Standard makes AYN drop the fan to Quiet — less cooling (§2).
-                    log("Lid guard: ${"%.1f".format(t)} °C in the case — stopping the music, performance to Standard")
+                    log("Lid guard: ${"%.1f".format(t)} °C in the case. Stopping the music, performance to Standard")
                     hotLogged = true
                     pauseMedia()
                     hotDropped = true
@@ -248,11 +349,11 @@ object SleepEngine {
      *  button in a bag…) → back to sleep — unless docked on an external display. */
     private fun maybeLidSleep(why: String) {
         if (!SleepSettings.lidProtection || !lidClosed) return
-        if (externalDisplay()) { log("Lid closed but an external display is connected — staying awake (docked)"); return }
+        if (externalDisplay()) { log("Lid closed but an external display is connected: staying awake (docked)"); return }
         main.postDelayed({
             val pm = app.getSystemService(PowerManager::class.java)
             if (lidClosed && pm.isInteractive) {
-                log("Screen on with the lid closed ($why) — back to sleep")
+                log("Screen on with the lid closed ($why): back to sleep")
                 Thread { PServiceBridge.exec("input keyevent KEYCODE_SLEEP") }.start()
             }
         }, 1200)
@@ -275,16 +376,13 @@ object SleepEngine {
         }
     }
 
-    /** An external monitor / dock: a public display that isn't one of the Thor's own two
-     *  panels — named "Built-in Screen" (0) and "Screen-2" by AYN's ROM. */
-    private fun isExternal(d: android.view.Display): Boolean {
-        val n = d.name.orEmpty()
-        return d.displayId != 0 && d.isValid && (d.flags and android.view.Display.FLAG_PRIVATE) == 0 &&
-            !n.startsWith("Built-in", true) && !n.equals("Screen-2", true) && !n.contains("Overlay", true)
-    }
-
+    /** The external monitors / docks now, as [ScreenRules.classify] counts them ([Dock]'s rule: its display type, the panels'
+     *  names only when the type can't be read). Never the simulated display: the fake dock must not put the device to sleep
+     *  when it is removed. GitHub #153: a public virtual display (scrcpy) no longer counts. */
     private fun refreshExternal() {
-        app.getSystemService(DisplayManager::class.java).displays.filter { isExternal(it) }.forEach { externalIds.add(it.displayId) }
+        // slice 7d-2 (GitHub #153): the TVs as the screens read them ([Screens.tvs]): a plugged-in screen that is the second
+        // screen (a dual screen add-on) is no TV, so it doesn't keep a closed lid awake nor sleep the device when it goes
+        Screens.tvs(app.getSystemService(DisplayManager::class.java).displays, fakeDock = false).forEach { externalIds.add(it) }
     }
 
     private fun externalDisplay(): Boolean { refreshExternal(); return externalIds.isNotEmpty() }
@@ -301,7 +399,7 @@ object SleepEngine {
             val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
             val to = SleepSettings.toHour
             val inWindow = if (from <= to) h in from until to else h >= from || h < to
-            if (!inWindow) return "outside the schedule (${from}:00–${to}:00)"
+            if (!inWindow) return "outside the schedule (${from}:00 to ${to}:00)"
         }
         if (externalDisplay()) return "docked on an external display"
         return null
@@ -331,8 +429,8 @@ object SleepEngine {
         if (SleepSettings.wifi) {
             val on = app.getSystemService(android.net.wifi.WifiManager::class.java).isWifiEnabled
             when {
-                Settings.Global.getInt(cr, Settings.Global.AIRPLANE_MODE_ON, 0) == 1 -> log("Wi-Fi: airplane mode is on — left alone")
-                !on -> log("Wi-Fi: already off — nothing to do")
+                Settings.Global.getInt(cr, Settings.Global.AIRPLANE_MODE_ON, 0) == 1 -> log("Wi-Fi: airplane mode is on, left alone")
+                !on -> log("Wi-Fi: already off, nothing to do")
                 else -> {
                     PServiceBridge.exec("cmd wifi set-wifi-enabled disabled")
                     did += "wifi"   // recorded even if slow to confirm: it can go off late, and must come back
@@ -342,7 +440,7 @@ object SleepEngine {
             }
         }
         if (SleepSettings.bluetooth) {
-            if (Settings.Global.getInt(cr, "bluetooth_on", 0) == 0) log("Bluetooth: already off — nothing to do")
+            if (Settings.Global.getInt(cr, "bluetooth_on", 0) == 0) log("Bluetooth: already off, nothing to do")
             else {
                 PServiceBridge.exec("cmd bluetooth_manager disable")
                 did += "bt"
@@ -351,7 +449,7 @@ object SleepEngine {
             }
         }
         if (SleepSettings.tailscale && installed(TAILSCALE)) {
-            if (!vpnActive()) log("Tailscale: not connected — nothing to do")
+            if (!vpnActive()) log("Tailscale: not connected, nothing to do")
             else {
                 sendTailscale(false)
                 if (waitFor(6000) { !vpnActive() }) { did += "tailscale"; log("Tailscale: disconnected") }
@@ -361,8 +459,8 @@ object SleepEngine {
         // (Not while Wayfinder's speaker fix is on: it has the DSP app paused already — turning
         // it "back on" at wake would stack two EQs.)
         // only what is RUNNING: waking used to start them even when the user had them off (review)
-        if (SleepSettings.jamesDsp && installed(JAMESDSP) && !SpeakerTune.enabled && running(JAMESDSP)) {
-            sendJamesDsp(false); did += "jamesdsp"; log("JamesDSP: turned off")
+        if (SleepSettings.jamesDsp && !SpeakerTune.enabled) for (p in SleepRules.dspToTurnOff(::installed, ::running)) {
+            sendJamesDsp(false, listOf(p)); did += SleepRules.dspDid(p); log("JamesDSP ($p): turned off")
         }
         if (SleepSettings.syncthing) SYNCTHING.filter { installed(it) && running(it) }.forEach { p ->
             app.sendBroadcast(Intent("$p.action.STOP").setPackage(p)); did += "sync:$p"; log("Syncthing ($p): stop sent")
@@ -373,7 +471,7 @@ object SleepEngine {
         prefs.edit().putBoolean("asleep", true).putString("did", (before + did).distinct().joinToString(",")).commit()
         // Woken while we were at it (the actions take up to ~12 s): undo right away — the
         // screen-on handler already ran and found nothing to restore.
-        if (app.getSystemService(PowerManager::class.java).isInteractive) { log("Woke up during the sleep actions — undoing"); wakeUp() }
+        if (app.getSystemService(PowerManager::class.java).isInteractive) { log("Woke up during the sleep actions: undoing"); wakeUp() }
     }
 
     private fun running(pkg: String): Boolean =
@@ -392,7 +490,7 @@ object SleepEngine {
                 sendTailscale(true)
                 log(if (waitFor(8000) { vpnActive() }) "Tailscale: reconnected" else "Tailscale: reconnect sent (not confirmed)")
             }
-            d == "jamesdsp" -> { sendJamesDsp(true); log("JamesDSP: back on") }
+            d == "jamesdsp" || d.startsWith("jamesdsp:") -> { sendJamesDsp(true, SleepRules.dspToWake(d, ::installed)); log("JamesDSP: back on") }
             d.startsWith("sync:") -> {
                 val p = d.removePrefix("sync:")
                 waitFor(15_000) { networkUp() }
@@ -410,10 +508,12 @@ object SleepEngine {
         Intent(if (connect) "com.tailscale.ipn.CONNECT_VPN" else "com.tailscale.ipn.DISCONNECT_VPN")
             .setClassName(TAILSCALE, "com.tailscale.ipn.IPNReceiver"))
 
-    private fun sendJamesDsp(on: Boolean) {
+    private fun sendJamesDsp(on: Boolean) = sendJamesDsp(on, SleepRules.JAMESDSP.filter { installed(it) })
+
+    /** 1.5-beta3 (D-15): to [to] only (the ones that were running). */
+    private fun sendJamesDsp(on: Boolean, to: List<String>) {
         val action = "me.timschneeberger.rootlessjamesdsp.SET_POWER_STATE"
-        for (p in listOf(JAMESDSP, "me.timschneeberger.rootlessjamesdsp").filter { installed(it) })
-            app.sendBroadcast(Intent(action).setPackage(p).putExtra("rootlessjamesdsp.enabled", on))
+        for (p in to) app.sendBroadcast(Intent(action).setPackage(p).putExtra("rootlessjamesdsp.enabled", on))
     }
 
     private fun installed(p: String) = runCatching { app.packageManager.getPackageInfo(p, 0); true }.getOrDefault(false)
@@ -462,7 +562,7 @@ object SleepEngine {
         val upDur = SystemClock.uptimeMillis() - prefs.getLong("s_up", 0)
         val charging = prefs.getBoolean("s_charging", false) || app.getSystemService(BatteryManager::class.java).isCharging
         prefs.edit().remove("s_real").apply()
-        if (dur < 60_000 || charging || upDur < 0) return            // too short, or on the charger
+        if (dur < SESSION_MIN_MS || charging || upDur < 0) return            // too short, or on the charger
         val (pct, uAh) = battery()
         val u0 = prefs.getLong("s_uah", -1)
         val s = SleepSession(
@@ -482,9 +582,13 @@ object SleepEngine {
         (0 until a.length()).map { SleepSession.fromJson(a.getJSONObject(it)) }
     }.getOrDefault(emptyList())
 
-    /** Long sleeps of the last 7 days (the ones drain figures use). */
+    /** The days the Standby panel's figures cover; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    const val STATS_DAYS = 7
+    /** 1.5-beta3 step H1: a sleep shorter than this isn't recorded (the help text reads it). */
+    internal const val SESSION_MIN_MS = 60_000L
+    /** Long sleeps of the last [STATS_DAYS] days (the ones drain figures use). */
     fun qualifying(): List<SleepSession> {
-        val since = System.currentTimeMillis() - 7 * 86_400_000L
+        val since = System.currentTimeMillis() - STATS_DAYS * 86_400_000L
         return sessions().filter { it.durMs >= MIN_STATS_MS && it.end >= since }
     }
 

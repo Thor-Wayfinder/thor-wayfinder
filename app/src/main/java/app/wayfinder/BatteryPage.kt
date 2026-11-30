@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,11 +80,11 @@ private fun NowCard() {
     GlassPanel(Modifier.fillMaxWidth(), radius = Radii.Card) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(watts?.let { "%.1f W".format(it) } ?: "—", color = g.textPrimary, style = MaterialTheme.typography.headlineMedium,
+                Text(watts?.let { "%.1f W".format(it) } ?: "…", color = g.textPrimary, style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.SemiBold)
                 Text(when {
                     n.plugged -> Charging.pluggedLine(n)     // 1.5-beta2 (big test t1): "on the charger" once
-                    hours != null -> "now · about ${hours!!.toInt()} h ${((hours!! % 1) * 60).toInt()} min left at this rate"
+                    hours != null -> "now · about ${durationWords(hours!!)} left at this rate"
                     else -> "the Thor draws now"
                 }, color = g.textSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 4.dp))
             }
@@ -92,8 +92,8 @@ private fun NowCard() {
             // build 18 (B9, hF18): what limits the CPU, in words ("limited" said not by what); its speeds only when it is limited,
             // on a line of their own; the brightness tip on its own short line
             val tuner = Tuners.installed(ctx)
-            Text("Battery ${n.level ?: "—"} % · CPU: " + when {
-                caps == null || maxima == null -> "—"
+            Text("Battery ${n.level?.let { "$it %" } ?: "…"} · CPU: " + when {
+                caps == null || maxima == null -> "…"
                 !limited -> "its usual top speed"
                 tuner != null -> "limited by $tuner"
                 else -> "below its top speed (AYN's performance mode)"

@@ -34,14 +34,18 @@ object SpeakerTune {
     val CURVE = listOf(70 to -32f, 110 to -4.5f, 120 to -4f, 200 to -4f, 300 to -5f, 444 to -9f, 600 to -13.5f,
         700 to -17f, 850 to -17f, 1200 to -18.5f, 1860 to -20f, 2800 to -19.5f, 3800 to -21.5f, 5000 to -13f,
         7000 to -6f, 9050 to -0.5f, 11000 to 0.5f, 12000 to -0.5f, 16000 to -3f)
-    private const val OUTPUT_GAIN_DB = 15f
+    internal const val OUTPUT_GAIN_DB = 15f   // 1.5-beta3 step H0: a named constant, so the help text reads it (never typed)
     private const val LIMIT_DB = -0.1f
     private const val BANDS = 40
 
     var enabled by mutableStateOf(false)
         private set
+    /** Stereo width's range and the community preset (1 = no widening); 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    const val WIDTH_MIN = 1f
+    const val WIDTH_MAX = 3f
+    const val WIDTH_DEFAULT = 2f
     /** Stereo width of the widener (the community preset: 2 — 1 = no widening). */
-    var width by mutableStateOf(2f)
+    var width by mutableStateOf(WIDTH_DEFAULT)
         private set
     /** The EQ + loudness stage (DynamicsProcessing), switchable apart from the widener for A/B. */
     var eqOn by mutableStateOf(true)
@@ -88,7 +92,7 @@ object SpeakerTune {
         app = ctx.applicationContext
         HeadphoneEq.init(app)
         enabled = prefs.getBoolean("speaker_tune", false)
-        width = prefs.getFloat("stereo_width", 2f)
+        width = prefs.getFloat("stereo_width", WIDTH_DEFAULT)
         eqOn = prefs.getBoolean("speaker_eq", true)
         boost = prefs.getInt("volume_boost", 0).coerceIn(0, 12)
     }
@@ -129,7 +133,7 @@ object SpeakerTune {
     }
 
     fun setStereoWidth(w: Float) {
-        width = w.coerceIn(1f, 3f)
+        width = w.coerceIn(WIDTH_MIN, WIDTH_MAX)
         prefs.edit().putFloat("stereo_width", width).apply()
         apply()
     }
@@ -182,9 +186,9 @@ object SpeakerTune {
             dp = null
             status = when {
                 !enabled -> "Off"
-                !want -> "Paused — headphones / Bluetooth / HDMI audio in use"
-                AudioFx.installed -> "On — equalizer off, stereo width ${"%.1f".format(width)}"
-                else -> "On — equalizer off"
+                !want -> "Paused: headphones / Bluetooth / HDMI audio in use"
+                AudioFx.installed -> "On: equalizer off, stereo width ${"%.1f".format(width)}"
+                else -> "On: equalizer off"
             }
             return
         }
@@ -261,7 +265,7 @@ object SpeakerTune {
         HeadphoneEq.active() -> "+$boost dB, with the ${HeadphoneEq.playing?.title?.lowercase() ?: "headphone"} EQ"
         boostFx != null && runCatching { boostFx!!.hasControl() }.getOrDefault(false) -> "+$boost dB"
         boostFx != null -> "+$boost dB (another app has priority on the audio effect)"
-        else -> "+$boost dB — couldn't start"
+        else -> "+$boost dB: couldn't start"
     }
 
     // Effects die with the audio server (a crash, an update, a config reload) and nothing
@@ -312,7 +316,7 @@ object SpeakerTune {
             installFailed -> " · stereo widener unavailable"
             else -> ""
         }
-        return if (runCatching { fx.hasControl() }.getOrDefault(false)) "On — internal speakers$wide"
+        return if (runCatching { fx.hasControl() }.getOrDefault(false)) "On: internal speakers$wide"
         else "On (another app has priority on the audio effect)"
     }
 

@@ -30,6 +30,9 @@
 // b19 (GitHub #96): both sticks on one of the game's sticks (`ms=1|2`, [wf_map.merge_sticks]): the one pushed further wins.
 // b19 (H1a): Keyboard & mouse holds the controller ("h 1", [wf_hold]): the gate stays open as under Home, and Home / Back's
 // own changes are echoed to Wayfinder in the order of the presses ([wf_state.app_hold]).
+// 1.5-beta3 D-10: a combo whose first button is a game button (L1 + R2, R3 + a flick) holds back only what the key filter
+// can't hide, while that button is held: L2 / R2 (key and pull) and a flicked stick ([wf_chord_follow], `cm` tokens). The
+// modifier and everything else still reach the game; AnalogShield's focus window (the game lost its window focus) is gone.
 //
 // Header-only so fx/wfmap_test.c can test it on its own.
 #ifndef WFMAP_H
@@ -67,6 +70,17 @@
 #define WF_HX 0x10
 #define WF_HY 0x11
 
+// 1.5-beta3 D-10: what a combo's modifier holds back ([wf_map.chord]): L2 (its key and its pull), R2 (the same), the left
+// stick, the right stick (its two axes). In this bit order the units are 0..3 ([wf_unit_key], [wf_unit_abs]).
+#define WF_CH_L2 1
+#define WF_CH_R2 2
+#define WF_CH_LS 4
+#define WF_CH_RS 8
+#define WF_CH_ALL 15
+// 1.5-beta3 D-10 review: in [wf_state.chord_src] only, a toggle source: it holds back while its latch is on (the copy shows
+// the latch, and Wayfinder's combos read the copy), not while the finger is down
+#define WF_CH_TOG 0x80
+
 typedef struct { unsigned char key[WF_NK]; int abs[WF_NA]; } wf_out;
 
 typedef struct {
@@ -94,6 +108,10 @@ typedef struct {
     // rests), 2 its right one (the left rests). The one pushed further wins, as a whole stick, after each one's own shape;
     // `sw` means nothing then. 0 = each stick its own (default).
     int merge_sticks;
+    // 1.5-beta3 D-10 (`cm<code>=<units>`): a combo's modifier as the copy shows it (a pad button or a D-pad direction: what
+    // Wayfinder's combos name) → the controls its combos take second that the key filter can't hide (WF_CH_*). The app sends
+    // it from the combos in force for the app in front. 0 = none (default).
+    unsigned char chord[WF_NK];
 } wf_map;
 
 typedef struct {
@@ -137,6 +155,24 @@ typedef struct {
     // [wf_replay]). [hold_until]: when it lapses with no renewal ([wf_hold_lapsed], the now_ms clock).
     int app_hold;
     long hold_until;
+    // 1.5-beta3 D-10: the combos' hold ([wf_chord_follow]). [chord_src]: per source (printed: a pad button, a D-pad direction)
+    // the units its press holds back: the map's [wf_map.chord] through what the profile makes of that source ([wf_chord_map]).
+    // Per unit (0 L2 · 1 R2 · 2 left stick · 3 right stick): [chord_st] 0 free · 1 a modifier is held but the unit was in use
+    // as it went down (the game's until it rests) · 2 held back (at rest for the game, echoed to Wayfinder); [chord_used] it
+    // became active while held back: silent for the game until it rests, even after the modifier is let go. [chord_say]: the
+    // sticks whose hold-back just began, their position for Wayfinder's flicks ([wf_chord_said]).
+    unsigned char chord_src[WF_NK];
+    unsigned char chord_st[4], chord_used[4], chord_say;
+    // 1.5-beta3 D-10 review: [chord_job] the copy's trigger each physical trigger is ([0] L2, [1] R2: WF_L2 / WF_R2, 0 = none:
+    // sent to something else), from the map ([wf_chord_map]); [chord_as] the code the last [wf_event]'s echo says for a trigger
+    // the hold took (its job's key or axis, [wf_echo_code]), 0 = its own code
+    unsigned short chord_job[2];
+    int chord_as;
+    // 1.5-beta3 O-TRA2: one report, its lines in any order ([wf_take_fresh]). [kfresh] / [afresh]: a press / a control made
+    // active that the game would get, since the copy was last written (wfpad: [wf_fresh_sent] at each write): the copy never
+    // showed it. [opened]: the last [wf_event] opened the gate (Home, Back, the shift button). Only wfpad reads them
+    unsigned char kfresh[WF_NK], afresh[WF_NA];
+    int opened;
 } wf_state;
 
 
@@ -173,14 +209,18 @@ static inline int wf_abs_active(const wf_state *s, int a) {
 
 static inline void wf_map_reset(wf_map *m) { memset(m, 0, sizeof *m); }
 
+static inline void wf_chord_map(wf_state *s, const wf_map *m);
+
 /** The profile's parts the source state keeps, set with every profile: its shift button, `bg=1`, and what the copy shows of
- *  each held key ([wf_state.seen_as], b18h review). */
+ *  each held key ([wf_state.seen_as], b18h review). 1.5-beta3 D-10: and the combos' hold ([wf_chord_map]), which follows what
+ *  is held now (a profile or a combo changed while a modifier is held). */
 static inline void wf_state_map(wf_state *s, const wf_map *m) {
     s->shift = m->shift; s->back_free = m->back_free;
     for (int k = 0; k < WF_NK; k++) {
         int d = m->keymap[k];
         s->seen_as[k] = (unsigned short)(d == WF_NONE || d == WF_EXT || m->fire[k] ? WF_NONE : d);
     }
+    wf_chord_map(s, m);
 }
 
 static inline int wf_is_system(int printed) { return printed == WF_HOME || printed == WF_BACK; }
@@ -193,6 +233,129 @@ static inline int wf_dir_on(int hx, int hy, int dir) {
         case WF_HAT_LEFT: return hx < 0; case WF_HAT_RIGHT: return hx > 0;
     }
     return 0;
+}
+
+/* ---- 1.5-beta3 D-10: the combos' hold -------------------------------------------------------------------------------
+   A combo's second button is hidden by the app's key filter (its key), never its analog pull or a stick: with L1 + R2 the
+   pull reached the game. AnalogShield's 1 px window took the joystick's motion, and with it the game's window focus, for as
+   long as L1 was held (RetroArch paused, every other press went to that window: recorded on the Thor). Instead, while a source
+   whose job on the copy is a modifier of such combos is held, the layer holds back only those controls: L2 / R2 (key and
+   pull) and a flicked stick (its two axes), released / centred for the game and echoed to Wayfinder ("J" lines), as the
+   gate does with everything; the modifier and every other control keep reaching the game. Like the gate: a control in use
+   as the modifier goes down stays the game's (until it rests: then the next push is the combo's), one that becomes active
+   while held back is consumed until it rests, even if the modifier is let go first. Pure and state-based: computed from
+   the pad's state and the table, never from the app's key events. */
+
+/** The unit (0 L2 · 1 R2 · 2 left stick · 3 right stick) key [p] / axis [a] belongs to; -1 none. */
+static inline int wf_unit_key(int p) { return p == WF_L2 ? 0 : p == WF_R2 ? 1 : -1; }
+static inline int wf_unit_abs(int a) {
+    switch (a) {
+        case WF_BRAKE: return 0; case WF_GAS: return 1;
+        case WF_LX: case WF_LY: return 2; case WF_RX: case WF_RY: return 3;
+    }
+    return -1;
+}
+/** Unit [u] in use: its key held or its pull past [wf_abs_active]'s line; a stick: either axis. */
+static inline int wf_unit_active(const wf_state *s, int u) {
+    switch (u) {
+        case 0: return s->key[WF_L2] || wf_abs_active(s, WF_BRAKE);
+        case 1: return s->key[WF_R2] || wf_abs_active(s, WF_GAS);
+        case 2: return wf_abs_active(s, WF_LX) || wf_abs_active(s, WF_LY);
+        case 3: return wf_abs_active(s, WF_RX) || wf_abs_active(s, WF_RY);
+    }
+    return 0;
+}
+/** Unit [u] (-1: none) is held back from the game now. */
+static inline int wf_chord_holds(const wf_state *s, int u) { return u >= 0 && (s->chord_st[u] == 2 || s->chord_used[u]); }
+
+/** Which units each held source holds back now, and each unit's state ([wf_state.chord_st]): a unit a modifier starts to
+ *  hold is the game's if in use then (1), else held back (2); one no modifier holds any more is free (0); a unit at rest has
+ *  nothing consumed. At every source change [wf_event] and every map ([wf_state_map]). */
+static inline void wf_chord_follow(wf_state *s) {
+    int mask = 0;
+    // 1.5-beta3 D-10 review: a toggle source by its latch ([WF_CH_TOG]): the copy shows L1 latched, the combos read L1 held
+    for (int i = 0; i < s->nk; i++) {
+        int p = s->keys[i], c = s->chord_src[p];
+        if (c && ((c & WF_CH_TOG) ? s->latch[p] : s->key[p])) mask |= c & WF_CH_ALL;
+    }
+    for (int d = WF_HAT_UP; d <= WF_HAT_RIGHT; d++)
+        if (s->chord_src[d] && wf_dir_on(s->abs[WF_HX], s->abs[WF_HY], d)) mask |= s->chord_src[d] & WF_CH_ALL;
+    for (int u = 0; u < 4; u++) {
+        int on = (mask >> u) & 1;
+        if (on && !s->chord_st[u]) {
+            s->chord_st[u] = (unsigned char)(wf_unit_active(s, u) ? 1 : 2);
+            if (s->chord_st[u] == 2 && u >= 2) s->chord_say |= (unsigned char)(1 << u);
+        } else if (!on) s->chord_st[u] = 0;
+        if (!wf_unit_active(s, u)) s->chord_used[u] = 0;
+    }
+}
+
+/**
+ * The map's table on the sources ([wf_state.chord_src]): a source holds back what its job's combos take, its job being what
+ * the copy shows for it (itself, or the button / D-pad direction the profile sends it to; Wayfinder's combos read the copy).
+ * Not Home / Back (their gate), the shift button (its gate holds everything), a source the profile sends to nothing or to
+ * Wayfinder. A toggle by its latch ([WF_CH_TOG], review: the copy shows the latch and the combos fire from it; before, its
+ * pull reached the game). The second control is physical: a trigger for the copy's L2 / R2 it is (review: its job, so with
+ * swapped triggers the copy's R2 is the physical L2; L2 → R2 with R2 kept: both are the copy's R2; L2 → A: none), its echo
+ * saying that job ([wf_echo_code]); a stick always (Wayfinder's flicks read the physical sticks).
+ * 1.5-beta3 D-10 review: not a D-pad direction sent as itself while the D-pad is the left stick's (`dl=1` swapped, `dl=2`
+ * also the left stick: the copy's D-pad shows the stick, or rests): the copy never shows that direction, so no combo of it
+ * can fire and its hold only took R2 from the game. A direction sent to a button or a direction still holds (that output
+ * reaches the copy after the `dl` step).
+ */
+static inline void wf_chord_map(wf_state *s, const wf_map *m) {
+    for (int t = 0; t < 2; t++) {
+        int k = t ? WF_R2 : WF_L2, d = m->keymap[k] ? m->keymap[k] : k;
+        s->chord_job[t] = (unsigned short)(d == WF_L2 || d == WF_R2 ? d : 0);
+    }
+    memset(s->chord_src, 0, sizeof s->chord_src);
+    for (int p = 1; p < WF_NK; p++) {
+        int dir = p >= WF_HAT_UP && p <= WF_HAT_RIGHT;
+        if (wf_is_system(p) || (m->shift && p == m->shift) || (dir && m->fire[p] == 2)) continue;
+        if (dir && !m->keymap[p] && m->dpad_ls) continue;
+        int d = m->keymap[p] ? m->keymap[p] : p;
+        if (d == WF_NONE || d == WF_EXT || d >= WF_NK) continue;
+        int c = m->chord[d], u = c & (WF_CH_LS | WF_CH_RS);
+        for (int t = 0; t < 2; t++)
+            if (s->chord_job[t] && (c & (s->chord_job[t] == WF_R2 ? WF_CH_R2 : WF_CH_L2))) u |= t ? WF_CH_R2 : WF_CH_L2;
+        if (u && m->fire[p] == 2) u |= WF_CH_TOG;
+        s->chord_src[p] = (unsigned char)u;
+    }
+    wf_chord_follow(s);
+}
+
+/** 1.5-beta3 D-10 review: the code a "J" line says for the last [wf_event] (its [printed] code; an axis: its code): a
+ *  trigger the combos' hold took is said as the copy's L2 / R2 it is ([wf_state.chord_job]), its key and its pull (GAS /
+ *  BRAKE), so the app, which reads the copy, finds the button its combos name (swapped triggers: the physical L2 is the
+ *  copy's R2). The same for its press and its release. Anything else: its own code, as the gate says it. */
+static inline int wf_echo_code(const wf_state *s, int printed) { return s->chord_as ? s->chord_as : printed; }
+
+/** After [wf_event] changed unit [u]'s control: must it be echoed to Wayfinder (1)? Held back: a push now is consumed until
+ *  the unit rests. The game's (in use as the modifier went down): its events stay the game's, its return to rest too; back
+ *  at rest, it is held back from then on (the next push is the combo's). */
+static inline int wf_chord_unit(wf_state *s, int u) {
+    int act = wf_unit_active(s, u);
+    if (s->chord_st[u] == 2 && act) s->chord_used[u] = 1;
+    int echo = wf_chord_holds(s, u);
+    if (s->chord_st[u] == 1 && !act) { s->chord_st[u] = 2; if (u >= 2) s->chord_say |= (unsigned char)(1 << u); }
+    if (!act) s->chord_used[u] = 0;
+    return echo;
+}
+
+/** The sticks whose hold-back just began, said where they are: their two axes as (code, value) pairs into [codes] / [vals]
+ *  (at most 4), then forgotten. The app's gated flicks then start from where the stick is, never from an older stretch's
+ *  last line ("J" lines of type EV_ABS). Returns how many. */
+static inline int wf_chord_said(wf_state *s, int *codes, int *vals) {
+    int n = 0;
+    for (int u = 2; u < 4; u++) {
+        if (!((s->chord_say >> u) & 1)) continue;
+        int ax = u == 2 ? WF_LX : WF_RX, ay = u == 2 ? WF_LY : WF_RY;
+        if (!s->info[ax].maximum) continue;
+        codes[n] = ax; vals[n++] = s->abs[ax];
+        codes[n] = ay; vals[n++] = s->abs[ay];
+    }
+    s->chord_say = 0;
+    return n;
 }
 
 /** Back held gates: not when the profile gives Back to the game (`bg=1`), nor for a Back press that went with the game
@@ -248,7 +411,8 @@ static inline int wf_game_key_held(const wf_state *s) {
         int k = s->keys[i];
         // the shift button isn't a game button. Defensive: its gate is open while it is held, and [wf_event] asks only with
         // no gate open
-        if (wf_is_system(k) || k == s->shift || !s->key[k] || s->ckey[k]) continue;
+        // 1.5-beta3 D-10: nor a trigger the combos' hold holds back (the app's `withheld`: it came as a "J" line)
+        if (wf_is_system(k) || k == s->shift || !s->key[k] || s->ckey[k] || wf_chord_holds(s, wf_unit_key(k))) continue;
         int d = s->seen_as[k] ? s->seen_as[k] : k;
         if (d != WF_NONE && (wf_app_button(d) || (d >= WF_HAT_UP && d <= WF_HAT_RIGHT))) return 1;
     }
@@ -278,6 +442,10 @@ static inline void wf_state_rest(wf_state *s) {
     memset(s->latch, 0, sizeof s->latch);
     memset(s->vkey, 0, sizeof s->vkey);
     s->back_hot = 0;
+    // 1.5-beta3 D-10: nothing held, nothing held back (the table, the map's, stays: [wf_state.chord_src])
+    memset(s->chord_st, 0, sizeof s->chord_st); memset(s->chord_used, 0, sizeof s->chord_used); s->chord_say = 0;
+    // 1.5-beta3 O-TRA2: a state made again starts with nothing fresh (what it holds is the copy's from its first write)
+    memset(s->kfresh, 0, sizeof s->kfresh); memset(s->afresh, 0, sizeof s->afresh); s->opened = 0;
 }
 
 /** A virtual press / release (`p <code> <0|1>`): a pad button the pad has (not Home) or a
@@ -299,12 +467,17 @@ static inline int wf_vpress(wf_state *s, int code, int v) {
  */
 static inline void wf_fire_edge(wf_state *s, const wf_map *m, int printed, int value) {
     if (printed < 0 || printed >= WF_NK || value != 1 || s->gated || s->ckey[printed]) return;
+    if (wf_chord_holds(s, wf_unit_key(printed))) return;     // 1.5-beta3 D-10: the combo's press, not the game's
     if (m->fire[printed] == 2) s->latch[printed] ^= 1;
+    if (m->fire[printed] == 2 && s->chord_src[printed]) wf_chord_follow(s);   // 1.5-beta3 D-10 review: a toggle modifier
     if (m->fire[printed] == 1) s->pressed_at[printed] = s->now_ms;
 }
 /** A turbo button is held: the caller must keep calling wf_compute (half a period apart). */
 static inline int wf_turbo_active(const wf_state *s, const wf_map *m) {
-    for (int i = 0; i < s->nk; i++) { int p = s->keys[i]; if (m->fire[p] == 1 && s->key[p] && !s->gated && !s->ckey[p]) return 1; }
+    for (int i = 0; i < s->nk; i++) {
+        int p = s->keys[i];
+        if (m->fire[p] == 1 && s->key[p] && !s->gated && !s->ckey[p] && !wf_chord_holds(s, wf_unit_key(p))) return 1;
+    }
     return 0;
 }
 
@@ -329,6 +502,7 @@ static inline int wf_turbo_held(const wf_state *s, const wf_map *m, unsigned cha
     for (int i = 0; i < s->nk; i++) {
         int p = s->keys[i];
         if (wf_is_system(p) || (s->shift && p == s->shift) || m->fire[p] != 1 || !s->key[p] || s->ckey[p]) continue;
+        if (wf_chord_holds(s, wf_unit_key(p))) continue;       // 1.5-beta3 D-10: held back as consumed is
         int d = m->keymap[p] ? m->keymap[p] : p;
         if (d >= WF_APP_LO && d <= WF_APP_HI && wf_app_button(d)) now[d - WF_APP_LO] = 1;
     }
@@ -347,8 +521,11 @@ static inline int wf_turbo_held(const wf_state *s, const wf_map *m, unsigned cha
  */
 static inline int wf_event(wf_state *s, int type, int code, int value, int *printed) {
     *printed = code;
+    s->chord_as = 0;                              // 1.5-beta3 D-10 review: [wf_echo_code]
+    s->opened = 0;                                // 1.5-beta3 O-TRA2: [wf_take_fresh]
     if (type == EV_KEY && code >= 0 && code < WF_NK) {
         int p = wf_in(s, code); *printed = p;
+        int was_down = s->key[p];
         s->key[p] = value != 0;
         int is_shift = s->shift && p == s->shift;
         if (wf_is_system(p) || is_shift) {
@@ -362,7 +539,9 @@ static inline int wf_event(wf_state *s, int type, int code, int value, int *prin
             // button stays down. Not under a gate already open (Home, the shift button): Home + Back stays Wayfinder's.
             if (p == WF_BACK && value == 1 && !s->gated) s->back_hot = wf_game_key_held(s);
             if (p == WF_BACK && value == 0) s->back_hot = 0;
+            int was_gated = s->gated;
             wf_gate_follow(s);
+            s->opened = !was_gated && s->gated;   // 1.5-beta3 O-TRA2: what this report pressed before it ([wf_take_fresh])
             // Home/Back themselves always reach Android; the shift button is Wayfinder's. b19 (H1a): under a hold, Home / Back's
             // changes (not a repeat) are echoed too: the app reads them in the order of the presses (a press under Home is a
             // combo's), as its J lines can come before Home's own key
@@ -378,15 +557,32 @@ static inline int wf_event(wf_state *s, int type, int code, int value, int *prin
         if (s->gated && value && !s->akey_prev[p]) s->ckey[p] = 1;
         if (s->gated) s->akey_prev[p] = value != 0;
         if (!s->gated && !value) s->ckey[p] = 0;
+        // 1.5-beta3 D-10: L2 / R2 under a modifier that holds them back; a modifier's own change moves what is held back
+        int u = wf_unit_key(p);
+        if (u >= 0 && wf_chord_unit(s, u)) { echo = 1; s->chord_as = s->chord_job[u]; }   // review: said as its job
+        if (p < WF_NK && s->chord_src[p]) wf_chord_follow(s);
+        // 1.5-beta3 O-TRA2: a press the game gets, not yet on the copy ([wf_take_fresh]); a release ends it
+        if (!value) s->kfresh[p] = 0;
+        else if (value == 1 && !was_down && !echo) s->kfresh[p] = 1;
         return echo;
     }
     if (type == EV_ABS && code >= 0 && code < WF_NA) {
+        int was_act = wf_abs_active(s, code);
         s->abs[code] = value;
         int act = wf_abs_active(s, code);
         int echo = s->gated || s->cabs[code];
         if (s->gated && act && !s->aabs_prev[code]) s->cabs[code] = 1;
         if (s->gated) s->aabs_prev[code] = (unsigned char)act;
         if (!s->gated && !act) s->cabs[code] = 0;
+        // 1.5-beta3 D-10: a pull / a stick under a modifier that holds it back; a D-pad direction can be a modifier too
+        int u = wf_unit_abs(code);
+        if (u >= 0 && wf_chord_unit(s, u)) {
+            echo = 1;
+            if (u < 2 && s->chord_job[u]) s->chord_as = s->chord_job[u] == WF_R2 ? WF_GAS : WF_BRAKE;   // review: its job's pull
+        }
+        if (code == WF_HX || code == WF_HY) wf_chord_follow(s);
+        if (!act) s->afresh[code] = 0;            // 1.5-beta3 O-TRA2: as a key's press ([wf_take_fresh])
+        else if (!was_act && !echo) s->afresh[code] = 1;
         return echo;
     }
     return 0;
@@ -408,6 +604,9 @@ static inline int wf_event(wf_state *s, int type, int code, int value, int *prin
  */
 static inline void wf_replay(wf_state *s, const unsigned char *held, const wf_state *old) {
     int fresh = 0;                                // a key [old] didn't hold, replayed under the held shift button
+    // 1.5-beta3 D-10 review: the combos' hold on the axes as set now (every caller sets them first): a D-pad direction held as
+    // a modifier, where the map ([wf_state_map]) ran with the HAT still at rest (a fed pad's resync); the keys add to it
+    wf_chord_follow(s);
     for (int pass = 0; pass < 3; pass++)
         for (int i = 0; i < s->nk; i++) {
             int k = s->keys[i], p = wf_in(s, k), q;
@@ -423,6 +622,14 @@ static inline void wf_replay(wf_state *s, const unsigned char *held, const wf_st
     // the shift button held through: used as before (a button withheld from an earlier gate, replayed under it, isn't a
     // use), or by a key pressed under it during the drop
     if (old && s->shift && old->shift == s->shift && old->key[s->shift] && s->key[s->shift]) s->shift_used = old->shift_used || fresh;
+    // 1.5-beta3 D-10: a push the combos' hold consumed is the same push on the state made again: still withheld until it rests
+    if (old) for (int u = 0; u < 4; u++) if (old->chord_used[u] && wf_unit_active(s, u)) s->chord_used[u] = 1;
+    // review: and one that was the game's as its modifier went down still is. The replay goes in code order: L1 (0x136) came
+    // before an R2 held lightly (its key, its pull under the line), which it then took and consumed
+    if (old) for (int u = 0; u < 4; u++)
+        if (old->chord_st[u] == 1 && !old->chord_used[u] && s->chord_st[u] && wf_unit_active(s, u)) {
+            s->chord_st[u] = 1; s->chord_used[u] = 0; s->chord_say &= (unsigned char)~(1 << u);
+        }
     // b19 (H1a): a hold's gate opens on what is held now (a state made again under Keyboard & mouse's hold: what the hand held
     // before it comes back at the give-back, a press made under it stays withheld). No hold: the gate is already where it is
     wf_gate_follow(s);
@@ -440,7 +647,54 @@ static inline int wf_ext_event(const wf_state *s, const wf_map *m, int printed, 
     // a press said before it became the shift was let go then ([wf_shift_takes])
     if (s->shift && printed == s->shift) return 0;
     if (value == 0) return 1;
-    return value == 1 && !s->gated && !s->ckey[printed];
+    return value == 1 && !s->gated && !s->ckey[printed] && !wf_chord_holds(s, wf_unit_key(printed));   // D-10: the combo's
+}
+
+/** 1.5-beta3 O-TRA2: the copy was written ([emit]): nothing it holds is fresh any more ([wf_take_fresh]). */
+static inline void wf_fresh_sent(wf_state *s) { memset(s->kfresh, 0, sizeof s->kfresh); memset(s->afresh, 0, sizeof s->afresh); }
+
+/**
+ * 1.5-beta3 O-TRA2 (retest b3o): one report, its lines in any order. X and Home in ONE report, X's line first: X went
+ * down with no gate (not echoed), then Home's press opened the gate before the copy was written, so the copy never showed
+ * X and Wayfinder never heard of it: X lost for the game AND no Home + X (Home went home). Home's line first made the combo.
+ * After a [wf_event] that opened the gate ([wf_state.opened]): every press and control made active since the copy was
+ * last written ([wf_state.kfresh] / [afresh]) is taken as pressed under the gate, as if its line came after: consumed
+ * (silent for the game until it rests) and said to Wayfinder (written into [types] / [codes] / [vals], at most [cap]: its
+ * "J" lines). A toggle's latch its press flipped flips back ([wf_fire_edge] ran with no gate); the shift button's release
+ * is then no lone tap. Never one Wayfinder already played ("X": a keyboard key, an action). Returns how many. Only wfpad
+ * calls it (with [wf_fresh_sent] at each write): wfhid feeds Home first in each report (dev build 14).
+ */
+static inline int wf_take_fresh(wf_state *s, const wf_map *m, int *types, int *codes, int *vals, int cap) {
+    int n = 0, follow = 0;
+    if (!s->opened) return 0;
+    s->opened = 0;
+    for (int i = 0; i < s->nk && n < cap; i++) {
+        int k = s->keys[i];
+        if (!s->kfresh[k]) continue;
+        s->kfresh[k] = 0;
+        if (!s->key[k] || s->ckey[k] || wf_is_system(k) || (s->shift && k == s->shift) || m->keymap[k] == WF_EXT) continue;
+        if (wf_chord_holds(s, wf_unit_key(k))) continue;
+        s->ckey[k] = 1; s->akey_prev[k] = 1;
+        if (m->fire[k] == 2) { s->latch[k] ^= 1; if (s->chord_src[k]) follow = 1; }
+        types[n] = EV_KEY; codes[n] = k; vals[n++] = 1;
+    }
+    for (int i = 0; i < s->na && n < cap; i++) {
+        int a = s->axes[i];
+        if (!s->afresh[a]) continue;
+        s->afresh[a] = 0;
+        if (!wf_abs_active(s, a) || s->cabs[a] || wf_chord_holds(s, wf_unit_abs(a))) continue;
+        if (a == WF_HX || a == WF_HY) {
+            int ext = 0;
+            for (int d = WF_HAT_UP; d <= WF_HAT_RIGHT; d++)
+                if (m->keymap[d] == WF_EXT && wf_dir_on(s->abs[WF_HX], s->abs[WF_HY], d)) ext = 1;
+            if (ext) continue;
+        }
+        s->cabs[a] = 1; s->aabs_prev[a] = 1;
+        types[n] = EV_ABS; codes[n] = a; vals[n++] = s->abs[a];
+    }
+    if (n && s->shift && s->key[s->shift]) s->shift_used = 1;
+    if (follow) wf_chord_follow(s);
+    return n;
 }
 
 /** b19: the shift button's lone tap said to Wayfinder ([wf_shift_ext]), the caller's, kept across resyncs and profiles: the
@@ -530,9 +784,10 @@ static inline int wf_clamp(const wf_state *s, int a, int v) {
     if (v > s->info[a].maximum) v = s->info[a].maximum;
     return v;
 }
-static inline int wf_live_key(const wf_state *s, int p) { return s->key[p] && !s->gated && !s->ckey[p]; }
+// 1.5-beta3 D-10: and not held back by the combos' hold ([wf_chord_holds])
+static inline int wf_live_key(const wf_state *s, int p) { return s->key[p] && !s->gated && !s->ckey[p] && !wf_chord_holds(s, wf_unit_key(p)); }
 static inline int wf_live_abs(const wf_state *s, int a, int *v) {
-    if (s->gated || s->cabs[a]) { *v = wf_rest(s, a); return 0; }
+    if (s->gated || s->cabs[a] || wf_chord_holds(s, wf_unit_abs(a))) { *v = wf_rest(s, a); return 0; }
     *v = s->abs[a]; return 1;
 }
 
@@ -667,7 +922,7 @@ static inline void wf_compute(const wf_state *s, const wf_map *m, wf_out *o) {
     if (m->inv_ry) ry = 2 * wf_rest(s, WF_RY) - ry;
     if (m->inv_lx) lx = 2 * wf_rest(s, WF_LX) - lx;
     if (m->inv_rx) rx = 2 * wf_rest(s, WF_RX) - rx;
-    if (m->dpad_ls) {
+    if (m->dpad_ls == 1) {
         // D-pad drives the left stick (full deflection); the left stick drives the D-pad (50 %).
         int cx = wf_rest(s, WF_LX), cy = wf_rest(s, WF_LY);
         int half_x = s->info[WF_LX].maximum - cx, half_y = s->info[WF_LY].maximum - cy;
@@ -675,6 +930,15 @@ static inline void wf_compute(const wf_state *s, const wf_map *m, wf_out *o) {
         int dx = abs(lx - cx) * 2 > half_x ? (lx > cx ? 1 : -1) : 0;
         int dy = abs(ly - cy) * 2 > half_y ? (ly > cy ? 1 : -1) : 0;
         lx = nx; ly = ny; sx = dx; sy = dy;
+    } else if (m->dpad_ls == 2) {
+        // 1.5-beta3 (GitHub D#132, `dl=2`): one way. The D-pad ALSO moves the game's left stick (full deflection; while a
+        // direction is held it wins, as a whole); the left stick stays the left stick; the D-pad rests for the game
+        if (sx || sy) {
+            int cx = wf_rest(s, WF_LX), cy = wf_rest(s, WF_LY);
+            lx = sx ? cx + sx * (s->info[WF_LX].maximum - cx) : cx;
+            ly = sy ? cy + sy * (s->info[WF_LY].maximum - cy) : cy;
+        }
+        sx = 0; sy = 0;
     }
     if (hx) sx = hx;
     if (hy) sy = hy;
@@ -779,9 +1043,10 @@ static inline void wf_app_stick(const wf_state *s, const wf_map *m, int side, in
 }
 
 /**
- * Parse a profile line: "L=n|x|0 k<src>=<dst> sw=0|1 ms=0|1|2 dl=0|1 il=0|1 ir=0|1 td=0|1" (codes in
+ * Parse a profile line: "L=n|x|0 k<src>=<dst> sw=0|1 ms=0|1|2 dl=0|1|2 il=0|1 ir=0|1 td=0|1" (codes in
  * hex or decimal; dst 0 = itself, 65535 = none, 0x220..0x223 = D-pad). Home/Back can't be
  * remapped. Returns 0 on success; on any bad token the map is left untouched.
+ * 1.5-beta3 D-10: "cm<code>=<units>", the combos' hold ([wf_map.chord]).
  */
 static inline int wf_parse(wf_map *out, const wf_state *s, const char *line) {
     wf_map m; wf_map_reset(&m);
@@ -811,6 +1076,16 @@ static inline int wf_parse(wf_map *out, const wf_state *s, const char *line) {
             m.fire[src] = (unsigned char)n;
             continue;
         }
+        // 1.5-beta3 D-10: cm<code>=<units> — a combo's modifier (a pad button, not Home / Back, or a D-pad direction) and what
+        // its combos take second that the key filter can't hide (WF_CH_*, 0..15)
+        if (k[0] == 'c' && k[1] == 'm') {
+            char *e2; long c = strtol(k + 2, &e2, 0);
+            int ok = c >= WF_HAT_UP && c <= WF_HAT_RIGHT;
+            for (int i = 0; !ok && i < s->nk; i++) if (s->keys[i] == c && !wf_is_system((int)c)) ok = 1;
+            if (*e2 || e2 == k + 2 || !ok || n < 0 || n > WF_CH_ALL) return -1;
+            m.chord[c] = (unsigned char)n;
+            continue;
+        }
         if (!strcmp(k, "tr")) { if (n < 2 || n > 30) return -1; m.turbo_hz = (int)n; continue; }
         // round 8: dzl/dzr 0..30 · ozl/ozr 70..100 · cvl/cvr 0..2 · tlo 0..50 · thi 50..100
         if ((!strcmp(k, "dzl") || !strcmp(k, "dzr"))) { if (n < 0 || n > 30) return -1; m.dz[k[2] == 'r'] = (int)n; continue; }
@@ -826,9 +1101,10 @@ static inline int wf_parse(wf_map *out, const wf_state *s, const char *line) {
         if (!strcmp(k, "thi")) { if (n < 50 || n > 100) return -1; m.thi = (int)n; continue; }
         // b19 (GitHub #96): both sticks on one of the game's: 0 none · 1 its left stick · 2 its right stick
         if (!strcmp(k, "ms")) { if (n < 0 || n > 2) return -1; m.merge_sticks = (int)n; continue; }
+        // 1.5-beta3 (GitHub D#132): 0 the D-pad · 1 swapped with the left stick · 2 also the left stick
+        if (!strcmp(k, "dl")) { if (n < 0 || n > 2) return -1; m.dpad_ls = (int)n; continue; }
         if (n != 0 && n != 1) return -1;
         if (!strcmp(k, "sw")) m.swap_sticks = (int)n;
-        else if (!strcmp(k, "dl")) m.dpad_ls = (int)n;
         else if (!strcmp(k, "il")) m.inv_ly = (int)n;
         else if (!strcmp(k, "ir")) m.inv_ry = (int)n;
         else if (!strcmp(k, "xl")) m.inv_lx = (int)n;

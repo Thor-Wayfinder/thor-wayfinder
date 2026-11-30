@@ -200,21 +200,23 @@ fun RemapTarget.label(look: PadLook): String = when (this) {
     else -> label()
 }
 
-/** Short words for tags and chips in [look]'s names: ⌨ = a keyboard key, 🖱 = the mouse, ★ = a Wayfinder action.
- *  dev build 16 (WP5): moved from RemapScreen (its no-look short() = the Thor's names). */
+/** Short words for tags and chips in [look]'s names. dev build 16 (WP5): moved from RemapScreen (its no-look short() = the
+ *  Thor's names). 1.5-beta3 b3zb (gc_words 1.2, SourceRulesTest rule 16): no emoji tags any more — a key is "Key F2", the
+ *  mouse its click's name, an action its name. */
 fun RemapTarget.short(look: PadLook): String = when (this) {
     is RemapTarget.Button -> Vocab.spoken(b, look)
     RemapTarget.None -> "Nothing"
-    is RemapTarget.Key -> "⌨ " + label()
-    is RemapTarget.Keys -> "⌨ " + label()
+    is RemapTarget.Key -> "Key " + label()
+    is RemapTarget.Keys -> "Keys " + label()
     is RemapTarget.Buttons -> label(look)
     is RemapTarget.Macro -> "Macro (${steps.size})" + if (armed) "" else " · off"
-    is RemapTarget.Mouse -> "🖱 " + label()
-    is RemapTarget.Action -> if (a == ThorAction.BACK) "Android Back" else "★ " + when (a) {
+    is RemapTarget.Mouse -> label()
+    is RemapTarget.Touch -> "Touch"                                                     // 1.5-beta3 (D#116)
+    is RemapTarget.Action -> if (a == ThorAction.BACK) "Android Back" else when (a) {
         ThorAction.SWAP_OR_SEND -> "Move/swap"; ThorAction.CLEAR_BACKGROUND -> "Close apps"; ThorAction.CLOSE_APP -> "Close this app"; ThorAction.RECENTS -> "Recents"
         ThorAction.SCREENSHOT -> "Screenshot"; ThorAction.TOGGLE_SECOND_SCREEN -> "Bottom screen"; ThorAction.TOGGLE_KEEP_AWAKE -> "Stay awake"
         // build 18 (GitHub #91, #83, #81)
-        ThorAction.TOGGLE_TOP_SCREEN -> "Top screen"; ThorAction.WAYFINDER_OFF -> "Wayfinder off"; ThorAction.NOTHING -> "Nothing"
+        ThorAction.TOGGLE_TOP_SCREEN -> "Top screen"; ThorAction.BOTH_DARK -> "Both dark"; ThorAction.WAYFINDER_OFF -> "Wayfinder off"; ThorAction.NOTHING -> "Nothing"
         ThorAction.FOCUS_SWITCH_UP -> "Controller ↑"; ThorAction.FOCUS_SWITCH_DOWN -> "Controller ↓"; ThorAction.FOCUS_LOCK_TOGGLE -> "Lock controller"
         ThorAction.KEYBOARD -> "Kbd & mouse"; ThorAction.QUICK_MENU -> "Quick panel"; ThorAction.BRIGHTER -> "Brighter"
         ThorAction.DIMMER -> "Dimmer"; ThorAction.FPS_COUNTER -> "FPS"

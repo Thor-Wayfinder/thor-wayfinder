@@ -1,5 +1,242 @@
 # Changelog
 
+## 1.5-beta3, November 2026 (pre-release)
+
+A third test version of 1.5: everything below is new since 1.5-beta2. 1.4.1 stays the current release, and the
+Download link and Wayfinder's update notice still point to it. Going back to 1.4.1 or an earlier beta needs an
+uninstall, and Wayfinder's settings go with it. Make a backup first (More › Help & status › Back up now): after a
+reinstall, it brings back your game controls, but not your combos and settings.
+
+**Before you install**
+- **Many settings moved** to make the pages shorter. Nothing you set was reset: every setting keeps its value. The
+  list is under "Where things moved" below, and Search finds every setting at its new place.
+- **Wayfinder Keyboard's keys are flat (Plain) after the update**, unless you picked a look before. Keyboard › How the
+  keys look brings Glass back, or picks Black keys.
+- **Keep the navigation bar hidden** can now hide the gesture bar too (see New). If you pick Hide both bars, turn the switch
+  off again before you uninstall Wayfinder.
+
+**New**
+- **A Japanese keyboard** (#148): Keyboard › Add a language › 日本語 (ローマ字). Type in romaji, it shows as kana, and a
+  row above the keys offers kanji, single kanji, katakana and the letters (L1 / R1 or Y to choose, Start or A to put it
+  in, or a tap). The dictionary comes from Mozc and is inside the app: nothing goes online.
+- **Chinese pinyin** (#124, #128): Keyboard › Add a language › 中文 (拼音). Pinyin without tones, the first letters are
+  enough ("zg" for 中国), words and characters in a row above the keys. The data is inside the app too.
+- **The "?" help sheets**: a card, a row or a section with more to say shows a short line and a "?". Touch the "?", or
+  press Y (△ on a PlayStation controller) on it, to read the whole text, written from the code and in the names of the
+  controller you hold. Search also finds words inside these texts ("in its help"). Wayfinder's pages and Game
+  controls: Test it and the quick panel keep their Y.
+- **A new look** (More › Appearance): Style, Glass as before or Plain (solid cards, no blur, easier to read, and it uses
+  less power), with a High contrast switch under Plain. Colour set: Blue as before, Violet, Ember, Forest or Ocean.
+  Glass backdrop, See-through glass and Light refraction are now in the Style card.
+- **Keyboard looks** (Keyboard › How the keys look), for Wayfinder Keyboard and Keyboard & mouse: Glass, Plain or Black
+  keys, Key colours (Wayfinder's blue, the colour sets or your own) and See-through keys, up to 60 %, so the game shows
+  through while the letters stay readable.
+- **Magnetic charging cable** (#149, Battery › Sleep & standby, off by default): when a magnetic cable makes the Thor
+  think its lid closed, Wayfinder ignores the lid until you unplug. While the lid reads closed, the power button may not
+  wake the Thor: unplug the cable or wake it another way.
+- **The gesture bar** (Screens › More options › Keep the navigation bar hidden): turning the switch on now asks first,
+  "Hide both bars" also hides the small white gesture bar, "Only the navigation bar" works as before. The screens may
+  flicker once, and swiping up still works. Already on after the update? Turn it off and on to be asked.
+- **Screen recording with sound** (#119, #88): Screens › Screenshots › Sound, Off as before or Game sound. Game sound
+  records the top screen with the game's sound, after Android asks you each time. Apps that refuse to be recorded stay
+  silent.
+- **Controller pages with pictures**: each controller is drawn as it looks, with its player number and battery. Face
+  buttons, which screen has the controller, what the PS button does and the Home, Back and AYN buttons are shown as
+  pictures, and "What games see" shows who is player 1, 2, 3.
+- **Game controls, rebuilt** (Home + X): on the top screen a part's settings open in a panel beside the drawing, which
+  stays in view. A button "becomes" a Button, Key, Mouse, Touch, Action or Macro, and fires as One press, Rapid, Stays
+  on, Hold: 2nd or Twice: 2nd. Sticks, triggers, the D-pad and the gyro have pictures, Changes lists every change with
+  Reset all first, and each change is written beside its button.
+- **New in Game controls**: a stick that presses buttons (#133), Flick for games aimed with the mouse (#117), a button
+  that touches a spot on the screen, picked with a tap or with the stick (#116), a gyro Still zone (#117), and a D-pad
+  that also moves the left stick (#132).
+- **The quick panel**: a Frame rate card (average, lowest, the last minute's graph; add it in Arrange), Details shows
+  what you choose (Usage, Time left, Storage and Frame rate are new) in three sizes, and its sheet can keep the last 10
+  minutes as graphs. Arrange the panel's cards by drag and drop, in the panel or on Quick panel › Panel cards (#72). The
+  Brightness and Volume cards remember if they were open (#136).
+- **Combos**: Change the order (#123) puts your combos in the order you want, for the Combos page, the list while you
+  hold Home and Your combos. The list while holding can be a table or cards, and see-through. AYN combos with sticks
+  (#114, #76, off by default): AYN + a stick, a trigger or the D-pad can be a combo while Game controls run.
+- **Music combos** (#135): Play / pause, Next track and Previous track, for a combo, the AYN button or a game button.
+- **Keyboard & mouse**: Which pads show (#65) hides the pads and trackpad modes you never use.
+- **Show the frame rate › Anywhere** (#118): put the counter anywhere on the screen.
+- **More › Language** (#128): Wayfinder can now be translated. English only for now.
+- **Pop-ups that confirm what you did** (#140, More › Hints & pop-ups): Off hides every confirmation, wherever it comes
+  from. Pop-ups that say something went wrong or ask you something still show.
+- **Both screens dark** (#146): a new action you can put on a combo. Both screens go black while the game keeps running
+  and the Thor stays awake, for a long grind without burn-in. A double tap or the same combo brings them back. Your last
+  choice wins, one screen is never left dark, and a swap or a send onto a dark screen wakes it first.
+- **Double tap a black bottom screen to turn it back on.** It works whatever made it black (Wayfinder's own black
+  screen, AYN's bottom screen off, another app) and whatever "Wake with a double tap" is set to.
+
+- **One screen and TV** (#153): docked to a TV with the bottom screen dark, or on a handheld with one screen, Wayfinder
+  uses only the screen you see. It opens there, without Your combos; the two-screen features say why they can't act, the
+  bottom screen's settings are dimmed, and their quick panel shortcuts are dimmed and say why; Home on the top or both screens goes home on the screen you use; a text box on
+  the TV gets Wayfinder Keyboard on the TV; a game on the TV gets its performance settings and Do not disturb. Unplug the
+  TV and everything is as you set it.
+- **With a TV plugged in** (Screens › More options): choose which screens turn off when docked: both (the default, as
+  before), only the bottom one, or only the top one, so the bottom screen stays on beside the TV for two-screen games.
+  With the top one, Wayfinder turns AYN's own setting off while docked and back on when you unplug. With a TV beside
+  two lit screens, Top screen off and Both screens dark leave the top screen on, and turn it back on if it was off.
+- **A plugged-in second screen**: on a handheld with one screen, a small add-on screen such as the Retroid Dual Screen
+  add-on is the second screen again when it gives its size. Screens › More options › With a TV plugged in lets you say
+  it is a TV or monitor, or a second screen, instead.
+- **Help in Game controls**: Y explains the control, row or panel you are on, everywhere in Game controls and over a game
+  too. A panel's header has a "?" for touch, and B goes back to Game controls.
+- **Keep a player's place** (Controller › Settings for every controller): choose how long a controller that goes off
+  keeps its player place: 30 minutes (as before, the default), until the game closes (12 hours at most), or not at all.
+
+**Changes**
+- **Shorter pages**: less used settings are behind one "More options" row per page, and a few cards became one (Where
+  Wayfinder opens, Off when unused). See "Where things moved".
+- **Keyboard & mouse types through a keyboard of its own**, "Wayfinder Keys", so RetroArch's keyboard hotkeys on the
+  Emulator pad (Menu F1, Pause…) keep working. Held keys now repeat like a real keyboard's, and a Shift, Ctrl or Alt
+  you hold or latch also applies to touches while it is down.
+- **Which screen has the controller**: Always top or Always bottom picked in Wayfinder starts when you leave Wayfinder,
+  so the page you are on keeps the controller until then.
+- On the Glass look, a page's main buttons have white words and a ring in the accent colour, so they read over a bright
+  wallpaper. Buttons that delete something, like Reset the panel, have white words and a red ring. Plain keeps its
+  coloured words.
+- Wayfinder's window opened by a link, the quick panel, a combo or Keyboard & mouse opens on the screen set in Where
+  Wayfinder opens, or on the screen a link names, and keeps its page when the Dark theme changes.
+- **Automatic backups** say when the last one was made, or why it failed. A full restore keeps this Thor's backup
+  folder and what you picked for the gesture bar.
+- Search ranks the best match first ("dark" finds Theme, "popup" finds Pop-ups that confirm what you did), and a result
+  found in a help text opens its page on that setting.
+- The quick panel's Refresh rate and Frame rate tiles say what each press does. With Pulse installed, the Fan and
+  Refresh rate tiles leave them to Pulse, as Performance did.
+- Changing a combo's buttons keeps its place in the list, a music combo with nothing playing says "Nothing playing",
+  and a combo that can't fire now says why on its row.
+- No more long dashes in the app's texts: a value not read yet shows "…", ranges read "5 to 100 %".
+- "Press again to …" buttons wait 5 seconds for the second press (it was 3).
+- In "Pick its action" and the AYN button's pickers, L1 and R1 jump to the previous or next group of actions.
+- The frame-rate counter steps aside while the list of your combos shows, so it never covers its title.
+- In Game controls, L1 and R1 switch controllers from the header too, Changes opens on your first change, and Right from
+  Performance (Game settings, top screen) reaches the Shift button.
+
+- **Reset in Game controls is held**: hold X, or the Reset button, for 3 seconds. A ring fills and the Thor buzzes when
+  it is done; let go sooner and nothing is reset. Y no longer resets.
+- In Game controls, the face buttons switch on the header's Face buttons only, and L1 / R1 change The whole D-pad.
+- Game controls' words are clearer, and Performance is in Game settings. A controller's Which controls › replaces its
+  row of buttons. Motion aim says Speed, Invert and Turning it aims, and tags say "Key F2" instead of symbols.
+- Keyboard & mouse: the tab names show for a few seconds when it opens and after L1 / R1, and on the tab the controller
+  is on.
+- Quick panel: press A on a slider to change it with left and right, then A or B. Moving over a slider no longer changes
+  it.
+- Docked, Wayfinder turns a screen off only when AYN's setting to turn the screens off is on (with both screens chosen).
+  With it off, both screens stay on and Wayfinder keeps its two screens beside the TV.
+- Your combos says which screen has the controller, as the Hub's strip does: "Controller: Top screen · stays where you
+  send it".
+
+**Fixes**
+- A game's bottom screen set to Off from Game controls on the bottom screen covered the open page. The screen now turns
+  off when you close Game controls.
+- A game set to Keep on now wakes the bottom screen again when you come back to it from Wayfinder.
+- After a help link to a setting on the same page, B goes back to where you were instead of leaving the page.
+- In Game controls, a long title beside Close and Reset was cut with "…": it now has its own line, with Close and Reset under it.
+- Removing a game's last change in Game controls no longer leaves it counted as set up.
+- After you change where the controller goes in Wayfinder, with a button or a touch, the keyboard opens again in Search:
+  the controller comes back to Wayfinder's window.
+- Wayfinder Keyboard's preview shows "…" where the start of a long text is cut.
+- Games on the bottom screen shows two columns.
+- When the buttons you press for a combo are already used, the focus starts on Try again, so one press no longer moves the
+  other combo.
+- The focus no longer disappears after you delete the last app pair, or turn off AYN's "press Home twice" from its warning.
+- The Back button's B badge uses your Button colours, like the other badges.
+- A chosen option's check mark no longer covers the end of a long name.
+- Keyboard & mouse with the controller: L1 and R1 come back to the key you left on each pad, the Guide's Retry gets the
+  focus when its page can't load, and its messages no longer cover the header.
+- A recording started with a combo now says the same combo stops it.
+- With Wayfinder turned off, the bottom screen no longer shows Your combos.
+- Help's "Turn it back on" no longer moves the controller to the bottom screen when the top one has it.
+- **A home screen app's own settings were ignored** (#150): with no app open, the settings of Cocoon, iiSU or another
+  launcher now count (bottom screen Keep on or Off, performance, fan, refresh rate, stick lights, combos, frame rate).
+- The Performance tile left a Smart fan on Quiet after Standard, Medium, High and back: each level gets its fan back.
+- "Stays where you send it" said "locked" after a send: it now says "Controller on the top screen", or that it is
+  already there.
+- A pop-up over Wayfinder's window covered the Ko-fi button: it sits at the bottom now.
+- On the bottom screen the Hub's Search button was cut: it reads "Search" there, with the Ko-fi cup beside it.
+- Search: "close this app" finds Close this app. Back from a result, the first key you type replaces the old search.
+- After a touch on a choice, the controller's ring moves to the option you touched, so a card no longer shows two
+  highlights.
+- Keyboard & mouse on the bottom screen: "B back to the game" and "Sending to" share the line under the tabs, so they no
+  longer cover the tabs' names, and a long app name shows whole on every tab.
+- With "The panel takes the controller" off, the quick panel no longer shows a ring.
+- Games: every game set up comes before the ones that are not, A to Z.
+- "Open it now" on a game's page gives Guide & notes the controller. The Guide that opens by itself beside a game, with
+  no lock, gives the buttons back to the game.
+- "Your combos" no longer covers an app or Guide & notes that Wayfinder opens on the bottom screen, or the app you
+  send the controller to with a combo.
+- A second screenshot pressed while the first was still saving was lost with no word: it now says "Too soon after the
+  last screenshot: try again".
+- Sleep & standby's JamesDSP item works with Rootless JamesDSP too.
+- "Everything" (More › Features) no longer turns Your combos back on when you had turned it off.
+- Help & status › Input layer: while it works, A opens Controller › Where Game controls work (it did nothing).
+- "Turn Wayfinder back on": the controller lands on the first card once it is back on.
+- Details' battery and the Battery page say "45 min left" under an hour, and the volume pop-up reads in %.
+- Docked to a TV, the "bottom screen" choices (Where Wayfinder opens, swaps, screenshots, the frame-rate counter) could
+  pick the TV: they now always use the Thor's own bottom screen.
+- A black bottom screen could look stuck: Wayfinder's black screen no longer covers the lock screen when the Thor wakes,
+  never stays up after Wayfinder stops or restarts, and still wakes when Wayfinder is busy. Help's "Turn it back on" says
+  when the screen still reads dark, and what to try then.
+- Home + right stick could leave the controller on the other screen: when the stick sprang back after a hard flick, or
+  when you sent it while a swap was still moving the apps. It now stays where you sent it.
+- The Hub's "On the screens" could name the screens the wrong way round after the Hub moved to the other screen.
+- Keyboard & mouse: changing tabs no longer leaves the light on the Emulator pad's Save or Load state key, where one
+  stray A wrote over the game's state.
+- Changing a combo's buttons: if the presses stop reaching the card, it says "Stopped listening. Try again." instead of
+  still saying it listens while the combo runs its action.
+
+**Where things moved** (old place → new place; every setting keeps its value)
+- More › Appearance › More options › Hub screen, and More › Hints & pop-ups › Combos on the other screen → Screens ›
+  More options › Where Wayfinder opens ("Top, combos below" is the old Combos on the other screen)
+- Screens › Turn it off when unused (switch and timer) → Screens › Off when unused (Never, 15 s, 30 s, 1 min, 2 min)
+- Screens › Screens back after a restart → Screens › More options › Screens back after a restart
+- Screens › More options › Animate apps moving between screens → More › Appearance › Animate apps moving between screens
+- Controller › Open on the other screen → inside Controller › Where Game controls work
+- Controller › The Thor › Names as printed, Its name in games, Home needs two presses → Controller › The Thor › More
+  options
+- Controller › The Thor › Combos, and a controller's Combos → Controller › Combos (the rows are gone)
+- Controller › The Thor › Games → the Games tile on Wayfinder's home
+- Controller › your controller › When it's read wrong › Re-centre its sticks → Sticks and deadzone, right under Test it
+- Controller › Settings for every controller › New controllers play as Thor's, Combine Joy-Cons → its More options
+- Games › a game › When it changes screen, Back button → Games › a game › More options
+- Battery › Sleep & standby › the four "Only…" conditions and What it did → Battery › Sleep & standby › More options
+- Quick panel › the AYN button's tap, hold and double tap → Controller › Combos (Quick panel has one row that opens them)
+- Quick panel › More options › The panel takes the controller → Quick panel › The panel takes the controller
+- The panel's Arrange › Cards → drag and drop in the panel's Arrange, also on Quick panel › Panel cards
+- More › Features › Quick panel (switch) → a row that opens Quick panel's AYN button switch
+- Keyboard › Keyboard & mouse for games → a fold of the same name (press it to open)
+- Keyboard › More options › the controller's keys → on the keyboard itself (its Buttons key, or click the left stick)
+- More › Help & status › Screens right now → the status strip on Wayfinder's home
+- More › Help & status › About › Combos → Controller › Combos
+- More › Help & status › If something's wrong › the questions → behind one row, Questions and fixes
+- More › Help & status › Clear the Guide's site data, Remove the offline copies → More › Help & status › Guide & notes
+  data
+- More › Appearance › More options › Glass backdrop, See-through glass, Light refraction → More › Appearance › Style
+- Game controls: Reset all is first in Changes; Game settings is in three groups (this game, all of the app, these
+  controls); a controller's SL, SR or Home given to the game has its own panel on the drawing; a stick's inverts, swap
+  and deadzone are in its Stick feel; the gyro's finer settings are in More gyro feel.
+- Game controls › the header's Performance › → Game settings › Performance
+
+**Names that changed**
+- Screens › "Turn it off when unused" → "Off when unused"; Stick lights › "Same colour on both sticks" → "Rings in step";
+  Combos › "Your combos" (the section) → "Home and Back combos"; Hints & pop-ups › "Pop-ups after a combo" → "Pop-ups that
+  confirm what you did".
+- Game controls: How it fires "Normal, Turbo, Toggle, Long press, Double press" → "One press, Rapid, Stays on, Hold: 2nd,
+  Twice: 2nd"; a button's tabs → "Button, Key, Mouse, Touch, Action, Macro"; "Listen for a button" → "Press the new
+  button"; the D-pad's "Put all four back" → "Reset all four"; a stick's "4 keys" → "4 directions"; "More feel" →
+  "More gyro feel"; motion aim's "Sensitivity" → "Speed"; "When it moves to the other screen" → "Controller when the
+  app moves".
+- Games: a game's "When it changes screen" → "When the app moves".
+
+**Known limits**
+- More › Language lists English only: no translation ships yet.
+- Other apps' Quick Settings tiles can't go in the quick panel: Android doesn't let another app press them.
+- With Hide both bars on, the gesture bar stays hidden after an uninstall. Turn the switch off first, or, after an
+  uninstall: `adb shell cmd overlay disable com.android.shell:wf_handle_light`, then the same with `wf_handle_dark`,
+  then restart the Thor.
+
 ## 1.5-beta2, November 2026 (pre-release)
 
 A second test version of 1.5: everything below is new since 1.5-beta1. 1.4.1 stays the current release, and the

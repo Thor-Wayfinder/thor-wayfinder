@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,10 +57,11 @@ fun EqCurve(out: HeadphoneEq.Out, gains: List<Float>) {
     var focused by remember { mutableStateOf(false) }
     val gate = remember { app.wayfinder.ui.ReleaseGate() }
     val req = remember { androidx.compose.ui.focus.FocusRequester() }
+    val mem = app.wayfinder.ui.LocalFocusMemory.current        // 1.5-beta3 H0 review: a help sheet gives the focus back here
     app.wayfinder.ui.OfferEntry(req)                           // dev build 16 (WP7): an entry candidate, in page order
     val latest by rememberUpdatedState(gains)
     fun set(i: Int, db: Float) {
-        val v = Math.round(db.coerceIn(-12f, 12f)).toFloat()
+        val v = Math.round(db.coerceIn(-HeadphoneEq.RANGE_DB, HeadphoneEq.RANGE_DB)).toFloat()
         if (latest[i] != v) HeadphoneEq.edit(out, i, v)
     }
     fun label(f: Int) = if (f >= 1000) "${f / 1000}k" else "$f"
@@ -70,16 +71,16 @@ fun EqCurve(out: HeadphoneEq.Out, gains: List<Float>) {
         app.wayfinder.ui.GlyphText(when {
             sel >= 0 -> HeadphoneEq.FREQS[sel].let { f -> if (f >= 1000) "${f / 1000} kHz" else "$f Hz" } + "  ·  " + (if (gains[sel] > 0) "+" else "") + "${gains[sel].toInt()} dB" +
                 // build 18 (B17, MORE-D11): the hand's A drawn as its badge (A7's token), the arrows stay text
-                if (editing) "   —  ◀ ▶ another point · ▲ ▼ move it · ${Say.keyMenu(ThorButton.A)} done" else ""
+                if (editing) "   ·  ◀ ▶ another point · ▲ ▼ move it · ${Say.keyMenu(ThorButton.A)} done" else ""
             focused -> "${Say.keyMenu(ThorButton.A)} to shape the curve with the D-pad"
-            else -> "Drag a point up for more, down for less — bass on the left, treble on the right"
+            else -> "Drag a point up for more, down for less: bass on the left, treble on the right"
         }, color = if (sel >= 0) g.accent else g.textTertiary, style = MaterialTheme.typography.bodySmall)
         Box(Modifier.fillMaxWidth().height(220.dp)
             .focusRequester(req)
             // dev build 17 (WP8): the one focus look, inside its edge; the 1 dp frame stays
             .focusIndicator(RoundedCornerShape(Radii.Control), inset = true)
             .border(1.dp, g.textTertiary.copy(alpha = 0.3f), RoundedCornerShape(Radii.Control))
-            .onFocusChanged { focused = it.isFocused; if (!it.isFocused) { editing = false; sel = -1; gate.armed = false } }
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) mem?.last = req; if (!it.isFocused) { editing = false; sel = -1; gate.armed = false } }
             .onKeyEvent { e ->
                 // dev build 16 (WP7): A toggles shaping on a release seen here (its press came here); B ends it as before
                 if (app.wayfinder.ui.ReleaseGate.isSelect(e)) return@onKeyEvent gate.onKey(e) {

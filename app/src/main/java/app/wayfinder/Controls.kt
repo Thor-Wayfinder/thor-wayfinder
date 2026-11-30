@@ -89,10 +89,37 @@ data class Trigger(val button: ThorButton, val press: Press = Press.TAP, val mod
 /** [arg]: only for [ThorAction.OPEN] — what it opens ([OpenTargets]). */
 data class Binding(val trigger: Trigger, val action: ThorAction, val arg: String? = null)
 
+/** D-21: a saved combo that can't fire now, and why (null: it can). The Combos page says it on the combo's row and in its
+ *  editor; the combo is kept (it fires again once that changes). */
+object ComboIdle {
+    enum class Why { AYN_IS_AYNS, FLICK_LAYER, FLICK_AYN }
+    /** [aynOurs]: the AYN button is Wayfinder's ("AYN button opens the panel" on). A flick after another button than Home or
+     *  Back (AYN, a game button) reaches the engine only while Game controls are off: Home and Back are held apart.
+     *  1.5-beta3 step M (F5): AYN too, unless "AYN combos with sticks" is on ([aynGate]: AYN held holds the game back, so its
+     *  flicks come); off, AYN + a flick says where that switch is ([Why.FLICK_AYN]).
+     *  1.5-beta3 D-10: a game button (or the D-pad) + a flick fires with Game controls on now: held, it holds that stick back
+     *  from the game and the layer hands it to Wayfinder ([ChordHoldRules]); with them off the raw flicks, as before. So
+     *  [Why.FLICK_LAYER] is never the answer any more (the value and its words are kept: [words] covers every [Why]). */
+    fun of(t: Trigger, aynOurs: Boolean, aynGate: Boolean = false): Why? = when {
+        t.modifier == ThorButton.AYN && !aynOurs -> Why.AYN_IS_AYNS
+        t.button.isFlick && t.modifier == ThorButton.AYN -> if (aynGate) null else Why.FLICK_AYN
+        else -> null
+    }
+    /** Its line, in [look]'s names: [aynSwitch] is the place of the AYN button's switch, [home] / [back] the hand's buttons,
+     *  [gateSwitch] the place of "AYN combos with sticks" (F5). */
+    fun words(why: Why, ayn: String, aynSwitch: String, home: String, back: String, gateSwitch: String = "AYN combos with sticks"): String = when (why) {
+        Why.AYN_IS_AYNS -> "Doesn't fire now: the $ayn button opens AYN's drawer. Turn on $aynSwitch."
+        Why.FLICK_LAYER -> "Doesn't fire while Game controls are on. Then a flick works only with $home or $back held."
+        Why.FLICK_AYN -> "Doesn't fire while Game controls are on. Turn on $gateSwitch."
+    }
+}
+
 object ControlsStore {
     private const val KEY = "bindings_v1"
     private lateinit var prefs: SharedPreferences
     @Volatile private var bindings: List<Binding> = defaults()
+    /** 1.5-beta3 step M (F4): the order you arranged ([ComboOrder]); null = never arranged, today's order. */
+    @Volatile private var stored: List<String>? = null
 
     /** Bumps on every change so Compose screens can observe it. */
     val version = mutableIntStateOf(0)
@@ -169,6 +196,8 @@ object ControlsStore {
     fun init(ctx: Context) {
         if (::prefs.isInitialized) return
         prefs = ctx.applicationContext.getSharedPreferences("thor_settings", Context.MODE_PRIVATE)
+        // 1.5-beta3 step M (F4): a new key, absent = today's order (read first: an upgrade's save keeps it)
+        stored = ComboOrder.parse(prefs.getString(ComboOrder.KEY, null))
         prefs.getString(KEY, null)?.let { s ->
             runCatching {
                 val arr = JSONArray(s)
@@ -236,30 +265,53 @@ object ControlsStore {
     fun effectiveTriggerFor(pkg: String?, action: ThorAction): Trigger? =
         effective(pkg).firstOrNull { it.action == action }?.trigger
 
-    /** Bind [action] to [trigger]; whatever used that trigger before is unbound. */
+    /** Bind [action] to [trigger]; whatever used that trigger before is unbound. 1.5-beta3 step M (D-21): in place, a changed
+     *  combo keeps its place (it went to the end of the list and the sheet); a new one goes at the end. */
     fun bind(action: ThorAction, trigger: Trigger) =
-        save(bindings.filter { it.action != action && it.trigger != trigger } + Binding(trigger, action))
+        save(ComboOrder.replace(bindings, { it.action == action }, Binding(trigger, action)))
 
     fun unbind(action: ThorAction) = save(bindings.filter { it.action != action })
 
     /** Round 8 — "Open…" combos: several, each with its target. [old] = the trigger being changed. */
-    fun opens(): List<Binding> = bindings.filter { it.action == ThorAction.OPEN }
+    // 1.5-beta3 step M (F4): in the one order ([order]; as stored until you arrange them)
+    fun opens(): List<Binding> = ComboOrder.sort(bindings.filter { it.action == ThorAction.OPEN }, order())
     fun bindOpen(arg: String, trigger: Trigger, old: Trigger? = null) {
         if (!OpenTargets.valid(arg)) return
-        save(bindings.filter { it.trigger != trigger && !(it.action == ThorAction.OPEN && it.trigger == old) } + Binding(trigger, ThorAction.OPEN, arg))
+        // 1.5-beta3 step M (D-21, F4): in place, and its place in the order follows its new buttons
+        if (old != null) stored = ComboOrder.rename(stored, ComboOrder.OPEN_ID + ComboOrder.tid(old), ComboOrder.OPEN_ID + ComboOrder.tid(trigger))
+        save(ComboOrder.replace(bindings, { old != null && it.action == ThorAction.OPEN && it.trigger == old }, Binding(trigger, ThorAction.OPEN, arg)))
     }
     fun unbindOpen(trigger: Trigger) = save(bindings.filter { !(it.action == ThorAction.OPEN && it.trigger == trigger) })
 
-    fun resetDefaults() = save(defaults())
+    /** "Reset": the default combos, in the default order (1.5-beta3 step M: the order you arranged goes too). */
+    fun resetDefaults() { stored = null; save(defaults()) }
+
+    /** 1.5-beta3 step M (F4): the one order of every combo's id ([ComboOrder.full]): the page's, the list's, the sheet's. */
+    fun order(): List<String> = ComboOrder.full(bindings, stored)
+    /** Whether you arranged them ("Back to the usual order" shows). */
+    fun arranged(): Boolean = stored != null
+    /** [list] as the held list and Your combos show it: in [order], the page's order. 1.5-beta3 (LAST_fixes): before you
+     *  arranged them too (they kept the stored order then, while the page sorted by buttons: two orders until the first
+     *  arrange, and again after "Back to the usual order"). */
+    fun listed(list: List<Binding>): List<Binding> = ComboOrder.sort(list, order())
+    /** The order you arranged ([ids], every combo's id or a part of them: [ComboOrder.within]); saved at once. */
+    fun arrange(ids: List<String>) { stored = ComboOrder.within(order(), ids); save(bindings) }
+    /** Back to today's order (the key removed). */
+    fun usualOrder() { stored = null; save(bindings) }
 
     fun actionUsing(trigger: Trigger): ThorAction? = bindings.firstOrNull { it.trigger == trigger }?.action
 
     private fun save(list: List<Binding>) {
         bindings = list
+        // 1.5-beta3 step M (F4): a combo removed leaves the order (added again, it goes at the end, as a new one)
+        stored = stored?.let { s -> val have = list.map(ComboOrder::id).toSet(); s.filter { it in have } }
         if (::prefs.isInitialized) {
             val arr = JSONArray()
             list.forEach { arr.put(JSONObject().put("trigger", it.trigger.toJson()).put("action", it.action.name).apply { it.arg?.let { a -> put("arg", a) } }) }
-            prefs.edit().putString(KEY, arr.toString()).apply()
+            val e = prefs.edit().putString(KEY, arr.toString())
+            val s = stored
+            if (s == null) e.remove(ComboOrder.KEY) else e.putString(ComboOrder.KEY, ComboOrder.format(s))
+            e.apply()
         }
         version.intValue++
     }

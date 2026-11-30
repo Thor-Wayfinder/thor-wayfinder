@@ -70,6 +70,7 @@ object GameProfiles {
         .map { it.key to it.value }.sortedBy { it.second.title.lowercase() }
 
     fun set(key: String, p: GameProfile) {
+        dropped.remove(key)
         cache[key] = p
         prefs?.edit()?.putString(key, p.toJson())?.apply()
         AppConfigStore.version.intValue++
@@ -81,13 +82,26 @@ object GameProfiles {
     /** 1.3: [key]'s profile has nothing of its own left (its app's controls, no settings): removed. dev build 16 (WP4): a
      *  controller's own controls for the game no longer keep it — they play without it (the running game, X7), and a plain
      *  copy kept alive would freeze the Thor's controls for that game at the copy (its app's changes stop reaching it). */
-    fun removeIfPlain(key: String) {
+    fun removeIfPlain(key: String, keepForPage: Boolean = false) {
         val p = cache[key] ?: return
-        val a = AppConfigStore.get(pkgOf(key))
-        fun r(x: PadRemap?) = x?.takeIf { !it.isEmpty }
-        if (p.perf == null && p.fan == null && p.hz == null && p.lights == null && p.second == null && p.fps == null && p.extFirst == null &&
-            p.face == a.face && r(p.remap) == r(a.remap)) remove(key)
+        if (!plain(p, AppConfigStore.get(pkgOf(key)))) return
+        if (keepForPage) dropped[key] = p
+        remove(key)
     }
+    /** Pure (B3yPassTest): [p] has nothing of its own beside its app's [a] (its app's controls and face, no setting). */
+    fun plain(p: GameProfile, a: AppConfig): Boolean {
+        fun r(x: PadRemap?) = x?.takeIf { !it.isEmpty }
+        return p.perf == null && p.fan == null && p.hz == null && p.lights == null && p.second == null && p.fps == null && p.extFirst == null &&
+            p.face == a.face && r(p.remap) == r(a.remap)
+    }
+    /** 1.5-beta3 b3y (T29, O-R4-2): a game profile Changes left plain goes at once ([removeIfPlain] with keepForPage), so its
+     *  app's tile no longer says "1 game set up". The page still open on it reads it from here ([Profiles.get]) and a next
+     *  change brings it back ([revive]): its edits are never lost (the b18i trap). Memory only; a [set] clears it. */
+    private val dropped = ConcurrentHashMap<String, GameProfile>()
+    fun dropped(key: String): GameProfile? = dropped[key]
+    /** b3z (O-Y1): [key]'s profile for a page open on it: the saved one, else the one Changes just left plain ([dropped]). */
+    fun forPage(key: String): GameProfile? = get(key) ?: dropped(key)
+    fun revive(key: String): GameProfile? = dropped.remove(key)?.also { set(key, it) }
     /** 1.4: game profiles with nothing of their own (an untouched copy left when Game controls closed by a crash or
      *  an update) — removed at service start. */
     fun dropPlain() { cache.keys.toList().forEach { removeIfPlain(it) } }
@@ -155,7 +169,7 @@ object GameProfiles {
 object Profiles {
     fun get(key: String): AppConfig =
         if (PadProfiles.isPad(key)) PadProfiles.get(key)            // a connected controller's own controls
-        else if (GameProfiles.isGame(key)) GameProfiles.get(key)?.let {
+        else if (GameProfiles.isGame(key)) (GameProfiles.get(key) ?: GameProfiles.dropped(key))?.let {   // b3y (T29)
             AppConfig(face = it.face, remap = it.remap, perf = it.perf, fan = it.fan, hz = it.hz, lights = it.lights,
                 second = it.second ?: SecondScreenPolicy.DEFAULT, fps = it.fps)
         } ?: AppConfig()
@@ -165,7 +179,7 @@ object Profiles {
         // dev build 16 (WP4): the Thor's controls never carry a controller's parts (wfpad would refuse the whole profile)
         fun thor(c: AppConfig) = c.remap?.let { r -> c.copy(remap = r.forThor().takeIf { !it.isEmpty }) } ?: c
         if (!GameProfiles.isGame(key)) { AppConfigStore.update(key) { thor(change(it)) }; return }
-        val p = GameProfiles.get(key) ?: return
+        val p = GameProfiles.get(key) ?: GameProfiles.revive(key) ?: return   // b3y (T29): one Changes just left plain comes back
         val c = thor(change(get(key)))
         GameProfiles.set(key, p.copy(face = c.face, remap = c.remap, perf = c.perf, fan = c.fan, hz = c.hz, lights = c.lights,
             second = c.second.takeIf { it != SecondScreenPolicy.DEFAULT }, fps = c.fps))

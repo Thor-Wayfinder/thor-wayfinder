@@ -41,7 +41,22 @@ object Features {
         deck = p.getBoolean("feat_deck", true)
         lights = p.getBoolean("feat_lights", true)
         asked = p.getBoolean("setup_asked", false)
+        // 1.5-beta3 review fix (D-1): beta2 kept the sheet and the layer whenever the layer was on and never cleared them, so
+        // an update can find a stale kept value that Everything would bring back. Once: dropped unless this is "Just
+        // switching screens" now (then it is that press's own value). PadLayerCtl may not be read yet: its stored mode.
+        if (!p.getBoolean(KEPT_CHECKED, false)) {
+            val layerOn = p.getString("layer_mode", null).let { it != null && it != PadLayerCtl.Mode.NOWHERE.name }
+            val e = p.edit()
+            if (dropKeptAtUpdate(listOf(moreCombos, AppSettings.aynButtonOurs, layerOn, deck, lights)))
+                e.remove(SHEET_BEFORE).remove("lite_layer_before")
+            e.putBoolean(KEPT_CHECKED, true).apply()
+        }
     }
+
+    /** Pure (FeaturesPresetTest): the one-time check at update drops a kept value unless every part is off now ([on], in
+     *  [parts] order): only "Just switching screens" keeps one. */
+    fun dropKeptAtUpdate(on: List<Boolean>): Boolean = presetOf(on) != Preset.JUST_SCREENS
+    private const val KEPT_CHECKED = "lite_kept_checked"
 
     fun enableMoreCombos(on: Boolean) { moreCombos = on; save("feat_combos", on); ControlsStore.version.intValue++ }
     fun enableDeck(on: Boolean) { deck = on; save("feat_deck", on); ControlsStore.version.intValue++ }
@@ -68,7 +83,7 @@ object Features {
         // 1.5-beta2 (review of big test t3, F8): with Nowhere, an app set to On still runs Game controls (its setting
         // wins), so Home + X and the gyro toggle work while they run there
         a == ThorAction.GAME_CONTROLS || a == ThorAction.GYRO_TOGGLE ->
-            (PadLayerCtl.mode != PadLayerCtl.Mode.NOWHERE || PadLayerCtl.wanted) && moreCombos
+            (PadLayerCtl.mode != PadLayerCtl.Mode.NOWHERE || (PadLayerCtl.wanted && !PadLayerCtl.holding)) && moreCombos
         a in SCREEN_ACTIONS -> true
         else -> moreCombos
     }
@@ -95,7 +110,10 @@ object Features {
     fun justScreens(ctx: Context) {
         // what "Everything" puts back later
         if (PadLayerCtl.mode != PadLayerCtl.Mode.NOWHERE)
-            prefs?.edit()?.putString("lite_layer_before", PadLayerCtl.mode.name)?.putBoolean("lite_sheet_before", AppSettings.controlsSheet)?.apply()
+            prefs?.edit()?.putString("lite_layer_before", PadLayerCtl.mode.name)?.apply()
+        // 1.5-beta3 (D-1, HUB-093): the combos sheet as it was, kept once (a second press must not keep its own "off")
+        val p = prefs
+        if (p != null && saveSheetBefore(p.contains(SHEET_BEFORE))) p.edit().putBoolean(SHEET_BEFORE, AppSettings.controlsSheet).apply()
         enableMoreCombos(false); enableDeck(false); enableLights(ctx, false)
         AppSettings.setAynButtonOursOn(false)
         PadLayerCtl.setMode(ctx, PadLayerCtl.Mode.NOWHERE)
@@ -107,11 +125,37 @@ object Features {
     fun everything(ctx: Context) {
         enableMoreCombos(true); enableDeck(true); enableLights(ctx, true)
         AppSettings.setAynButtonOursOn(true)
-        AppSettings.setControlsSheetOn(prefs?.getBoolean("lite_sheet_before", true) ?: true)
+        // 1.5-beta3 (D-1, HUB-093): the sheet comes back only from "Just switching screens" (its kept value); else it stays
+        // as it is ("Where Wayfinder opens: Top screen" stayed Top screen, it became "Top, combos below")
+        val p = prefs
+        val kept = p?.takeIf { it.contains(SHEET_BEFORE) }?.getBoolean(SHEET_BEFORE, true)
+        AppSettings.setControlsSheetOn(sheetAfterEverything(kept, AppSettings.controlsSheet))
         if (PadLayerCtl.mode == PadLayerCtl.Mode.NOWHERE) {
             val before = runCatching { PadLayerCtl.Mode.valueOf(prefs?.getString("lite_layer_before", null)!!) }.getOrNull()
             PadLayerCtl.setMode(ctx, before ?: PadLayerCtl.Mode.SET_UP)
         }
+        // what "Just switching screens" kept is used: gone, so a later Everything changes nothing it didn't turn off
+        p?.edit()?.remove(SHEET_BEFORE)?.remove("lite_layer_before")?.apply()
         markAsked()
     }
+
+    /** 1.5-beta3 (D-1): the combos sheet as "Just switching screens" found it (thor_settings; cleared by [everything] and by a
+     *  choice on Screens › Where Wayfinder opens: [sheetChosen]). */
+    private const val SHEET_BEFORE = "lite_sheet_before"
+
+    /** Pure (FeaturesPresetTest): "Just switching screens" keeps the sheet's value only when none is kept yet ([alreadyKept]):
+     *  a second press finds it off already, and must not keep that. */
+    fun saveSheetBefore(alreadyKept: Boolean): Boolean = !alreadyKept
+
+    /** Pure (FeaturesPresetTest): the sheet after "Everything": the value "Just switching screens" kept ([kept]), else as it
+     *  is now ([now]): Everything never turns on a sheet nobody turned off. */
+    fun sheetAfterEverything(kept: Boolean?, now: Boolean): Boolean = kept ?: now
+
+    /** 1.5-beta3 (D-1): the user chose the sheet on Screens (Where Wayfinder opens, the Hints card): their choice wins over
+     *  what "Just switching screens" kept. */
+    fun sheetChosen() { prefs?.edit()?.remove(SHEET_BEFORE)?.apply() }
+
+    /** Pure (FeaturesPresetTest, D-5): "Just switching screens" asks before it acts ("Press again to turn off N parts") unless
+     *  that is the setup already (nothing to turn off). The Features page, the tour and the Hub's setup card all ask. */
+    fun screensAsks(current: Preset): Boolean = current != Preset.JUST_SCREENS
 }

@@ -1,7 +1,6 @@
 package app.wayfinder.keyboard
 
 import android.content.res.Configuration
-import android.hardware.display.DisplayManager
 import android.inputmethodservice.InputMethodService
 import android.os.SystemClock
 import android.text.InputType
@@ -85,8 +84,10 @@ class ThorKeyboardService : InputMethodService() {
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (ownTypingNow == 0) instance?.ownFieldLeft(asked) }, LEAVE_SETTLE_MS)
         }
         /** 1.3: a key Wayfinder injected itself (a remapped control → a keyboard key): the app's input,
-         *  not the keyboard's controller (its release was taken → a stuck ↑, found testing). */
-        private fun injected(e: KeyEvent) = e.deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD
+         *  not the keyboard's controller (its release was taken → a stuck ↑, found testing). 1.5-beta3 (KBD-147): and a key
+         *  from Wayfinder Keys, Keyboard & mouse's own keyboard device (its ↑ was taken for the D-pad's cursor). */
+        private fun injected(e: KeyEvent) = e.deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD ||
+            e.device.let { d -> d != null && app.wayfinder.deck.KeysDevice.isOurs(d.name, d.vendorId, d.productId) }
     }
 
     val kb = KeyboardController { if (currentInputConnection != null) line else null }
@@ -104,6 +105,9 @@ class ThorKeyboardService : InputMethodService() {
     private var shown = false
     /** The keyboard is on the other screen right now. */
     private var overlayUp = false
+    /** GitHub #153: the keys are up as an overlay on the field's own screen (a field on a TV, [KeyboardRules.keysScreen]):
+     *  there is no other screen to move them to, nor back from. */
+    private var keysOnField = false
     /** b19 (1.5-beta1 device pass F1): the move button's choice for this field. true = the keys sent to the other screen,
      *  false = back to the field's screen, null = no move yet ("Where it opens" decides). Every later show request for the
      *  same field keeps it, on either screen: the move's own echo, a tap on the field, a config change
@@ -115,13 +119,19 @@ class ThorKeyboardService : InputMethodService() {
         instance = this
         AppSettings.init(this)
         KeyboardSettings.init(this)
+        // 1.5-beta3 (step K): the composing layouts' data, read from the APK when one is used (never downloaded);
+        // when it has loaded, the candidates of what is being typed are worked out again
+        // review (correctness 3): the opener holds the AssetManager only, not this service (ImeData is static), and goes in onDestroy
+        val am = applicationContext.assets
+        ImeData.open = { name -> runCatching { am.open("ime/$name") }.getOrNull() ?: am.open("ime/$name.gz") }
+        ImeData.loaded = { main.post { kb.showComposing() } }
         kb.setLayouts(KeyboardSettings.layoutIds, KeyboardSettings.currentId)
         kb.onLayoutChanged = { KeyboardSettings.setCurrent(it) }
         kb.numberRowOn = { KeyboardSettings.numberRow }      // 1.5-beta2 (Q7, GitHub D#125 / #106): Keyboard's switch
         // b18n (N3-ui 1): the top bar's buttons lit with the controller do what their taps do — the move button as each host
         // wires it (the overlay: back to the field's screen; the keyboard window: to the other screen), the hide button close()
         // 1.5-beta2 (GitHub #144): keys already on the other screen can always come back to the field's (docked: no other one)
-        kb.canMove = { overlayUp || otherDisplay() != null }
+        kb.canMove = { (overlayUp && !keysOnField) || otherDisplay() != null }
         kb.onBar = { k -> when (k) {
             BarKey.MOVE -> if (overlayUp) moveToSameScreen() else moveToOtherScreen()
             BarKey.HIDE -> close()
@@ -132,6 +142,7 @@ class ThorKeyboardService : InputMethodService() {
 
     override fun onDestroy() {
         ClipHistory.stop()
+        ImeData.loaded = null; ImeData.open = null; ImeData.keep(emptySet())   // step K: the data goes with the keyboard
         hideOverlay()
         upForOwnField = false
         if (typingThread.isInitialized()) typingThread.value.quitSafely()      // b18p (#108)
@@ -171,7 +182,8 @@ class ThorKeyboardService : InputMethodService() {
         return ComposeView(this).apply {
             owner.attach(this)
             setContent {
-                ThorGlassTheme(dark = isDark()) { app.wayfinder.ui.CappedFontScale {
+                // 1.5-beta3 (step L): the keys' own look (Keyboard › How the keys look), this window only
+                ThorGlassTheme(dark = isDark()) { app.wayfinder.ui.KeyboardLook { app.wayfinder.ui.CappedFontScale {
                     if (inIme) {
                         // 1.5-beta2 (Q7): taller with the number row, so the letter keys keep their height (its row is
                         // drawn a little lower, ThorKeyboardPanel). By the switch, not the page (review): ?123 / ABC never
@@ -183,14 +195,15 @@ class ThorKeyboardService : InputMethodService() {
                             onHide = { close() },
                             // 1.5-beta2 (GitHub #144, review R2): docked read as Compose state, so a TV plugged in while the keys
                             // are up takes the move button away (it stayed, dead); docked = no other screen ([otherDisplay])
-                            moveLabel = if (app.wayfinder.Dock.dockedForUi) null else otherDisplay()?.let { screenLabel(it) },
+                            // GitHub #153: the screens as Compose state (a TV plugged in redraws the button: one screen, none)
+                            moveLabel = otherDisplay(ForegroundAppService.screensForUi ?: app.wayfinder.Screens.now(this@ThorKeyboardService))?.let { screenLabel(it) },
                             onMove = { moveToOtherScreen() },
                         )
                     // review R2: where the keys really are (the overlay's screen); the other screen only when it isn't up
                     } else if (keepStrip) KeyboardStrip((ForegroundAppService.keyboardOverlay()?.displayId ?: otherDisplay()) ==
                         android.view.Display.DEFAULT_DISPLAY)
                     else Spacer(Modifier.height(0.dp))
-                }}
+                }}}
             }
         }
     }
@@ -233,6 +246,12 @@ class ThorKeyboardService : InputMethodService() {
         // to the old connection then is dropped. The typing thread checks a restart of the same box and sends it again
         // ([FieldSink.started]); with the keys in this window (no preview strip) a new box's text is read once for that
         val sameBox = line.started(attribute, restarting, anchor = inIme)
+        // 1.5-beta3 (step K): a password, a PIN or a number box gets the letters straight in (no composing).
+        // Review (correctness 1): a buffer still there with ANOTHER box now (the same view restarted for it: Chrome, a
+        // WebView, Compose) is dropped, never sent: the new box's connection is already the current one, and the half-typed
+        // word would land there (in a password box, as dots). Only the same box restarted keeps it (Chrome's own restart)
+        if (!sameBox) kb.dropComposing()
+        kb.composeAllowed = Composers.composes(attribute?.inputType)
         kb.setLayouts(KeyboardSettings.layoutIds, KeyboardSettings.currentId ?: kb.layout.id)
         kb.enterAction = attribute?.let { enterActionOf(it.imeOptions) } ?: EnterAction.NEWLINE
         // 1.5-beta2 (GitHub #129, review): a new field's preview starts empty: its text comes a moment later (asked off the
@@ -275,21 +294,28 @@ class ThorKeyboardService : InputMethodService() {
         val other = otherDisplay()
         val wantOther = KeyboardRules.keysOnOther(movedOther, placementOther = KeyboardSettings.placement == KeyboardPlacement.OTHER_SCREEN,
             fieldOnTop = field == android.view.Display.DEFAULT_DISPLAY, otherScreen = other != null)
-        Log.d(TAG, "show requested field=$field other=$other moved=$movedOther -> ${if (wantOther) "overlay on $other" else "in IME"}")
-        if (wantOther && showOverlay(other!!)) {
+        // GitHub #153: a field on a TV gets its keys on the TV, as an overlay (the bottom screen's path: no keyboard window)
+        val screens = app.wayfinder.Screens.now(this)
+        val at = KeyboardRules.keysScreen(field, screens.layout, screens.tvs, other, wantOther)
+        val onField = at != null && at == field
+        Log.d(TAG, "show requested field=$field other=$other moved=$movedOther -> ${if (at != null) "overlay on $at" else "in IME"}")
+        if (at != null && showOverlay(at, onField = onField)) {
             inIme = false
             refreshPreview()
             // 1.4 (Tomodachi Life in Eden): an app may watch whether a keyboard WINDOW is visible — Eden submits the
             // text the moment it isn't (an empty name, asked again, for ever). A thin window stays open here.
             // b18i (D3, GitHub #99): only while Keyboard's "Keep a thin bar" is on (the default). Off = 1.3's: no IME window
             // here at all, so AYN's keyboard-mode navigation bar (the black bar) doesn't come either — those apps submit at once.
-            keepStrip = KeyboardSettings.thinBar
+            keepStrip = KeyboardSettings.thinBar && !onField   // #153: no thin bar beside keys on the field's own screen
             if (keepStrip) return super.onShowInputRequested(flags, configChange)
             // Off, with this screen's window still up from the previous field (its keys were here): it would stay, empty,
             // with AYN's bar under it — hidden right after this request, as the move down hides it; the keys stay there
             main.post { if (!keepStrip && !inIme && overlayUp && isInputViewShown) hideHereKeepKeys() }
             return false
         }
+        // b3zc W05: the overlay was wanted but didn't go up (a simulated monitor refuses it: "token null is not valid"): say
+        // which path ran, for the real-TV check (W: release builds keep it)
+        if (at != null) Log.w(TAG, "keys fell back to the keyboard window on display $at")
         keepStrip = false
         inIme = true
         return super.onShowInputRequested(flags, configChange)
@@ -324,6 +350,7 @@ class ThorKeyboardService : InputMethodService() {
     }
 
     override fun onFinishInput() {
+        kb.finishComposing()                                    // step K: leaving the field, the buffer goes in as typed (old box)
         super.onFinishInput()
         hideOverlay()
         upForOwnField = false                                   // b18n (N3-ui 2): the field went
@@ -345,6 +372,7 @@ class ThorKeyboardService : InputMethodService() {
             main.post { requestShowSelf(0) }
             return
         }
+        kb.finishComposing()                                    // step K: the keys closing send the buffer as typed (not a move)
         hideOverlay()
         upForOwnField = false                                   // b18n (N3-ui 2): closed (not a move)
         keysClosed = true                                       // 1.5-beta2 (big test t7): closed (not a move)
@@ -367,6 +395,7 @@ class ThorKeyboardService : InputMethodService() {
         // CLOSE_WAIT_MS for a field that doesn't answer. Review: the questions still queued are dropped first (only the
         // typing waits), and a show request meanwhile (the user taps the box again, the app asks for the keys) keeps the
         // keys it just opened: the waiting hide is skipped
+        kb.finishComposing()                                    // step K: B sends the buffer as typed, before the hide
         line.dropQuestions()
         val asked = showRequests
         line.afterSent(CLOSE_WAIT_MS) { if (showRequests == asked) requestHideSelf(0) }
@@ -406,7 +435,7 @@ class ThorKeyboardService : InputMethodService() {
     fun screenLabel(displayId: Int): String = KeyboardWords.move(toTop = displayId == android.view.Display.DEFAULT_DISPLAY)
 
     /** Where the move button sends the keyboard from the overlay: back to the field's screen. */
-    fun overlayMoveLabel(): String = screenLabel(fieldDisplay())
+    fun overlayMoveLabel(): String? = if (keysOnField) null else screenLabel(fieldDisplay())   // #153: none on the field's own screen
 
     /** A "visible password" field: games and emulators use it to turn suggestions off — the text is meant to be seen. */
     private fun visiblePassword(): Boolean = editor?.inputType?.let {
@@ -434,17 +463,17 @@ class ThorKeyboardService : InputMethodService() {
             ?: ForegroundAppService.focusedDisplay()
             ?: android.view.Display.DEFAULT_DISPLAY
 
-    /** The screen the keyboard can move to: the other one. 1.5-beta2 (GitHub #144): none while docked on a TV or monitor
-     *  ([KeyboardRules.keysOtherScreen]): the keys stay on the field's screen, the one the TV shows. */
-    private fun otherDisplay(): Int? {
-        val here = fieldDisplay()
-        return KeyboardRules.keysOtherScreen(app.wayfinder.Dock.docked, getSystemService(DisplayManager::class.java).displays
-            .map { it.displayId }.firstOrNull { it != here })
-    }
+    /** The screen the keyboard can move to: the other one. 1.5-beta2 (GitHub #144): none while docked on a TV or monitor: the
+     *  keys stay on the field's screen, the one the TV shows. GitHub #153: the other one of the two screens from the field's
+     *  own ([KeyboardRules.otherScreen]): none with one screen or docked with the bottom dark, never a private or virtual
+     *  display (a recording's) nor a TV. [screens]: the screens now ([app.wayfinder.Screens.now]). */
+    private fun otherDisplay(screens: app.wayfinder.ScreenState = app.wayfinder.Screens.now(this)): Int? =
+        KeyboardRules.otherScreen(fieldDisplay(), screens.layout, android.view.Display.DEFAULT_DISPLAY, screens.second)
 
-    private fun showOverlay(displayId: Int): Boolean =
-        (ForegroundAppService.keyboardOverlay()?.show(displayId, this, secure = isPassword()) == true)
-            .also { if (it) { overlayUp = true; markUp(); firstTimeTip(displayId); lightIfPad() } }
+    /** [onField] (GitHub #153): the keys on the field's own screen (a TV), half of it as the keyboard window would be. */
+    private fun showOverlay(displayId: Int, onField: Boolean = false): Boolean =
+        (ForegroundAppService.keyboardOverlay()?.show(displayId, this, secure = isPassword(), half = onField) == true)
+            .also { if (it) { overlayUp = true; keysOnField = onField; markUp(); firstTimeTip(displayId); lightIfPad() } }
 
     /** b18n (N3-ui 2): the keys show (either screen) — [upForOwnField] for a field of Wayfinder's own windows (any other app's
      *  field reads its own insets, or nothing). b19 (H1a): the keyboard owns the controller then, so Keyboard & mouse gives
@@ -458,9 +487,11 @@ class ThorKeyboardService : InputMethodService() {
     /** Once ever: what the keyboard is and its main buttons — shown on the field's screen, where
      *  the user is looking, so it doesn't cover the keys (tour rework, 2026-09-25). */
     private fun firstTimeTip(kbDisplay: Int) {
-        val where = if (kbDisplay == android.view.Display.DEFAULT_DISPLAY) "top" else "bottom"
+        // GitHub #153: with one screen or on a TV, "this screen" (a TV was "the bottom screen")
+        val where = if (app.wayfinder.Screens.now(this).layout != app.wayfinder.ScreenLayout.TWO) "this screen"
+            else if (kbDisplay == android.view.Display.DEFAULT_DISPLAY) "the top screen" else "the bottom screen"
         // dev build 17 (WP10): seen once it has been on screen 2 s (the host writes "tip_keyboard"); no service: next time
-        Overlays.tip(this, "tip_keyboard", CueOrigin.Screen(fieldDisplay()), listOf("Wayfinder Keyboard opened on the $where screen — type with the controller"),
+        Overlays.tip(this, "tip_keyboard", CueOrigin.Screen(fieldDisplay()), listOf("Wayfinder Keyboard opened on $where: type with the controller"),
             listOf(KeyboardWords.pickWith(KeyboardSettings.dpadKeys) to "pick a key", app.wayfinder.Say.menu(app.wayfinder.ThorButton.A) to "type it", app.wayfinder.Say.menu(app.wayfinder.ThorButton.X) to "delete",
                 app.wayfinder.Say.menu(app.wayfinder.ThorButton.Y) to "space", app.wayfinder.Say.menu(app.wayfinder.ThorButton.B) to "close",
                 "Left stick click" to "all its buttons"))
@@ -471,6 +502,7 @@ class ThorKeyboardService : InputMethodService() {
     private fun hideOverlay(keepFocus: Boolean = false) {
         if (!overlayUp) return
         overlayUp = false
+        keysOnField = false
         ForegroundAppService.keyboardOverlay()?.hide()
         if (!keepFocus) kb.dismissFocus()
     }
@@ -539,7 +571,7 @@ class ThorKeyboardService : InputMethodService() {
     )
 
     /** A key tapped into the field (the text cursor), in order with the typing. */
-    private fun keyTap(code: Int) = line.key(code)
+    private fun keyTap(code: Int) { kb.finishComposing(); line.key(code) }        // step K: the buffer goes in first
 
     /** 1.4: an action key (Done, Go, Search, Send) ends the typing — the keyboard closes too, as an app expects
      *  when it hides the keyboard itself (Eden's name field submits when the keyboard window closes).
@@ -632,8 +664,9 @@ class ThorKeyboardService : InputMethodService() {
             ThorButton.Y -> kb.press(KeySpec(KeyKind.SPACE))
             // 1.5-beta2 (Q2, GitHub D#127): held = Shift held (capitals until it comes up), a tap = Shift as before
             ThorButton.L2 -> kb.shiftDown(event.eventTime)
-            ThorButton.L1 -> jumpWord(KeyEvent.KEYCODE_DPAD_LEFT)
-            ThorButton.R1 -> jumpWord(KeyEvent.KEYCODE_DPAD_RIGHT)
+            // step K: while composing, L1 / R1 move the lit candidate (the row scrolls)
+            ThorButton.L1 -> if (kb.isComposing()) kb.moveCand(-1) else jumpWord(KeyEvent.KEYCODE_DPAD_LEFT)
+            ThorButton.R1 -> if (kb.isComposing()) kb.moveCand(1) else jumpWord(KeyEvent.KEYCODE_DPAD_RIGHT)
             ThorButton.R2 -> kb.press(KeySpec(if (kb.page == Page.LETTERS) KeyKind.TO_SYMBOLS else KeyKind.TO_LETTERS))
             ThorButton.START -> kb.press(KeySpec(KeyKind.ENTER))
             ThorButton.SELECT -> kb.nextLayout()

@@ -115,10 +115,12 @@ class ButtonEngine(private val host: Host) {
 
         private const val TAG = "ThorButtons"
         private const val HOLD_MS = 1000L
-        private const val MULTI_TAP_MS = 300L
-        private const val HINT_MS = 450L
+        internal const val MULTI_TAP_MS = 300L
+        internal const val HINT_MS = 450L
+        /** 1.5-beta3 step H0: a named constant, so the help text reads it (never typed): the combo list's "Later" (Hints & pop-ups). */
+        internal const val LATER_MS = 850L
         /** 1.4 (GitHub #52): the list shows after a longer hold, or not at all (then [Host.showChordHint] skips it). */
-        private fun hintDelay(): Long = if (AppSettings.chordHint == 1) 850L else HINT_MS
+        private fun hintDelay(): Long = if (AppSettings.chordHint == 1) LATER_MS else HINT_MS
         /** Device pass (P2-10): the AYN button's hold when it has combos — ForegroundAppService's AynPress waits its
          *  AYN_HOLD_MS (600) + 400 then ("time to press the combo's button"); the list must come before it. */
         const val AYN_COMBO_HOLD_MS = 1000L
@@ -174,6 +176,11 @@ class ButtonEngine(private val host: Host) {
          *  held" skips them ([onKey]), as the native layer's `back_hot` does. Not [gatedDown]: that one is spent at Home /
          *  Back's release on purpose, so a button still held from Home + X can't make Home + X again at the next Home. */
         val withheld = HashSet<ThorButton>()
+        /** 1.5-beta3 D-10 review: the L2 / R2 presses the combos' hold (fx/wfmap.h wf_chord_follow) withheld, per press: its
+         *  key or its pull ("J" lines) came while a game-button modifier held it back ([ChordHoldRules.heldBack]). The layer
+         *  keeps such a press withheld after the modifier is let go (until it rests), so a key that comes then is still no Home
+         *  partner. Cleared at its key's release, or its pull back at rest. */
+        val chordWithheld = HashSet<ThorButton>()
         /** Build 18 (#81): when each button the game got went down (the key's event time) — [ChordRules.early]. */
         val downAt = HashMap<ThorButton, Long>()
         /** b18l (#81, b18w B1): what the input layer's gate let go at its Home / Back press, and gives back at the release —
@@ -373,7 +380,9 @@ class ButtonEngine(private val host: Host) {
             if (b.isSystem && !(b == ThorButton.BACK && host.currentApp()?.let { ControlsStore.backToGame(it) } == true))
                 ExtPadsCtl.rawSrcs(src).forEach { ExtEngine.releaseAll(it) }
             // 1) Second button of a chord whose modifier is held (on this controller) → fire (or count its taps / hold), swallow.
-            val mod = if (given == ChordRules.GIVEN_UNDER) null else modifierOf(p, b, bindings)
+            // 1.5-beta3 D-10 review: not an L2 / R2 the input layer left to the game under a modifier whose combos it holds
+            // back (in use as the modifier went down: [ChordHoldRules.gameKeeps]). The combo's own press comes as a "J" line
+            val mod = if (given == ChordRules.GIVEN_UNDER) null else modifierOf(p, b, bindings)?.takeUnless { m -> src == 0 && layerActive && ChordHoldRules.gameKeeps(PadLayerCtl.currentProfile, m, b) }
             val chord = mod != null && chordDown(p, mod, b, bindings)
             p.lifts.pressAnswered(b, swallowed = chord)       // b18o review: what its turbo's pulses get, if it is one
             if (chord) { p.swallowed.add(b); return true }
@@ -385,8 +394,10 @@ class ButtonEngine(private val host: Host) {
                 // app — unless the input layer runs (it withholds everything while Home/Back
                 // is held, so no shield and no lost window focus). dev build 14 (combos 8): a connected
                 // controller's Home neither — its own reader withholds everything while it's held.
-                if (!((layerActive || src > 0) && b.isSystem) && bindings.any { it.trigger.modifier == b &&
-                        (it.trigger.button == ThorButton.L2 || it.trigger.button == ThorButton.R2 || it.trigger.button.isFlick) }) {
+                // 1.5-beta3 step M (D-10): the rule, pure ([ChordRules.shields]; never the AYN button, F5)
+                // 1.5-beta3 D-10: only Home / Back now: a game button is held while playing, the window took the game's focus
+                // (the layer holds back just that combo's L2 / R2 or stick instead, [ChordHoldRules])
+                if (ChordRules.shields(b, layerActive || src > 0, bindings)) {
                     shieldFor = b; shieldSrc = src; host.shieldAnalog(true)
                 }
             }
@@ -516,18 +527,42 @@ class ButtonEngine(private val host: Host) {
         if (!down) {
             p.gatedDown.remove(b)
             p.lifts.letGo(b)                              // b18l: let go under its gate — nothing to give back
+            p.chordWithheld.remove(b)                     // 1.5-beta3 D-10 review: that press ends
             p.standIns.remove(b)?.let { standUp(p, it); return@post }; p.held.remove(b); chordUp(p, b); return@post
         }
         if (b in p.standIns || standDown(p, b)) return@post
         if (!p.held.add(b)) return@post
+        val bindings = ControlsStore.effective(host.currentApp())
         // build 18 (GitHub #81): withheld = its Home / Back is down at its reader — even when that key reaches onKey after
         // this line ([earlyPartners] then makes the combo). Not the shift layer's: held shift + a Home tap still goes home
-        if (ChordRules.withheldForHome(b, shift, p.held)) p.gatedDown.add(b)
+        // 1.5-beta3 step M (F5): not a press the AYN button's hold withheld ([AynGate]): it proves nothing about Home / Back
+        // 1.5-beta3 D-10: nor one a game-button modifier's hold withheld (L1 + R2: R2 then Home would have been Home + R2).
+        // Review: per press ([Pad.chordWithheld]: the modifier let go before R2's key clicked, its pull withheld under it), and
+        // with a turbo modifier the hand holds ([handHeld])
+        val hand = handHeld(p)
+        val chordHold = ChordHoldRules.heldBack(b, hand, bindings) || b in p.chordWithheld
+        if (chordHold) p.chordWithheld.add(b)
+        if (ChordRules.withheldForHome(b, shift, p.held, aynHold = src == 0 && AynGate.holding,
+                chordHold = chordHold)) p.gatedDown.add(b)
         p.downAt.remove(b)
         touchedDuringModifier(p)
-        val bindings = ControlsStore.effective(host.currentApp())
-        modifierOf(p, b, bindings)?.let { chordDown(p, it, b, bindings) }
+        ChordRules.modifierOf(p.standIns.values, hand, b, bindings)?.let { chordDown(p, it, b, bindings) }
     }
+
+    /**
+     * 1.5-beta3 D-10 review: a trigger's pull the input layer withheld ("J 3 9|10 <value>", [b] L2 / R2 as the copy has it:
+     * fx/wfmap.h wf_echo_code) on controller [src]. Pulled while a game-button modifier holds it back, the press is the
+     * combos' ([Pad.chordWithheld]); back at rest, with its key not held, that press is over. Nothing fires from a pull.
+     */
+    fun onGatedPull(b: ThorButton, value: Int, src: Int = 0) = main.post {
+        val p = pads[src] ?: return@post
+        if (value > 0) { if (ChordHoldRules.heldBack(b, handHeld(p), ControlsStore.effective(host.currentApp()))) p.chordWithheld.add(b) }
+        else if (b !in p.held) p.chordWithheld.remove(b)
+    }
+
+    /** 1.5-beta3 D-10 review: what [p]'s hand holds for a combo's modifier on the "J" path: its held buttons, then the turbo
+     *  buttons it holds ([GateLifts.turbo]: their off halves leave [Pad.held], the layer's hold reads the hand). */
+    private fun handHeld(p: Pad): Collection<ThorButton> = if (p.lifts.turbo.isEmpty()) p.held else p.held + p.lifts.turbo
 
     /** The modifier a press of [b] completes on [p]'s controller ([ChordRules.modifierOf]). */
     private fun modifierOf(p: Pad, b: ThorButton, bindings: List<Binding>) = ChordRules.modifierOf(p.standIns.values, p.held, b, bindings)
@@ -619,7 +654,8 @@ class ButtonEngine(private val host: Host) {
         touchedDuringModifier(p)
         // 1.4 (review): press types too — a flick is a press and a release
         val bindings = ControlsStore.effective(host.currentApp())
-        modifierOf(p, b, bindings)?.let { m -> if (chordDown(p, m, b, bindings)) chordUp(p, b) }
+        // 1.5-beta3 D-10 review: a turbo modifier the hand holds counts in its off half too ([handHeld])
+        ChordRules.modifierOf(p.standIns.values, handHeld(p), b, bindings)?.let { m -> if (chordDown(p, m, b, bindings)) chordUp(p, b) }
     }
 
     /** Something else was used while Home/Back was held: letting go of it is then NOT a tap of
@@ -1062,9 +1098,24 @@ internal object ChordRules {
 
     /** Build 18 (#81, review): does a press its reader withheld ([b], now in [held]) prove its Home / Back was down there?
      *  Not the profile's hold-to-shift button ([shift], §6l: its reader always withholds it) nor a press while it's held
-     *  (the shift's gate withheld it): a held shift + a Home tap made "Home + R1" and never went home. */
-    fun withheldForHome(b: ThorButton, shift: ThorButton?, held: Collection<ThorButton>): Boolean =
-        shift == null || (b != shift && shift !in held)
+     *  (the shift's gate withheld it): a held shift + a Home tap made "Home + R1" and never went home. 1.5-beta3 D-10: nor a
+     *  press a game-button modifier's hold withheld ([chordHold], [ChordHoldRules.heldBack]: L1 + R2), as under AYN's hold. */
+    fun withheldForHome(b: ThorButton, shift: ThorButton?, held: Collection<ThorButton>, aynHold: Boolean = false,
+                        chordHold: Boolean = false): Boolean =
+        (shift == null || (b != shift && shift !in held)) && !((aynHold || chordHold) && held.none { it.isSystem })
+
+    /** 1.5-beta3 step M (D-10; input G-9): does modifier [m] held raise the analog shield (AnalogShield's 1 px
+     *  window: the game loses its window focus while it is up)? Only when its combos use L2 / R2 or a stick (that analog would
+     *  reach the game). Never for Home / Back while their gate holds the game back ([gated]: the input layer runs, or it is a
+     *  connected controller's, whose reader withholds everything). Never for the AYN button (F5: its hold is the layer's gate,
+     *  [AynGate]; with Game controls off nothing, as before: no window). 1.5-beta3 D-10 (recorded on the Thor):
+     *  never for a game button or the D-pad as modifier either. A game button is held while playing (aim, run), and with the
+     *  window up the game lost its window focus, got none of the other presses and RetroArch paused, for as long as it was held.
+     *  The layer holds back only that combo's L2 / R2 or stick instead ([ChordHoldRules]); with Game controls off the pull
+     *  reaches the game (the editor says so). So: Home / Back only, when nothing else holds the game back. */
+    fun shields(m: ThorButton, gated: Boolean, bindings: List<Binding>): Boolean =
+        m.isSystem && !gated && bindings.any { it.trigger.modifier == m &&
+            (it.trigger.button == ThorButton.L2 || it.trigger.button == ThorButton.R2 || it.trigger.button.isFlick) }
 
     /** b18n (#102 a): Android gives a key-filtering accessibility service 500 ms to answer a key (KeyEventDispatcher), from
      *  when it hands the key over — at or after the key's event time — then passes it to the app anyway. A key reaching the

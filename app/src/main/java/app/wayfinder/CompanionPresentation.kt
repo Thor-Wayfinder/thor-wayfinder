@@ -23,7 +23,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +99,13 @@ class CompanionPresentation(
 
     override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean = nav.onMotion(ev) || super.dispatchGenericMotionEvent(ev)
 
+    /** b3zf (LOCK): a touch here moved Android's focus to this screen: the service hears it, whatever made the touch (the
+     *  line under the title kept "Top screen" after one). */
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) ForegroundAppService.windowTouched(display.displayId)
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (!hasFocus) nav.stop() }
 
     override fun onStop() { nav.stop(); super.onStop() }
@@ -106,6 +113,11 @@ class CompanionPresentation(
     @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun onBackPressed() { if (back.hasEnabledCallbacks()) back.onBackPressed() }
+
+    companion object {
+        /** dfix4 (F-Q1): this sheet's place in the Hub window's saved state, apart from the Hub's own ([onCreate]). */
+        const val SAVED_STATE_KEY = "wf_companion"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,6 +127,10 @@ class CompanionPresentation(
             setViewTreeLifecycleOwner(host)
             setViewTreeViewModelStoreOwner(host)
             setViewTreeSavedStateRegistryOwner(host)
+            // dfix4 (F-Q1): its own place in the Hub window's saved state. Compose names a view's place by its id, and neither
+            // this view nor the Hub's has one: both asked for the same place. This sheet, shown in onResume, asked first, so the
+            // Hub's page was never saved, and a Hub on top recreated by the Dark theme came back on its first intent's page
+            setTag(androidx.compose.ui.R.id.compose_view_saveable_id_tag, SAVED_STATE_KEY)
             setContent {
                 val dark = when (AppSettings.themeMode) {
                     ThemeMode.DARK, ThemeMode.BLACK -> true
@@ -170,10 +186,12 @@ private fun CompanionScreen(hubDisplay: Int) {
     val g = LocalGlass.current
     var displayApps by remember { mutableStateOf(mapOf<Int, String>()) }
     var displayIds by remember { mutableStateOf(listOf<Int>()) }
+    var bottomId by remember { mutableStateOf(ForegroundAppService.bottomDisplayId) }   // 1.5-beta3 (D-18): the Thor's own second screen
     LaunchedEffect(Unit) {
         while (true) {
             displayApps = ForegroundAppService.displayApps.toMap()
             displayIds = ForegroundAppService.availableDisplayIds
+            bottomId = ForegroundAppService.bottomDisplayId
             delay(1500)
         }
     }
@@ -181,9 +199,12 @@ private fun CompanionScreen(hubDisplay: Int) {
     // new user saw every combo and a "Close background apps" here). Not State, so read every 500 ms: in front, or the Hub's page
     // (the controller sent down here takes the tour's window focus, not its page)
     var tour by remember { mutableStateOf(false) }
+    // b3ze: where the controller is, read with it (not State): the line under the title says it as the Hub's strip does
+    var ctlScreen by remember { mutableStateOf(ForegroundAppService.controllerScreen()) }
     LaunchedEffect(Unit) {
         while (true) {
             tour = TourPractice.inFront || app.wayfinder.ui.ReturnFocus.shown == HubPage.TOUR
+            ctlScreen = ForegroundAppService.controllerScreen()
             delay(500)
         }
     }
@@ -192,7 +213,7 @@ private fun CompanionScreen(hubDisplay: Int) {
     // one saves the lock ("Always on the bottom screen" became "Always on the top screen" after one B)
     app.wayfinder.ui.BackLayer(onBack = { ForegroundAppService.controllerToHub(hubDisplay) })
     @Suppress("UNUSED_VARIABLE") val v = ControlsStore.version.intValue
-    val bindings = ControlsStore.active()
+    val bindings = ControlsStore.listed(ControlsStore.active())       // 1.5-beta3 step M (F4): the order you gave them
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // Each card: badges for the combo · action icon · action name.
     class Card(val glyph: @androidx.compose.runtime.Composable () -> Unit, val icon: androidx.compose.ui.graphics.vector.ImageVector, val what: String)
@@ -228,17 +249,21 @@ private fun CompanionScreen(hubDisplay: Int) {
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Your combos", color = g.textPrimary, style = MaterialTheme.typography.titleLarge)
-                    // one line, words only (it wrapped, leaving "to" alone on a line). Build 18 (E1, D10): the strip's words
-                    Text("Controller: ${Say.controllerMode()}",
-                        color = g.textTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                    // one line, words only (it wrapped, leaving "to" alone on a line). Build 18 (E1, D10): the strip's words.
+                    // b3ze: and the screen, as the strip says it ("Top screen · stays where you send it"): under a top lock a
+                    // touch here never gave the sheet the controller, and nothing said so. Two lines at most: whole words
+                    val layout = Screens.forUi(ctx).layout
+                    Text("Controller: ${ScreenWords.stripController(layout, ScreenWords.controllerWhere(ctlScreen, bottomId), Say.controllerMode())}",
+                        color = g.textTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 2,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
                 // build 18 (E1, pF07 / hF12): the Hub's screen is Wayfinder's (displayApps never tracks it: the TOP chip named
                 // the game behind the Hub); the other one its app, else its home screen
                 val top = displayIds.getOrNull(0) ?: 0
-                val bottom = displayIds.getOrNull(1) ?: 4
+                // GitHub #153: the bottom chip only with a bottom screen (never a TV, never a made-up 4)
+                val bottom = bottomId
                 ScreenChip("TOP", displayApps[top], top == hubDisplay, Modifier.weight(0.6f))
-                ScreenChip("BOTTOM", displayApps[bottom], bottom == hubDisplay, Modifier.weight(0.6f))
+                if (bottom != null) ScreenChip("BOTTOM", displayApps[bottom], bottom == hubDisplay, Modifier.weight(0.6f))
             }
             // Two-column cheat sheet — takes the space left, scrolls if there are many
             // combos, so the Clear button below always stays on screen. Compact enough for the

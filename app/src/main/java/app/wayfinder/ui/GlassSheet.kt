@@ -64,6 +64,10 @@ internal fun SheetLayer(host: SheetHost) {
  * B or a tap outside closes it ([onDismiss]), the D-pad can't leave it, it opens on [first] (else its first control) and
  * gives the focus back to the control that opened it. Called anywhere (deep in a scrolling page): drawn by the window's
  * [SheetHost] with the caller's composition locals (names, theme, Back depth); no host → drawn in place.
+ * 1.5-beta3 step H0: [returnTo] = the control to give the focus back to (null: the one focused or tapped
+ * when it opened); [giveBack] false = none (a "?" tapped with no card to return to: an older control far away would scroll
+ * the page to it). H0 review: [keepFocus] true when it closes = the focus was handed on (a help sheet's "See also" link): none
+ * given back.
  */
 @Composable
 fun GlassSheet(
@@ -71,14 +75,18 @@ fun GlassSheet(
     modifier: Modifier = Modifier.fillMaxWidth(0.7f),
     first: FocusRequester? = null,
     contentPadding: Dp = 22.dp,
+    returnTo: FocusRequester? = null,
+    giveBack: Boolean = true,
+    keepFocus: () -> Boolean = { false },
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val host = LocalSheetHost.current
     val dismiss by rememberUpdatedState(onDismiss)
-    if (host == null) { SheetFrame({ dismiss() }, modifier, first, contentPadding, null, content); return }
+    val keep by rememberUpdatedState(keepFocus)
+    if (host == null) { SheetFrame({ dismiss() }, modifier, first, contentPadding, null, returnTo, giveBack, { keep() }, content); return }
     val locals = currentCompositionLocalContext
     val entry = remember { SheetEntry() }
-    entry.content = { CompositionLocalProvider(locals) { SheetFrame({ dismiss() }, modifier, first, contentPadding, host, content) } }
+    entry.content = { CompositionLocalProvider(locals) { SheetFrame({ dismiss() }, modifier, first, contentPadding, host, returnTo, giveBack, { keep() }, content) } }
     DisposableEffect(host) {
         host.sheets += entry
         onDispose { host.sheets -= entry }
@@ -87,12 +95,13 @@ fun GlassSheet(
 
 @Composable
 private fun SheetFrame(onDismiss: () -> Unit, modifier: Modifier, first: FocusRequester?, contentPadding: Dp, host: SheetHost?,
+                       returnTo: FocusRequester?, giveBack: Boolean, keepFocus: () -> Boolean,
                        content: @Composable ColumnScope.() -> Unit) {
     val g = LocalGlass.current
     // the control that opened it (focused, or tapped) gets the focus back when it closes
     val mem = LocalFocusMemory.current
-    val opener = remember { mem?.last }
-    DisposableEffect(Unit) { onDispose { if (host != null && opener != null) host.scope.launch { opener.requestAfterLayout() } } }
+    val opener = remember { if (!giveBack) null else returnTo ?: mem?.last }
+    DisposableEffect(Unit) { onDispose { if (host != null && opener != null && !keepFocus()) host.scope.launch { opener.requestAfterLayout() } } }
     val shape = RoundedCornerShape(Radii.Modal)
     BackLayer(onBack = onDismiss) {
         // the scrim covers the whole window; the card stays clear of the system bars (a Dialog window's insets)
@@ -123,5 +132,7 @@ private fun SheetFrame(onDismiss: () -> Unit, modifier: Modifier, first: FocusRe
 fun Modifier.modalSurface(g: GlassColors, shape: Shape): Modifier = this
     .clip(shape)
     .background(g.surfaceModal, shape)
-    .glassLight(shape, g.dark)
-    .border(1.dp, Brush.linearGradient(0f to g.rimTop, 0.42f to Color.Transparent, 1f to g.rimBottom), shape)
+    .glassLight(shape, g.dark, on = g.bevel)              // 1.5-beta3 (step L): no bevel in Plain or Your own colours
+    // 1.5-beta3 (step L): Plain's outline is solid (the rim's clear middle faded it)
+    .border(1.dp, if (g.plain) Brush.linearGradient(listOf(g.rimTop, g.rimTop))
+        else Brush.linearGradient(0f to g.rimTop, 0.42f to Color.Transparent, 1f to g.rimBottom), shape)

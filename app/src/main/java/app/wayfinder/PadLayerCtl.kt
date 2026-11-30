@@ -22,6 +22,13 @@ object PadLayerCtl {
     @Volatile var wanted = true
         private set
 
+    /** 1.5-beta2 (RetroArch's lost port): with Nowhere, the layer runs on after its app set to On was left for a
+     *  launcher or the Hub, but plays raw (no Game controls, gyro or combo gate of that app) until an app is in front again.
+     *  A copy made again is a new device to Android, and an emulator that holds the old one (RetroArch) put the Thor on player
+     *  2 and ignored its D-pad until it was restarted ([LayerRules.holds]). */
+    @Volatile var holding = false
+        private set
+
     /** 1.4 (2026-09-30): where the layer runs. Build 18 (C10, VD-20 / V16): "Games you set up" (one voice — the app
      *  speaks to you; it was "Only games I set up"). Stored by [name]: the label changes nothing saved. */
     enum class Mode(val label: String) { EVERYWHERE("Everywhere"), SET_UP("Games you set up"), NOWHERE("Nowhere") }
@@ -51,6 +58,9 @@ object PadLayerCtl {
     /** Why the layer last gave up ("" = it didn't), for Help & status (GitHub #39). */
     @Volatile var failReason: String = ""
     @Volatile private var profile = ""
+    /** 1.5-beta3 D-10 review: the profile last given to wfpad ([setProfile]), read by ButtonEngine (the combos' hold:
+     *  [ChordHoldRules.gameKeeps]). */
+    val currentProfile: String get() = profile
     /** The face-button layout forced for the current app: 'n' (as printed), 'x' (Xbox), or
      *  null = AYN's own setting. Keys from the copy are read through it ([ButtonEngine]). */
     @Volatile var layoutOverride: Char? = null
@@ -79,7 +89,7 @@ object PadLayerCtl {
         mode = m
         prefs?.edit()?.putString(MODE_KEY, m.name)?.apply()
         // 1.5-beta2 (big test t3, F8): Nowhere picked away from the app set to On (the Hub, a launcher): off now
-        wanted = LayerRules.keep(m, need(lastApp) ?: (m == Mode.EVERYWHERE), leftApp)
+        wanted = LayerRules.keep(m, need(lastApp) ?: (m == Mode.EVERYWHERE), leftApp); holding = false
         apply(ctx)
     }
 
@@ -131,14 +141,13 @@ object PadLayerCtl {
         leftApp = left
         leftTicks = if (left) (leftTicks + 1).coerceAtMost(LayerRules.LEFT_TICKS) else 0
         val want = need(pkg, neutral, overlay)
-        // 1.5-beta2 (review of F8): left on two ticks in a row (a tick read during a moment on the way stopped it and it came
-        // back 2 s later), and not for an app in front that is set to On itself (a frontend: off, on, off every 2 s)
-        if (LayerRules.stopsNow(mode, wanted, LayerRules.leaving(leftTicks, want))) {
-            candidate = null; wanted = false
-            Log.w(TAG, "input layer off (${mode.name}, its app left)")      // no app names in the log
-            apply(ctx)
-            return
-        }
+        // 1.5-beta2 (review of F8): left on two ticks in a row (a tick read during a moment on the way), and not for an app in
+        // front that is set to On itself (a frontend). 1.5-beta2: no longer stopped there, held: the same copy plays
+        // raw over the launcher or the Hub, and the app's Game controls are back when it is (no new device for its emulator)
+        val held = LayerRules.holds(mode, wanted, LayerRules.leaving(leftTicks, want))
+        if (held != holding) Log.w(TAG, "input layer ${if (held) "held raw" else "back to its app"} (${mode.name})")   // no app names
+        holding = held
+        if (held) { candidate = null; return }
         if (want == null || want == wanted) { candidate = null; return }
         val now = android.os.SystemClock.uptimeMillis()
         if (candidate != want) { candidate = want; candidateSince = now; return }
@@ -154,6 +163,7 @@ object PadLayerCtl {
     fun nowFor(ctx: Context, pkg: String) {
         if (pkg != lastApp) return
         // 1.5-beta2 (big test t3, F8): set to On from the Hub with Nowhere: it starts when that app has the controller again
+        if (holding) return   // 1.5-beta2: held over a launcher or the Hub: settled when that app has the controller again
         val want = need(pkg)?.let { LayerRules.keep(mode, it, leftApp) } ?: return
         if (want != wanted) { wanted = want; candidate = null; apply(ctx) }
     }
@@ -206,11 +216,14 @@ object PadLayerCtl {
      *  and the mode is kept: the next service's [follow] turns it on again once an app that wants it has the controller. */
     fun pauseForOff(ctx: Context) {
         init(ctx)
-        wanted = false; candidate = null; pausedForOff = true
+        wanted = false; holding = false; candidate = null; pausedForOff = true
         InputMonitor.send("G off")
         Log.w(TAG, "input layer off (Wayfinder turned off)")
     }
     @Volatile private var pausedForOff = false
+    /** b3za (O-Y5): the layer is paused by "Turn off" ([pauseForOff]); the service stops about 1.5 s later. Help's subtitle
+     *  counts this as fine, so it turns with the service row, not before it. */
+    val offPaused: Boolean get() = pausedForOff
 
     /** Build 18 (review): Wayfinder on again in the same process after [pauseForOff] (or its turning off refused): the layer
      *  wants what the mode and the last app say, as [setMode] does — over Wayfinder's own pages [follow] leaves it as it is,
@@ -219,17 +232,22 @@ object PadLayerCtl {
         if (!pausedForOff) return
         init(ctx)
         pausedForOff = false
-        wanted = LayerRules.keep(mode, need(lastApp) ?: (mode == Mode.EVERYWHERE), leftApp); candidate = null   // 1.5-beta2 (F8)
+        wanted = LayerRules.keep(mode, need(lastApp) ?: (mode == Mode.EVERYWHERE), leftApp); holding = false; candidate = null   // 1.5-beta2 (F8)
         if (send) apply(ctx)
     }
 
     /** b19 (H1a): Keyboard & mouse holds the controller ([on]) or gives it back: wfpad's gate held by the app ("G h", fx/wfpad.c
      *  "h"), renewed every 2 s by its holder ([app.wayfinder.deck.DeckHold]); wfpad gives it back by itself after 6 s without a
-     *  renewal. A hold only while the layer runs; a give-back always goes out. */
-    fun hold(on: Boolean) {
-        if (on && !active) return
-        InputMonitor.send("G h ${if (on) 1 else 0}")
+     *  renewal. A hold only while the layer runs. 1.5-beta3 step M (F5): [by] = who holds it, Keyboard & mouse or the AYN
+     *  button held ([AynGate]); one wfpad hold for both, so a give-back goes out only when nobody holds it any more
+     *  ([HoldRules.line]; Keyboard & mouse alone: every give-back goes out, as before). */
+    fun hold(on: Boolean, by: Holder = Holder.DECK) {
+        val line = synchronized(holders) { HoldRules.line(holders, on, by, active) } ?: return
+        InputMonitor.send(line)
     }
+    /** 1.5-beta3 step M (F5): who holds the controller through wfpad's one hold. */
+    enum class Holder { DECK, AYN }
+    private val holders: MutableSet<Holder> = java.util.EnumSet.noneOf(Holder::class.java)
     /** b19 (H1a): a wfpad started or stopped ([app.wayfinder.deck.DeckHoldRules.layerReset]): a hold went with the one that had
      *  it (a new one starts with none). Any thread. */
     @Volatile var onHoldGone: (() -> Unit)? = null
@@ -253,7 +271,8 @@ object PadLayerCtl {
     fun onStatus(line: String) {
         lastStatus = line
         Log.i(TAG, line)
-        if (app.wayfinder.deck.DeckHoldRules.layerReset(line)) onHoldGone?.invoke()   // b19 (H1a)
+        // b19 (H1a); 1.5-beta3 step M (F5): a new wfpad starts with no hold, whoever held the last one
+        if (app.wayfinder.deck.DeckHoldRules.layerReset(line)) { synchronized(holders) { holders.clear() }; onHoldGone?.invoke() }
         when {
             line.startsWith("on ") -> {
                 active = true; failReason = ""
@@ -262,7 +281,7 @@ object PadLayerCtl {
             }
             line == "emergency-off" -> {
                 if (mode != Mode.NOWHERE) prefs?.edit()?.putString(BEFORE_OFF_KEY, mode.name)?.apply()
-                active = false; wanted = false; mode = Mode.NOWHERE
+                active = false; wanted = false; holding = false; mode = Mode.NOWHERE
                 prefs?.edit()?.putString(MODE_KEY, Mode.NOWHERE.name)?.apply()
                 onEmergencyOff?.invoke()
             }
@@ -277,6 +296,21 @@ object PadLayerCtl {
 }
 
 /**
+ * 1.5-beta3 step M (F5): wfpad's one hold ("h", fx/wfmap.h wf_hold) shared by its holders, Keyboard & mouse and the AYN button
+ * held ([AynGate]). Pure (AynGateTest).
+ */
+internal object HoldRules {
+    /** The line for [by] asking for the hold ([on]) or giving it back, [holders] updated: a hold only while the layer runs
+     *  ([active]; null = nothing sent, nothing kept), each ask sent (a renewal too); a give-back only once nobody holds it.
+     *  Keyboard & mouse alone: exactly b19's lines. */
+    fun line(holders: MutableSet<PadLayerCtl.Holder>, on: Boolean, by: PadLayerCtl.Holder, active: Boolean): String? {
+        if (on) { if (!active) return null; holders += by; return "G h 1" }
+        holders -= by
+        return if (holders.isEmpty()) "G h 0" else null
+    }
+}
+
+/**
  * 1.5-beta2 (big test t3, F8): "Where Game controls work: Nowhere" and an app set to "Game controls in this
  * app: On". That app's setting wins while it has the controller; leaving it (a launcher, or a Wayfinder page that isn't Game
  * controls) stops them at once. Before, they ran on over Cocoon and the Hub (the card said Off) until another app had been
@@ -284,8 +318,10 @@ object PadLayerCtl {
  * (NowhereLeaveTest).
  */
 internal object LayerRules {
-    /** Running ([on]) with [mode] while the controller [left] its app: stop now (no 1.5 s wait). */
-    fun stopsNow(mode: PadLayerCtl.Mode, on: Boolean, left: Boolean): Boolean = on && mode == PadLayerCtl.Mode.NOWHERE && left
+    /** 1.5-beta2 (RetroArch's lost port; was "stopsNow"): running ([on]) with Nowhere while the controller [left] its
+     *  app: held, the same copy playing raw ([PadLayerCtl.holding]), instead of stopped. Stopping made a new copy at the
+     *  return, a new device to Android, and RetroArch kept player 1 on the old one. */
+    fun holds(mode: PadLayerCtl.Mode, on: Boolean, left: Boolean): Boolean = on && mode == PadLayerCtl.Mode.NOWHERE && left
 
     /** The layer for an app's answer [want] (its own setting, else the mode's) with [mode], the controller having [left] that
      *  app or not: off with Nowhere once it is left, else [want]. */

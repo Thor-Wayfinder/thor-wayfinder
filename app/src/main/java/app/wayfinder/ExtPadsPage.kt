@@ -18,7 +18,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -53,6 +53,7 @@ import app.wayfinder.ui.GlassButton
 import app.wayfinder.ui.GlassListRow
 import app.wayfinder.ui.RowEnd
 import app.wayfinder.ui.GlassPanel
+import app.wayfinder.ui.GlassSegmentedControl
 import app.wayfinder.ui.Caption
 import app.wayfinder.ui.GlyphText
 import app.wayfinder.ui.LocalPadLook
@@ -78,19 +79,15 @@ internal fun ExtPadsPage(myDisplayId: Int, onBack: () -> Unit) {
         // build 18 (C5, CTL-11 / VD-14): the page's main switch, first — what it does now, and two presses to turn it off (the
         // page opens on it: one A turned off every controller)
         SettingCard(NavCards.HANDLES,
-            short = if (on) "On: Wayfinder reads each controller — games get every button and stick."
+            short = if (on) "On: Wayfinder reads each controller. Games get every button and stick."
                 else "Off: AYN's system reads them (some buttons get lost).",
             more = "AYN's system loses parts of some controllers: a Joy-Con's stick, a D-pad, the triggers, Start / Select…",
             checked = on, onChecked = { on = it; ExtPadsCtl.setOn(ctx, it) },
             confirmOff = "Press again: Wayfinder stops reading every controller")
         // who is player 1, 2, 3…: the whole order, by hand (each app can still put the Thor first or last)
         PlayerOrderCard()
-        // b18m (2026-10-11): a controller connected for the first time starts with "Plays as the Thor's controller" on
-        // — games keep seeing only the Thor's, so an emulator bound to it once (Dolphin's "Android/<number>/…") needs nothing
-        // again. Off by default; a known controller keeps its own switch (its page)
-        var seatNew by remember { mutableStateOf(ExtPadsCtl.seatNew(ctx)) }
-        SettingCard(NavCards.SEAT_NEW, CtlWords.seatNew(seatNew),
-            checked = seatNew, onChecked = { seatNew = it; ExtPadsCtl.setSeatNew(ctx, it) })
+        // 1.5-beta3 b3zb (T16, 2026-11-29): how long a controller that goes away keeps its place, right under the order
+        KeepPlaceCard()
         var dockSwap by remember { mutableStateOf(ExtPadsCtl.dockSwap(ctx)) }
         // dev build 16 (theme F): Game controls' combo as the controller in hand says it. Build 18 (C10, ps-F7): its Home
         // button, said as a button
@@ -105,17 +102,40 @@ internal fun ExtPadsPage(myDisplayId: Int, onBack: () -> Unit) {
                 "It takes the Thor's name, and the Thor's controller is off. An emulator set up for the Thor plays as it " +
                 "is. ${dockHome}Unplugging the screen, or the controller going away, " +
                 "gives the Thor its controller back."
-            else "Off: on a screen as everywhere — the Thor stays player 1.") +
+            else CtlWords.TV_OFF) +
                 if (ExtPadsCtl.order == "dock") " Now: docked, a connected controller plays as the Thor's." else "",
             checked = dockSwap, onChecked = { dockSwap = it; ExtPadsCtl.setDockSwap(ctx, it) })
+        // 1.5-beta3 (F4): the two rarer switches behind one row (the L + R gesture still combines Joy-Cons by itself)
+        MoreOptions(cards = listOf(NavCards.SEAT_NEW, NavCards.COMBINE)) {
+        // b18m (2026-10-11): a controller connected for the first time starts with "Plays as the Thor's controller" on
+        // — games keep seeing only the Thor's, so an emulator bound to it once (Dolphin's "Android/<number>/…") needs nothing
+        // again. Off by default; a known controller keeps its own switch (its page)
+        var seatNew by remember { mutableStateOf(ExtPadsCtl.seatNew(ctx)) }
+        SettingCard(NavCards.SEAT_NEW, CtlWords.seatNew(seatNew),
+            checked = seatNew, onChecked = { seatNew = it; ExtPadsCtl.setSeatNew(ctx, it) })
         // keyed on the helper's news: the L + R gesture turns it on too
         var combine by remember(ExtPadsCtl.version.intValue) { mutableStateOf(ExtPadsCtl.combine(ctx)) }
         // build 18 (C5, VD-14): what it does now; the rest after " — " (behind "?")
         SettingCard(NavCards.COMBINE,
-            if (combine) "On: a left and a right Joy-Con make one controller — as on a Switch, when they're connected together."
-            else "Off: each Joy-Con is its own controller — a single one can be held sideways: hold SL + SR for a moment, or on its page.",
+            if (combine) "On: a left and a right Joy-Con make one controller, as on a Switch, when they're connected together."
+            else "Off: each Joy-Con is its own controller. A single one can be held sideways: hold SL + SR for a moment, or on its page.",
             checked = combine, onChecked = { combine = it; ExtPadsCtl.setCombine(ctx, it) })
+        }
         // build 18 (C11, T18-10): the Thor's name in games moved to the Thor's page (ControllerPage.kt ThorNameCard)
+    }
+}
+
+/** 1.5-beta3 b3zb (T16, 2026-11-29): "Keep a player's place" — how long a controller that goes away (turned off, out
+ *  of battery or out of range) keeps its player place: 30 minutes (the default), until the game it was playing closes, or not
+ *  at all. The root helper decides ([ExtRules.awayGoes]); the away rows and pages say it ([CtlWords.keptFor]). */
+@Composable
+private fun KeepPlaceCard() {
+    val ctx = LocalContext.current
+    var keep by remember { mutableStateOf(ExtPadsCtl.keepPlace(ctx)) }
+    SettingCard(NavCards.KEEP_PLACE, CtlWords.keepLine(keep)) {
+        GlassSegmentedControl(CtlWords.KEEP_CHOICES, keep.ordinal, Modifier.fillMaxWidth()) { i ->
+            keep = KeepPlace.values()[i]; ExtPadsCtl.setKeepPlace(ctx, keep)
+        }
     }
 }
 
@@ -142,7 +162,7 @@ private fun PlayerOrderCard() {
     var held by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     // b18n (N3-ui 3): "plays as it too" only while it is connected (as the Controller list's Thor row)
     fun nameOf(t: String) = if (t == "thor") "The Thor" + (seat?.takeIf { !it.away }?.let { " · ${it.name} plays as it too" } ?: "")
-        else ExtPadsCtl.pads.values.firstOrNull { it.key == t }?.name ?: t.substringAfter('-').replace('_', ' ')
+        else ExtPadsCtl.pads.values.firstOrNull { it.key == t }?.let { it.name + CtlWords.keptMark(it.away) } ?: t.substringAfter('-').replace('_', ' ')
     fun move(i: Int, d: Int) {
         if (ExtPadsCtl.making) return                                   // the last change is being made
         val j = i + d; if (j !in list.indices) return
@@ -171,14 +191,17 @@ private fun PlayerOrderCard() {
     SettingCard(NavCards.ORDER,
         "Player 1 first. Emulators remember a controller by its id and place: map it once in the emulator. A change is " +
             "made now if no game is running, else when the next game starts. A controller you connect later goes " +
-            "${if (list.indexOf("thor") > 0) "before the Thor" else "last"}; each keeps its place when it comes back. " +
+            "${if (list.indexOf("thor") > 0) "before the Thor" else "last"}; ${CtlWords.orderComesBack(ExtPadsCtl.keepPlace(ctx))} " +
             "An app or game can put the Thor first or last (from its next start). Moving the Thor after a controller " +
             "needs Game controls on." + when (ExtPadsCtl.order) {
-                "nolayer" -> " Now: the Thor stays player 1 — Game controls are off for this app."
+                "nolayer" -> " Now: the Thor stays player 1. Game controls are off for this app."
                 else -> ""
             } + if (making) " Making the controllers again…" else "",
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // 1.5-beta3 step C (V7): what games see now, a slot per player (the rows below set the order). b3y (T24): labelled
+            Text(CtlWords.GAMES_SEE_NOW, color = g.textSecondary, style = MaterialTheme.typography.labelLarge)
+            GamesSeeStrip(ExtPadsCtl.version.intValue.let { gamesSeeNow(ctx, null) })
             if (list.size < 2) Text(CtlWords.orderNone(seated = seat != null), color = g.textTertiary, style = MaterialTheme.typography.bodyMedium)
             list.forEachIndexed { i, t ->
                 key(t) {
@@ -258,16 +281,14 @@ internal fun identityLine(ctx: android.content.Context, pad: ExtPadsCtl.Pad): St
     val docked = ExtPadsCtl.order == "dock" && ExtPadsCtl.dockSlot == pad.node
     val no = ExtPadsCtl.playerNo(ctx, pad)
     val player = no.now.takeIf { it > 0 && !docked }?.let { n ->
-        ", player $n" + (CtlWords.afterClose(ExtPadsCtl.orderWaitsLabel(ctx), no.after)?.let { " — $it" } ?: "") } ?: ""
+        ", player $n" + (CtlWords.afterClose(ExtPadsCtl.orderWaitsLabel(ctx), no.after)?.let { ": $it" } ?: "") } ?: ""
     // dev build 18f: by its switch — games see only the Thor's copy (its number is the copy's)
     if (!docked && ExtPadsCtl.seatSlot == pad.node) return "It plays as the Thor's controller: games see only “${ExtPadsCtl.copyName()}”" +
         player + ". With that off, games see it as “${ExtPadsCtl.shownName(pad)}”. " +
-        "Emulators remember a controller by its id and place: map it once in the emulator — Wayfinder keeps both, also " +
-        "while it's off for a while (30 minutes)."
+        "Emulators remember a controller by its id and place: map it once in the emulator. " + CtlWords.keepsBoth(ExtPadsCtl.keepPlace(ctx))
     return (if (docked) "Docked: it plays as the Thor's controller, player 1. Undocked, games" else "Games") +
         " see it as “${ExtPadsCtl.shownName(pad)}”" + player +
-        ". Emulators remember a controller by its id and place: map it once in the emulator — Wayfinder keeps both, also " +
-        "while it's off for a while (30 minutes)."
+        ". Emulators remember a controller by its id and place: map it once in the emulator. " + CtlWords.keepsBoth(ExtPadsCtl.keepPlace(ctx))
 }
 
 /**
@@ -299,7 +320,7 @@ internal fun ExtPadPage(myDisplayId: Int, key: String, onBack: () -> Unit, go: (
  * Home + Back held 5 s, its controls are off until turned back on here. Its page's "Home and combos" section.
  */
 @Composable
-internal fun PadSparesRows(pad: ExtPadsCtl.Pad, setUp: () -> Unit) {
+internal fun PadSparesRows(pad: ExtPadsCtl.Pad, homeThor: Boolean = true, setUp: () -> Unit) {
     val ctx = LocalContext.current
     val look = currentLook()
     @Suppress("UNUSED_VARIABLE") val v = ExtPadsCtl.version.intValue
@@ -311,8 +332,15 @@ internal fun PadSparesRows(pad: ExtPadsCtl.Pad, setUp: () -> Unit) {
         icon = Icons.Rounded.Refresh, id = "pad:unmute") { ExtPadsCtl.unmute(pad.key); entry?.request(NavCards.PAD_SPARES.id) }
     // dev build 17 (WP9): a card of the registry (a link or a search can land on it)
     // build 18 (C7, VD-07 / D21): a set-up icon, and a chevron — it opens the wizard's two steps over the page
+    // 1.5-beta3 step C (V5, GitHub #137): the controller drawn with its Home, Back and AYN jobs on the buttons that hold them
+    // (Home only while it is the Thor's Home; a stand-in has no part: the value says it). The row, its id and its words unchanged
+    val family = picFamilyOf(pad)
+    val homeName = if (homeThor && (ExtRules.ownHome(pad.mapping) || s.home != null)) Vocab.name(ThorButton.HOME, look) else null
+    // step C review (mockups 9): no job on a part of the drawing (stand-ins, Home on "Game only"): no drawing (it said nothing)
+    val tags = PadPictures.jobTags(family, homeName, (s.back as? Say.Spare.Own)?.name, (s.ayn as? Say.Spare.Own)?.name)
     GlassListRow(NavCards.PAD_SPARES.title, value = Say.spares(s.back, s.ayn, look) + if (pad.away) " · set up when it's back" else "",
-        icon = Icons.Rounded.Build, id = NavCards.PAD_SPARES.id, end = if (pad.away) RowEnd.NONE else RowEnd.CHEVRON) { if (!pad.away) setUp() }
+        icon = Icons.Rounded.Build, id = NavCards.PAD_SPARES.id, end = if (pad.away) RowEnd.NONE else RowEnd.CHEVRON, help = NavCards.PAD_SPARES.id,
+        below = if (tags.isEmpty()) null else { { JobsPicture(family, tags) } }) { if (!pad.away) setUp() }
 }
 
 /** One step of the wizard: the control, what to ask, and how it's read (0 button · 1 D-pad · 2 stick, + = right / down).
@@ -335,7 +363,7 @@ private class Step(val target: String, val ask: String, val kind: Int, val btn: 
     /** The question as drawn: the position word bold, its button as the controller's own badge ([appendButton]: draw it
      *  with [app.wayfinder.ui.rememberButtonInline] in [look]). */
     fun headline(look: PadLook): AnnotatedString = buildAnnotatedString {
-        ask.split('*').forEachIndexed { k, part -> if (k % 2 == 1) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(part) } else append(part) }
+        app.wayfinder.ui.tr(ask).split('*').forEachIndexed { k, part -> if (k % 2 == 1) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(part) } else append(part) }
         val b = shown(look)
         when {
             b != null -> { append(" ("); appendButton(b, look); append(")") }
@@ -361,8 +389,8 @@ private val STEPS = listOf(
     // it": none — then Home + Select / Home + Start stand in, when it has a Home)
     Step("BK", "Press the button for its *Back*", 0),
     Step("AY", "Press the button for its *AYN button*", 0),
-    Step("SL", "Press *SL* (a Joy-Con's small rail button) — or “Not on it”", 0),
-    Step("SR", "Press *SR* (the other rail button) — or “Not on it”", 0),
+    Step("SL", "Press *SL* (a Joy-Con's small rail button), or “Not on it”", 0),
+    Step("SR", "Press *SR* (the other rail button), or “Not on it”", 0),
     Step("L3", "Click the *left stick*", 0),
     Step("R3", "Click the *right stick*", 0),
     Step("DU", "Press the D-pad *up*", 1),
@@ -420,6 +448,10 @@ internal object WizardHolds {
         target != "HO" && field == homeField(mapping, learned)
     /** 1.5-beta2 (GitHub #137): wfhid's Home hold while learning ("L h" = Cancel), HX_LEARN_HOME_MS. */
     const val HOME_HOLD_MS = 1500L
+    /** 1.5-beta3 step H1: wfhid's own times (fx/wfhid_core.h HX_LEARN_SKIP_MS, HX_LEARN_MS; HelpTextTest pins them): a set
+     *  button held this long answers "Not on it"; with no press for [PAUSE_MS] the wizard pauses. Mirrors for the help text. */
+    const val SKIP_HOLD_MS = 1_000L
+    const val PAUSE_MS = 60_000L
     /** 1.5-beta2 (GitHub #137): on the page's row (two-step mode) its Home pressed on another step answers it as a TAP:
      *  taken when let go before its hold cancels ([downAt]: when it went down, ms; [now]: when it was let go). The Xbox
      *  button on "Press the button for its Back" did nothing at all, so Home and Back could not be swapped. A hold still
@@ -636,7 +668,7 @@ internal fun SetupWizard(node: String, done: () -> Unit, only: Set<String>? = nu
         when (WizardHolds.act(home, f, learned, acceptedDown, target == null)) {
             WizardHolds.Act.CANCEL -> { if (BuildConfig.DEBUG) android.util.Log.d("ThorWizard", "cancel"); homeTap[0] = -1L; finish(false) }
             WizardHolds.Act.NOT_ON_IT -> if (WizardHolds.firstSkip(skipDown, f)) {
-                if (BuildConfig.DEBUG) android.util.Log.d("ThorWizard", "skip $target"); notOnIt(); heard = "Not on it — next." }
+                if (BuildConfig.DEBUG) android.util.Log.d("ThorWizard", "skip $target"); notOnIt(); heard = "Not on it. Next step." }
             WizardHolds.Act.NONE -> {}
         }
     }
@@ -660,9 +692,9 @@ internal fun SetupWizard(node: String, done: () -> Unit, only: Set<String>? = nu
     val i = step.intValue.coerceAtMost(steps.size - 1)
     // dev build 16 (theme E): how to leave or skip from that controller, in its names (a pad without Home: the Thor's back)
     // dev build 16 review (E-WIZ-HOME-HINT): "Hold Home" only where holding it cancels (not just "a kind with a Home")
-    val holds = if (!WizardHolds.homeCancels(pad.mapping, learned)) "Hold a button you already set to skip a step · cancel below (or the Thor's " +
+    val holds = if (!WizardHolds.homeCancels(pad.mapping, learned)) "Hold a button you already set to answer Not on it · cancel below (or the Thor's " +
         "${Say.menu(ThorButton.B, ButtonNames.thorLook)})"
-        else "${Say.hold(Vocab.name(ThorButton.HOME, look), cap = true)} to cancel · hold a button you already set to skip a step"
+        else "${Say.hold(Vocab.name(ThorButton.HOME, look), cap = true)} to cancel · hold a button you already set to answer Not on it"
     // build 18 (C6, VD-11): what its Back / AYN is now and does — a caption under the question (from the actions' titles)
     fun nowOf(target: String): String? = when (target) {
         "BK" -> listOfNotNull("Now: ${Say.spare(spares.back, look) ?: "none"}",
@@ -683,11 +715,11 @@ internal fun SetupWizard(node: String, done: () -> Unit, only: Set<String>? = nu
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("${pad.name} · ${(step.intValue + 1).coerceAtMost(steps.size)} / ${steps.size}", color = g.textSecondary, style = MaterialTheme.typography.bodyMedium)
                 // build 18 (C6, VD-11): sentence case, the position word bold, the button as that controller's badge
-                if (step.intValue >= steps.size) Text("Done — saved.", color = g.textPrimary, style = askStyle.copy(fontWeight = FontWeight.SemiBold))
+                if (step.intValue >= steps.size) Text("Done. Your buttons are saved.", color = g.textPrimary, style = askStyle.copy(fontWeight = FontWeight.SemiBold))
                 else Text(steps[i].headline(look), color = g.textPrimary, style = askStyle, inlineContent = askInline)
                 if (step.intValue < steps.size) nowOf(steps[i].target)?.let { Caption(it) }
-                Text(if (paused && pad.away) "Paused — the controller went away. Continue once it's back."
-                    else if (paused) "Paused — no press for a minute, so the controller works in games again. Continue to go on."
+                Text(if (paused && pad.away) "Paused: the controller went away. Continue once it's back."
+                    else if (paused) "Paused: no press for a minute, so the controller works in games again. Continue to go on."
                     else heard.ifEmpty { "On that controller. (It drives nothing while you set it up.)" }, color = g.textTertiary, style = MaterialTheme.typography.bodyMedium)
                 if (!paused && step.intValue < steps.size) GlyphText(holds, color = g.textTertiary, style = MaterialTheme.typography.bodyMedium)
             }

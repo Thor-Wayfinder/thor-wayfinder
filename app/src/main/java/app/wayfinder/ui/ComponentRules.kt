@@ -73,6 +73,13 @@ internal fun hexLabelLeads(maxWidthDp: Float, labelDp: Float, previewDp: Float, 
     maxWidthDp >= labelDp + previewDp + fieldDp + 2 * gapDp
 
 /** Anything that deletes what the user made asks twice: the first press asks, the second acts ([ConfirmState]). */
+/** 1.5-beta3 b3y (T04): how long a "Press again to …" waits for its second press (ms): every [ConfirmState] (ConfirmButton,
+ *  the Features preset, a row's own). 3 s ran out under a slow second press, which then quietly asked again. */
+const val CONFIRM_WINDOW_MS = 5000L
+
+/** b3y (T10, R2 F2): a popup's or sheet's header title ([ModalHeader]) wraps to this many lines before "…". */
+const val HEADER_TITLE_LINES = 2
+
 internal class TwoPress {
     var asked = false
         private set
@@ -88,10 +95,61 @@ internal class TwoPress {
 /** dev build 17 (review WP8-2): a tight [GlassOption]'s text padding a side, dp (a normal one: 8) — Game controls' compact
  *  header has three 43 dp cells and "Usual" needs ~32 of one. */
 internal const val TIGHT_PAD_DP = 2
+/** b3za (Z2): a tight cell's chosen option, the room kept at its end for the corner check (its 12 dp and 4 dp from the edge). */
+internal const val TIGHT_CHECK_DP = 16
+/** b3za (Z2): the narrowest tight cell (dp) whose chosen option keeps [TIGHT_CHECK_DP] at its end (the compact header's 43 dp
+ *  cells hold "Usual" only with their 2 dp). */
+internal const val TIGHT_CHECK_MIN_CELL_DP = 64
+/** b3za (Z2): the end room (dp) of a tight chosen option in a cell [cellDp] wide: the check's, else the usual 2 dp. */
+internal fun tightEndRoom(cellDp: Float): Int = if (cellDp >= TIGHT_CHECK_MIN_CELL_DP) TIGHT_CHECK_DP else TIGHT_PAD_DP
 
 /** The text width (dp) a cell of a [GlassSegmentedControl] row leaves: [rowDp] wide, [cells] equal ones [gapDp] apart. */
 internal fun segmentTextDp(rowDp: Float, cells: Int, gapDp: Float, tight: Boolean): Float =
     (rowDp - gapDp * (cells - 1)) / cells - 2 * (if (tight) TIGHT_PAD_DP else 8)
+
+/** 1.5-beta3 step M (Game controls polish): a picture cell whose name is on one line ([GlassOption]'s fitSp) — its padding
+ *  above and below (dp; 10 otherwise), the size its row starts from when the style has none, and the smallest it goes to. */
+internal const val ONE_LINE_PAD_DP = 8
+internal const val ONE_LINE_START_SP = 12f
+internal const val ONE_LINE_MIN_SP = 9f
+
+/** The size (sp) at which a name [needPx] wide at [sp] fits [roomPx] on one line: [sp] when it fits (or nothing is known),
+ *  else smaller in steps of 0.5, never under [ONE_LINE_MIN_SP] (below it the name ends in "…"). */
+internal fun oneLineSp(sp: Float, needPx: Float, roomPx: Float): Float {
+    if (needPx <= roomPx || needPx <= 0f || roomPx <= 0f) return sp
+    val fits = kotlin.math.floor(sp * roomPx / needPx * 2f) / 2f
+    return fits.coerceIn(ONE_LINE_MIN_SP, sp)
+}
+
+/** 1.5-beta3 step M (Game controls polish): the room (dp) between a header's title and its status. */
+internal const val HEADER_STATUS_GAP_DP = 10
+
+/** A header's status ("Now: …") goes on its own line under the title when, whole, it doesn't fit beside it: the title
+ *  [titlePx] wide, [gapPx], the status [statusPx] wide (one line), in [roomPx]. */
+internal fun headerStatusBelow(titlePx: Int, gapPx: Int, statusPx: Int, roomPx: Int): Boolean = titlePx + gapPx + statusPx > roomPx
+
+/** b3z (T10 on b3y): a header's title is whole where it would be drawn: within its [HEADER_TITLE_LINES] ([overflow] false)
+ *  and no word cut between two lines ([lineEnds]: each line's end offset in [text]; a break between two Chinese or Japanese
+ *  characters is a normal one). Beside Close and Reset on the top screen's side panel, "R1 becomes" read "R1 / becom…". */
+internal fun headerTitleWhole(text: String, overflow: Boolean, lineEnds: List<Int>): Boolean =
+    !overflow && lineEnds.dropLast(1).none { e -> e in 1 until text.length && midWord(text[e - 1], text[e]) }
+
+private fun midWord(a: Char, b: Char): Boolean =
+    !a.isWhitespace() && !b.isWhitespace() && a != '-' && a != '/' && !freeBreak(a) && !freeBreak(b)
+
+/** A script written without spaces: a line may break between any two of its characters. */
+private fun freeBreak(c: Char): Boolean = when (Character.UnicodeScript.of(c.code)) {
+    Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> true
+    else -> false
+}
+
+/** b3z (T10): the header's title (and its status) take a line of their own under Close and the header's buttons when they
+ *  would not be whole beside them: the title cut ([titleWhole] false), or the status ("Now: …", one line, [statusPx]) wider
+ *  than the room [roomPx] (no room at all: below). Under them it has the header's whole width. */
+internal fun headerTitleBelow(titleWhole: Boolean, statusPx: Int, roomPx: Int): Boolean = roomPx <= 0 || !titleWhole || statusPx > roomPx
+
+/** b3z (T10): the room (dp) between the header's buttons and a title under them. */
+internal const val HEADER_BELOW_GAP_DP = 6
 
 /** A [KeyHint] is a capsule when its name is longer than a dot holds (a sideways Joy-Con's "Right"). */
 internal fun keyHintWide(text: String): Boolean = text.length > 2

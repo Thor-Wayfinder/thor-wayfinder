@@ -173,8 +173,9 @@ private fun GameAppSections(appPkg: String, key: String, inGame: Boolean, go: (S
         SectionHeader(if (isGamePage) "All of $appLabel" else appLabel)
         // build 18 (GC5, G07; GC12, T18-04): 20 words at most — Player 1 named only where Game controls shows its row
         val own1 = if (isGamePage) GameProfiles.get(key)?.extFirst else cfg.extFirst
-        Caption("Changes here apply only to $appShort. Performance and lights are in Game controls" +
-            (if (ExtPadsCtl.pads.isNotEmpty() || own1 != null) ", Player 1 too" else "") + ".")
+        // b3y (T26): an app's page has the "Performance and screen" row just below: only the lights are named there. b3z (Y
+        // pass): one pattern on both pages, Player 1 named in the list (GamePageRules.caption)
+        Caption(GamePageRules.caption(appShort, isGamePage, player1 = ExtPadsCtl.pads.isNotEmpty() || own1 != null))
         // build 18 (GC12, T18-02): an app's performance, refresh rate, bottom screen and frame rate are Game controls'
         // Performance (one editor) — said and reached from its own settings. A game's page: that popup edits the game's own
         // (not this section's app-wide ones), so no row. Review (GC12): a row that opens it gets the focus back ([openPerf]).
@@ -182,30 +183,22 @@ private fun GameAppSections(appPkg: String, key: String, inGame: Boolean, go: (S
         val perfRow = remember { FocusRequester() }
         val lightsRow = remember { FocusRequester() }
         if (!isGamePage) GlassListRow("Performance and screen", Modifier.reportingFocusRequester(perfRow), value = perfSummary(cfg),
-            end = RowEnd.CHEVRON, onClick = { openPerf(perfRow) })
+            end = RowEnd.CHEVRON, help = "game:perf", onClick = { openPerf(perfRow) })      // b3zb (slice 4): its sheet
         SettingCard("Opens on", when (cfg.route) {
             Route.ANY -> "Android picks the screen"                                // build 18 (GC12, gd-D28)
             Route.TOP -> "Always the top screen, when it starts"
             Route.BOTTOM -> "Always the bottom screen, when it starts"
-        }) {
+        }, help = "game:opens") {
             GlassSegmentedControl(Route.values().map { it.label }, cfg.route.ordinal, Modifier.fillMaxWidth(), focusRequester = first) { i ->
                 set { it.copy(route = Route.values()[i]) }
             }
-        }
-        // 1.3.2: live move, or reopen it there (Firefox crashed after a live move)
-        // dev build 17 (WP9): titles of 5 words or fewer; a detected value says what it detected ("Automatic (reopens)")
-        SettingCard("When it changes screen", (if (reopensOnMove(appPkg)) "It reopens there (tabs and state reload)"
-            else "It keeps running") + if (cfg.reopenOnMove == null && reopensOnMoveByDefault(appPkg)) " (automatic: Firefox-based browsers reopen)" else "") {
-            GlassSegmentedControl(listOf("Automatic (${if (reopensOnMoveByDefault(appPkg)) "reopens" else "keeps running"})", "Keep running", "Reopen"),
-                when (cfg.reopenOnMove) { null -> 0; false -> 1; true -> 2 },
-                Modifier.fillMaxWidth()) { i -> set { it.copy(reopenOnMove = when (i) { 1 -> false; 2 -> true; else -> null }) } }
         }
         // its own combos: Custom opens their editor (from the Hub; in a game, where it is)
         SettingCard(NavCards.APP_COMBOS.title, when (cfg.buttonsMode) {
             ButtonsMode.NORMAL -> "Your usual combos"                              // build 18 (GC12, gd-D28)
             ButtonsMode.CUSTOM -> "Custom for $appLabel"
-            ButtonsMode.OFF -> "Off — all buttons go to $appLabel"
-        }) {
+            ButtonsMode.OFF -> "Off: no Wayfinder combo in $appLabel"
+        }, help = NavCards.APP_COMBOS.id) {
             // b19: the card's id on the control Back from its combos lands on: the choice itself, unless "Edit its combos" is
             // drawn (the choice is already a focus group whose enter is the current option, so the D-pad order is unchanged)
             val onRow = GamePageRules.combosRowHasId(cfg.buttonsMode == ButtonsMode.CUSTOM, inGame)
@@ -220,41 +213,62 @@ private fun GameAppSections(appPkg: String, key: String, inGame: Boolean, go: (S
                 else Caption("Edit them in ${Say.path(NavCards.APP_COMBOS, name = appLabel, inWayfinder = true)}.")
             }
         }
-        // 1.3: Back as the game's own button (RetroArch's menu / hotkeys) — automatic for RetroArch
-        val backFree = ControlsStore.backToGame(appPkg)
-        SettingCard("Back button", if (backFree) "Goes to $appLabel (held too) — no Back combos here"
-            else "Wayfinder's (its taps, hold and combos)" +
-                if (cfg.backToGame == null) " — a short Back, or Back with another button held, still reaches $appLabel" else "") {
-            GlassSegmentedControl(listOf(if (cfg.backToGame == null) "Automatic (${if (backFree) "the game" else "Wayfinder"})" else "Automatic",
-                    "Wayfinder", "The game"), when (cfg.backToGame) { null -> 0; false -> 1; true -> 2 },
-                Modifier.fillMaxWidth()) { i -> set { it.copy(backToGame = when (i) { 1 -> false; 2 -> true; else -> null }) } }
-        }
         // rule 7: Stick lights is their one editor — its value here, and the way there. Build 18 (GC12, gd-D27 / T18-05): an
         // app's page from the Hub has no row — Game controls' Performance picks the same field and opens the editor ("Colours
         // and brightness"); a game's page says whose ("— all of <app>"); in a game the row opens Performance (no Hub page there).
         // Review (GC12): on a game's page in a game that Performance is the GAME's ("— this game") — the row says so and shows
         // the game's own lights (else "Usual (<its app's>)", as Performance does), never the app-wide ones it doesn't edit
-        if (Features.lights && (inGame || isGamePage)) {
+        if (GamePageRules.lightsRowShown(Features.lights, inGame, isGamePage)) {   // a link to it opens it only there (linkPage)
             val gameHere = inGame && isGamePage
             val appLights = cfg.lights?.let { "${it.mode.label} for $appShort" } ?: Say.usual(app.wayfinder.lights.LightSettings.global.mode.label)
             val lights = if (!gameHere) appLights
                 else Profiles.get(key).lights?.let { "${it.mode.label} for this game" }
                     ?: Say.usual((cfg.lights ?: app.wayfinder.lights.LightSettings.global).mode.label)
-            val title = if (gameHere) "${NavCards.APP_LIGHTS.title} — this game"
-                else if (isGamePage) "${NavCards.APP_LIGHTS.title} — all of $appShort" else NavCards.APP_LIGHTS.title
-            if (inGame) GlassListRow(title, Modifier.reportingFocusRequester(lightsRow), value = lights, icon = Icons.Rounded.Lightbulb,
+            val title = if (gameHere) "${NavCards.APP_LIGHTS.title}: this game"
+                else if (isGamePage) "${NavCards.APP_LIGHTS.title}: all of $appShort" else NavCards.APP_LIGHTS.title
+            if (inGame) GlassListRow(title, Modifier.reportingFocusRequester(lightsRow), value = lights, icon = Icons.Rounded.Lightbulb, help = NavCards.APP_LIGHTS.id,
                 id = NavCards.APP_LIGHTS.id, end = RowEnd.CHEVRON, onClick = { openPerf(lightsRow) })
-            else GlassListRow(title, value = lights, icon = Icons.Rounded.Lightbulb, id = NavCards.APP_LIGHTS.id, end = RowEnd.CHEVRON) {
+            else GlassListRow(title, value = lights, icon = Icons.Rounded.Lightbulb, id = NavCards.APP_LIGHTS.id, end = RowEnd.CHEVRON,
+                help = NavCards.APP_LIGHTS.id) {
                 go(HubPage.lightsFor(appPkg)) }
         }
-        SettingCard("Guide & notes", if (cfg.companion) "On the bottom screen when $appShort opens" else "Off — no guide beside it") {
+        SettingCard("Guide & notes", if (cfg.companion) "On the bottom screen when $appShort opens" else "Off: no guide beside it", help = "game:guide") {
             GlassSegmentedControl(listOf("Off", "Guide & notes"), if (cfg.companion) 1 else 0, Modifier.fillMaxWidth()) { i ->
                 set { it.copy(companion = i == 1) } }
             // (in a game it would open over this page's screen: from the Hub only)
-            if (!inGame) GlassButton("Open it now", { ForegroundAppService.openCompanionNow(appPkg) }, size = ButtonSize.COMPACT)
+            if (!inGame) GlassButton("Open it now", { ForegroundAppService.openCompanionNow(appPkg, takes = true) }, size = ButtonSize.COMPACT)
+        }
+        // 1.5-beta3 (F5): the two rarer ones behind one row (both stay automatic: RetroArch's Back, #1 / #43)
+        MoreOptions(cards = listOf(NavCards.APP_MOVE, NavCards.APP_BACK)) {
+        // 1.3.2: live move, or reopen it there (Firefox crashed after a live move)
+        // dev build 17 (WP9): titles of 5 words or fewer; a detected value says what it detected ("Automatic (reopens)")
+        // 1.5-beta3 (T-A, O-SA1 step 3): the card's id on it, as every card a link opens (`card game:move` rang "Opens on")
+        SettingCard(NavCards.APP_MOVE.title, (if (reopensOnMove(appPkg)) "It reopens there (tabs and state reload)"
+            else "It keeps running") + if (cfg.reopenOnMove == null && reopensOnMoveByDefault(appPkg)) " (automatic: Firefox-based browsers reopen)" else "",
+            focusId = NavCards.APP_MOVE.id, help = NavCards.APP_MOVE.id) {
+            GlassSegmentedControl(listOf("Automatic (${if (reopensOnMoveByDefault(appPkg)) "reopens" else "keeps running"})", "Keep running", "Reopen"),
+                when (cfg.reopenOnMove) { null -> 0; false -> 1; true -> 2 },
+                Modifier.fillMaxWidth()) { i -> set { it.copy(reopenOnMove = when (i) { 1 -> false; 2 -> true; else -> null }) } }
+            // b3zb (gc_words 3d): its pair, whether the controller goes with it
+            Caption("Whether the controller goes with it: ${Say.path(NavCards.GC_MOVE, from = NavPages.GAME)}.")
+        }
+        // 1.3: Back as the game's own button (RetroArch's menu / hotkeys) — automatic for RetroArch
+        val backFree = ControlsStore.backToGame(appPkg)
+        // 1.5-beta3 (T-A, O-SA1 step 3): its id too (`card game:back` rang "Opens on")
+        SettingCard(NavCards.APP_BACK.title, if (backFree) "Goes to $appLabel (held too): no Back combos here"
+            else "Wayfinder's (its taps, hold and combos)" +
+                if (cfg.backToGame == null) ": a short Back, or Back with another button held, still reaches $appLabel" else "",
+            focusId = NavCards.APP_BACK.id, help = NavCards.APP_BACK.id) {
+            GlassSegmentedControl(listOf(if (cfg.backToGame == null) "Automatic (${if (backFree) "the game" else "Wayfinder"})" else "Automatic",
+                    "Wayfinder", "The game"), when (cfg.backToGame) { null -> 0; false -> 1; true -> 2 },
+                Modifier.fillMaxWidth()) { i -> set { it.copy(backToGame = when (i) { 1 -> false; 2 -> true; else -> null }) } }
+        }
         }
         // two apps can be open at once, each with its own settings — say who wins
-        Caption("Two apps open? Performance and fan: the more demanding. Buttons and lights: the controller's. " +
+        // GitHub #150: a home screen app's page says when its settings count instead (no app open on either screen)
+        val homeApp = remember(appPkg) { appPkg in homeApps(ctx) }
+        // b3zb (gc_words 1.10): full sentences
+        Caption(if (homeApp) HomeScreenWords.PAGE else "Two apps open? The higher performance and fan win. Buttons and lights follow the controller. " +
             "Bottom screen: the top app.")
     }
     }

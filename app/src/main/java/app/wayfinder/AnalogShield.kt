@@ -25,6 +25,10 @@ import android.view.WindowManager
  * and is dropped. Touch passes through (not touch-modal). Removed on release. The app
  * underneath loses window focus for that moment (like when the notification shade is
  * pulled) — only while the modifier is held, and only when it has L2/R2 combos.
+ *
+ * 1.5-beta3 D-10 (recorded on the Thor): only for Home / Back, never a game button as modifier. L1 is held
+ * while playing: with this window up RetroArch paused and every other press went here. The input layer holds back just that
+ * combo's L2 / R2 or stick instead ([ChordHoldRules]); with Game controls off the pull reaches the game.
  */
 class AnalogShield(private val service: AccessibilityService) {
     private val main = Handler(Looper.getMainLooper())

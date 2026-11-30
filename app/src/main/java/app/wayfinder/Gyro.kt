@@ -22,9 +22,10 @@ import kotlin.math.sqrt
 /** What the gyro drives. */
 enum class GyroMode(val label: String, val caption: String) {
     OFF("Off", "the game reads the gyro itself, or nothing"),
-    MOUSE("Mouse", "camera in PC games, a cursor"),
-    RIGHT_STICK("Right stick", "camera in games without a mouse"),
-    LEFT_STICK("Left stick", "steering: left / right only"),
+    // b3zb (gc_words 1.6): when to pick it, one colon
+    MOUSE("Mouse", "for PC games and apps with a cursor"),
+    RIGHT_STICK("Right stick", "the camera in most console games"),
+    LEFT_STICK("Left stick", "steering, left and right only"),
 }
 
 /** When the gyro works. The button ones use [GyroSettings.button]; the trigger ones L2 or R2. */
@@ -56,25 +57,30 @@ data class GyroSettings(
     val vScale: Float = 1f,
     val invertY: Boolean = false,
     val axis: GyroAxis = GyroAxis.BOTH,
-    /** Hand-shake filtering: 0 off, 1 light, 2 strong (tiered smoothing: only slow motion). */
+    /** Hand-shake filtering: 0 off, 1 light, 2 strong, 3 most (1.5-beta3, GitHub D#117) (tiered smoothing: only slow motion). */
     val steady: Int = 1,
     /** Stick modes: the game's stick deadzone to jump over, in % (small motions still count). */
     val gameDeadzone: Int = 15,
+    /** 1.5-beta3 (GitHub D#117): a still zone, °/s (0 none, up to 5): slower motion moves nothing, so a Thor held still
+     *  never drifts the aim; faster motion starts from zero (no jump at the edge). */
+    val stillZone: Int = 0,
 ) {
     val isOn get() = mode != GyroMode.OFF
+    /** The gyro pill and Changes. b3zb (gc_words 1.2): the panel's own words. */
     fun summary(): String = if (!isOn) "Off" else mode.label + " · " + when (on) {
         GyroOn.ALWAYS -> "always"
-        GyroOn.HOLD -> "hold ${button.label}"
-        GyroOn.TOGGLE -> "toggle ${button.label}"
-        GyroOn.OFF_WHILE_HOLD -> "off holding ${button.label}"
-        GyroOn.TRIGGER_FULL -> "full ${button.label}"
-        GyroOn.TRIGGER_HALF -> "half ${button.label}"
-        GyroOn.TOUCH -> "while touching"
+        GyroOn.HOLD -> "while ${button.label} held"            // step G review: mockup 7b's words (was "hold L2")
+        GyroOn.TOGGLE -> "${button.label} turns it on and off"
+        GyroOn.OFF_WHILE_HOLD -> "off while ${button.label} held"
+        GyroOn.TRIGGER_FULL -> "full ${button.label} pull"
+        GyroOn.TRIGGER_HALF -> "light ${button.label} pull"
+        GyroOn.TOUCH -> "while touching a screen"
     }
 
     fun toJson(): JSONObject = JSONObject().put("m", mode.name).put("on", on.name).put("b", button.name)
         .put("s", sens.toDouble()).put("v", vScale.toDouble()).put("iy", invertY).put("ax", axis.name)
         .put("st", steady).put("dz", gameDeadzone)
+        .apply { if (stillZone != 0) put("sz", stillZone) }                   // 1.5-beta3 (D#117): an older app ignores it
 
     companion object {
         /** Buttons that can switch the gyro (the D-pad and Home / Back can't). */
@@ -92,8 +98,8 @@ data class GyroSettings(
                 // "NaN" in a file passed coerceIn and crashed the app when saved (review 2026-09-25)
                 o.optDouble("s", 1.0).takeIf { it.isFinite() }?.toFloat()?.coerceIn(.2f, 4f) ?: 1f,
                 o.optDouble("v", 1.0).takeIf { it.isFinite() }?.toFloat()?.coerceIn(.3f, 2f) ?: 1f,
-                o.optBoolean("iy"), e(GyroAxis.values(), "ax", d.axis), o.optInt("st", 1).coerceIn(0, 2),
-                o.optInt("dz", 15).coerceIn(0, 40))
+                o.optBoolean("iy"), e(GyroAxis.values(), "ax", d.axis), o.optInt("st", 1).coerceIn(0, 3),
+                o.optInt("dz", 15).coerceIn(0, 40), o.optInt("sz", 0).coerceIn(0, 5))
         }
     }
 }
@@ -334,9 +340,14 @@ object GyroEngine : SensorEventListener {
         // up / down (+ = down, like the screen): raising the far edge aims up
         var y = if (s.mode == GyroMode.LEFT_STICK) 0f else -w[0] * s.vScale
         if (s.invertY) y = -y
+        // 1.5-beta3 (GitHub D#117): the still zone: below it nothing; above it, the motion minus the zone (no jump)
+        if (s.stillZone > 0) {
+            val m = hypot(x, y); val k = if (m <= s.stillZone) 0f else (m - s.stillZone) / m
+            x *= k; y *= k
+        }
         // tiered smoothing: slow motion (hand shake) averaged, fast motion direct
         if (s.steady > 0) {
-            val t1 = if (s.steady == 1) 1.5f else 3f; val t2 = t1 * 2
+            val t1 = when (s.steady) { 1 -> 1.5f; 2 -> 3f; else -> 5f }; val t2 = t1 * 2
             val m = hypot(x, y); val direct = ((m - t1) / (t2 - t1)).coerceIn(0f, 1f)
             bufX[bufI] = x * (1 - direct); bufY[bufI] = y * (1 - direct); bufI = (bufI + 1) % bufX.size
             x = x * direct + bufX.sum() / bufX.size; y = y * direct + bufY.sum() / bufY.size

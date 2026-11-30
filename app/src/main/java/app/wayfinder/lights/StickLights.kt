@@ -98,6 +98,8 @@ private interface RingBackend {
  * isn't acceptable).
  */
 object StickLights {
+    /** Follow the screens' brightness: how often the rings read it; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    const val FOLLOW_MS = 2_000L
     private const val TAG = "ThorLights"
     private val SIDES = LightNodes.SIDES
 
@@ -353,7 +355,7 @@ object StickLights {
         override fun run() {
             val p = profile; val ctx = appCtx ?: return
             if (paused || !p.followScreen || p.mode == LightMode.AYN || p.mode == LightMode.OFF) return
-            val ids = listOf(0) + app.wayfinder.ForegroundAppService.availableDisplayIds.filter { it != 0 }.take(1)
+            val ids = listOf(0) + listOfNotNull(app.wayfinder.ForegroundAppService.bottomDisplayId)   // D-18: never a TV
             app.wayfinder.ScreenLevels.readAsync(ctx, ids) { m -> h.post {
                 // a screen Wayfinder turned off doesn't count (1 = bottom off, 2 = top off)
                 val off = when (app.wayfinder.ForegroundAppService.screenMode()) { 1 -> ids.drop(1); 2 -> listOf(0); else -> emptyList() }
@@ -364,7 +366,7 @@ object StickLights {
                 val now = profile
                 if (!paused && now.followScreen && now.mode == LightMode.STATIC) write(now.left, now.right, lvl(now))
             } }
-            h.postDelayed(this, 2000)
+            h.postDelayed(this, FOLLOW_MS)
         }
     }
 

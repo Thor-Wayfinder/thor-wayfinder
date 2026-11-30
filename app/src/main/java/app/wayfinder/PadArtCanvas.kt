@@ -35,16 +35,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.wayfinder.ui.FaceMark
 import app.wayfinder.ui.LocalGlass
 import app.wayfinder.ui.currentLook
 import app.wayfinder.ui.drawFaceMark
+import app.wayfinder.ui.drawHoldRing
 import app.wayfinder.ui.drawMarked
 import app.wayfinder.ui.faceLetterColor
 import app.wayfinder.ui.glyphUnder
 import app.wayfinder.ui.measureMarked
+import app.wayfinder.ui.track
 import kotlin.math.hypot
 
 /*
@@ -137,6 +140,12 @@ internal fun PadArtCanvas(
     lit: Set<String> = emptySet(),
     /** Build 18 (GC11, gd-D02): this game's face positions in words, by the face buttons ([PadArt.faceNote]); null = none. */
     faceNote: String? = null,
+    /** 1.5-beta3 step G (phase 5): the changes as tags (TAGS), written beside their parts with the drawing centred
+     *  (ON_BUTTON, G6), or the bottom screen's mini drawing (MINI, G7: the drawing alone, [sel] ringed, no words) */
+    mode: ArtMode = ArtMode.TAGS,
+    /** 1.5-beta3 b3zb (2026-11-29): X held on the drawing resets [sel]: how full its ring is (0 to 1), read while drawing
+     *  (only the drawing follows the fill) */
+    holdRing: () -> Float = { 0f },
 ) {
     val co = padArtColors()
     val dark = LocalGlass.current.dark
@@ -146,8 +155,10 @@ internal fun PadArtCanvas(
     val faceDisc = remember(co, glass) { co.face.compositeOver(glass.glyphUnder) }
     val tm = rememberTextMeasurer(cacheSize = 48)    // b18 round 2: a drawing lays out ~20-40 labels/tags per draw; 8 (default) never hit
     Canvas(modifier) {
-        val picture = remap == null
-        val s = ArtView.scale(size.width, size.height, if (picture) art.frame else ArtView.VIEW)
+        val picture = remap == null || mode == ArtMode.MINI
+        // 1.5-beta3 step G (phase 5): the mini drawing is a picture (cropped to the drawing); on-button labels centre it
+        val viewBox = when { picture -> art.frame; mode == ArtMode.ON_BUTTON -> ArtLabels.view(art); else -> ArtView.VIEW }
+        val s = ArtView.scale(size.width, size.height, viewBox)
         val k = s.k
         fun X(u: Float) = s.x(u)
         fun Y(u: Float) = s.y(u)
@@ -212,9 +223,9 @@ internal fun PadArtCanvas(
         fun edgeOf(c: ArtCtl) = if (picture && ((highlight != null && highlight in c.targets) || c.targets.any { it in lit })) co.accent else co.ink
         // a changed part: its label in the accent colour (the tag says what it does)
         fun changed(c: ArtCtl): Boolean {
-            val r = remap ?: return false
+            val r = remap?.takeIf { mode != ArtMode.MINI } ?: return false
             return when (val src = c.src) {
-                ArtSrc.Dpad -> r.dpadStick || PadRemap.DIRS.any { r.changedAt(it) }
+                ArtSrc.Dpad -> r.dpadStick || r.dpadAlso || PadRemap.DIRS.any { r.changedAt(it) }
                 ArtSrc.Gyro -> r.gyro.isOn
                 ArtSrc.PadGyro -> gyro?.on == true
                 is ArtSrc.Part -> r.pads.containsKey(src.code) || r.padFire.containsKey(src.code)
@@ -230,7 +241,7 @@ internal fun PadArtCanvas(
         fun labelColor(c: ArtCtl) = if (hi(c)) co.onAccent else if (changed(c)) co.accentText else co.ink
         // a part its controller doesn't read now: faint (a layer at .4)
         fun part(c: ArtCtl, draw: () -> Unit) {
-            val dim = !picture && c.id in faint
+            val dim = (!picture || mode == ArtMode.MINI) && c.id in faint
             if (dim) drawIntoCanvas { it.saveLayer(Rect(Offset.Zero, size), Paint().apply { alpha = .4f }) }
             draw()
             if (dim) drawIntoCanvas { it.restore() }
@@ -360,6 +371,17 @@ internal fun PadArtCanvas(
             p.label?.let { label(it, p.labelAt?.x ?: p.x, p.labelAt?.y ?: (p.y + 62f), p.labelSize, co.ink.copy(alpha = .6f), bold = false) }
         }
         if (picture) {
+            // 1.5-beta3 step G (phase 5, G7): the mini drawing: the motion pill as a shape (its words don't read this small),
+            // the selected part ringed (solid: the panel beside it has the controller)
+            if (mode == ArtMode.MINI) {
+                for (c in art.ctls) if (c.shape == ArtShape.Gyro) part(c) { rrect(c.x - 165f, c.y - 35f, 330f, 70f, 35f, 4f, .6f) }
+                val ringPx = maxOf(6f * k, 2.dp.toPx())
+                sel?.let { art.ctl(it) }?.let { c ->
+                    if (c.shape == ArtShape.Gyro) drawRoundRect(co.accent, Offset(X(c.x - 175f), Y(c.y - 45f)), Size(350f * k, 90f * k),
+                        CornerRadius(45f * k), style = Stroke(ringPx))
+                    else selection(c, false, co.accent, ::X, ::Y, k, solidPx = ringPx)
+                }
+            }
             // a stick's axis: an arrow from its centre along + x / + y
             highlight?.let { art.targetOf(it) }?.let { (c, sub) ->
                 val cap = (c.shape as? ArtShape.Stick)?.cap ?: return@let
@@ -373,12 +395,8 @@ internal fun PadArtCanvas(
             return@Canvas
         }
         for (n in art.notes) label(n.text, n.x, n.y, n.size, co.ink.copy(alpha = .6f), bold = false)
-        // build 18 (GC11, gd-D02): this game's face positions, by the face buttons — wrapped to its spot's width
-        if (faceNote != null) art.faceNote?.let { b ->
-            val l = wrappedMarked(tm, faceNote, style(30f, co.accentText, false), (b.w * k).toInt(), 4)
-            drawMarked(l, Offset(X(b.x + b.w / 2) - l.size.width / 2f, Y(b.y)), co.accentText)
-        }
-        // the motion pill, its state written inside
+        // the motion pill, its state written inside (1.5-beta3 step G, phase 5: where it is drawn, the labels keep off it)
+        val pills = ArrayList<ArtBox>()
         for (c in art.ctls) if (c.shape == ArtShape.Gyro) part(c) {
             val thor = c.src == ArtSrc.Gyro
             val on = if (thor) remap!!.gyro.isOn else gyro?.on == true
@@ -388,6 +406,7 @@ internal fun PadArtCanvas(
             val l = tm.measureMarked(text, style(36f, tc, true))
             val w = maxOf(l.size.width + 48f * k, 330f * k); val hh = 70f * k
             val left = X(c.x) - w / 2; val top = Y(c.y) - hh / 2
+            pills += ArtBox(c.x - w / 2 / k, c.y - 35f, w / k, 70f)
             if (on) drawRoundRect(co.accent, Offset(left, top), Size(w, hh), CornerRadius(hh / 2))
             else { drawRoundRect(co.face, Offset(left, top), Size(w, hh), CornerRadius(hh / 2)); drawRoundRect(co.ink.copy(alpha = .6f), Offset(left, top), Size(w, hh), CornerRadius(hh / 2), style = Stroke(4f * k)) }
             drawMarked(l, Offset(X(c.x) - l.size.width / 2f, Y(c.y) - l.size.height / 2f), tc)
@@ -398,18 +417,47 @@ internal fun PadArtCanvas(
                     Size(w + 14f * k, hh + 14f * k), CornerRadius(hh), style = Stroke((if (focused) 6f else 3f) * k))
             }
         }
-        // the inspector, in the drawing's empty middle: line 1 shrinks, then ellipsizes, to fit its box
+        // build 18 (GC11, gd-D02): this game's face positions, by the face buttons, wrapped to its spot's width. 1.5-beta3 step
+        // G (phase 5): with the labels beside the parts its spot moves into the centred view, clear of the parts and the pill
+        val faceBox = if (faceNote == null) null else if (mode == ArtMode.ON_BUTTON) ArtLabels.faceNoteBox(art, viewBox, pills) else art.faceNote
+        if (faceNote != null) faceBox?.let { b ->
+            val l = wrappedMarked(tm, faceNote, style(30f, co.accentText, false), (b.w * k).toInt(), if (mode == ArtMode.ON_BUTTON) ArtLabels.NOTE_LINES else 4)
+            drawMarked(l, Offset(X(b.x + b.w / 2) - l.size.width / 2f, Y(b.y)), co.accentText)
+        }
+        // the inspector, in the drawing's empty middle: line 1 shrinks, then ellipsizes, to fit its box (1.5-beta3 step G,
+        // phase 5: on-button labels keep the Thor's within its screen, so a label never moves while the selection walks)
         inspector?.let { (a, b) ->
             val ib = art.inspector
+            val maxW = if (mode == ArtMode.ON_BUTTON) ArtLabels.inspectorWidth(art) else ib.maxW
             var l1 = tm.measureMarked(a, style(64f, co.accentText, true))
-            if (l1.size.width > ib.maxW * k) l1 = tm.measureMarked(a, style(44f, co.accentText, true), (ib.maxW * k).toInt())
+            if (l1.size.width > maxW * k) l1 = tm.measureMarked(a, style(44f, co.accentText, true), (maxW * k).toInt())
             drawMarked(l1, Offset(X(ib.x) - l1.size.width / 2f, Y(ib.y1) - l1.size.height / 2f), co.accentText)
-            label(b, ib.x, ib.y2, 36f, co.ink.copy(alpha = .7f), bold = false, maxW = ib.maxW)
+            label(b, ib.x, ib.y2, 36f, co.ink.copy(alpha = .7f), bold = false, maxW = maxW)
         }
         // tags: what a changed part now does, joined to it by a dotted line (ellipsized at their widest)
         val r = remap!!
         val ta = if (borrowed) .55f else 1f
-        for (c in art.ctls) {
+        // 1.5-beta3 step G (phase 5, G6; mockup 7): the same words written tight beside each part, a short solid line to it
+        // (ArtLabels.place: beside it where that is clear, else its TagSpot), in the centred view
+        if (mode == ArtMode.ON_BUTTON) {
+            val items = art.ctls.filter { it.shape != ArtShape.Gyro }.mapNotNull { c -> tagText(c, r, look)?.let { c to it } }
+            fun measure(t: Pair<String, Boolean>, w: Float) =
+                tm.measureMarked(t.first, style(36f, if (t.second) co.onAccent else co.accentText, true), ((w - ArtLabels.PAD) * k).toInt())
+            val laid = items.map { (_, t) -> measure(t, ArtLabels.MAX_W) }
+            val placed = ArtLabels.place(art, items.mapIndexed { i, (c, _) -> c to laid[i].size.width / k + ArtLabels.PAD }, viewBox,
+                pills + listOfNotNull(faceBox))
+            placed.forEachIndexed { i, lb ->
+                val t = items[i].second
+                val tc = if (t.second) co.onAccent else co.accentText
+                val l = if (lb.box.w + .5f < laid[i].size.width / k + ArtLabels.PAD) measure(t, lb.box.w) else laid[i]
+                if (lb.line.size > 1) drawPath(Path().apply { moveTo(X(lb.line[0].x), Y(lb.line[0].y)); for (p in lb.line.drop(1)) lineTo(X(p.x), Y(p.y)) },
+                    co.accent.copy(alpha = ta), style = Stroke(3.5f * k))
+                val tl = Offset(X(lb.box.x), Y(lb.box.y)); val sz = Size(lb.box.w * k, lb.box.h * k); val cr = CornerRadius(sz.height / 2)
+                if (t.second) drawRoundRect(co.accent.copy(alpha = ta), tl, sz, cr)
+                else { drawRoundRect(co.face, tl, sz, cr); drawRoundRect(co.accent.copy(alpha = ta), tl, sz, cr, style = Stroke(4f * k)) }
+                drawMarked(l, Offset(tl.x + (sz.width - l.size.width) / 2, tl.y + (sz.height - l.size.height) / 2), tc)
+            }
+        } else for (c in art.ctls) {
             if (c.shape == ArtShape.Gyro) continue
             val (text, filled) = tagText(c, r, look) ?: continue
             val tc = if (filled) co.onAccent else co.accentText
@@ -426,8 +474,32 @@ internal fun PadArtCanvas(
         }
         // selection: glowing ring while the drawing has the controller, a plain "pinned" ring otherwise
         sel?.let { art.ctl(it) }?.let { c -> selection(c, focused, co.accent, ::X, ::Y, k) }
+        // 1.5-beta3 b3zb: X held resets the selected part: a ring around it fills from the top, clockwise (the motion pill's
+        // box is its own: measured above, [pills])
+        val fill = holdRing()
+        if (fill > 0f) sel?.let { art.ctl(it) }?.let { c ->
+            val pill = if (c.shape == ArtShape.Gyro) pills.firstOrNull() else null
+            val b = pill ?: holdBox(c)
+            if (b != null) drawHoldRing(fill, glass.danger, glass.track, Offset(X(b.x - HOLD_GAP), Y(b.y - HOLD_GAP)),
+                Size((b.w + 2 * HOLD_GAP) * k, (b.h + 2 * HOLD_GAP) * k), 7f * k)
+        }
     }
 }
+
+/** 1.5-beta3 b3zb: the box (design units) the hold's ring goes around, just outside [c]'s selection ring. */
+private fun holdBox(c: ArtCtl): ArtBox? = when (val sh = c.shape) {
+    ArtShape.Gyro -> null
+    ArtShape.Bumper, ArtShape.Trigger -> {
+        val dome = sh == ArtShape.Trigger
+        val t = if (dome) 52f else 29f; val h = if (dome) 81f else 58f
+        ArtBox(c.x - 101f, c.y - t, 202f, h)
+    }
+    is ArtShape.Rail -> { val w = sh.w + 14f; val h = sh.h + 14f; ArtBox(c.x - w / 2, c.y - h / 2, w, h) }
+    else -> { val r = sh.selR; ArtBox(c.x - r, c.y - r, 2 * r, 2 * r) }
+}
+
+/** How far (design units) the hold's ring sits outside the selection ring (its glow is 7 + 8 out). */
+private const val HOLD_GAP = 20f
 
 /** Build 18 (GC11, gd-D09): the pinned ring's alpha — the selection kept while the controller is elsewhere (a header pill, a
  *  popup): faint, so one thing looks focused. */
@@ -435,7 +507,8 @@ private const val PINNED_ALPHA = .35f
 
 /** [text] laid out on up to [maxLines] lines of [maxWidth] px, PlayStation's marks as placeholders ([measureMarked]'s, wrapped)
  *  — build 18 (GC11): the face-positions note. */
-private fun wrappedMarked(tm: androidx.compose.ui.text.TextMeasurer, text: String, style: TextStyle, maxWidth: Int, maxLines: Int): androidx.compose.ui.text.TextLayoutResult {
+private fun wrappedMarked(tm: androidx.compose.ui.text.TextMeasurer, english: String, style: TextStyle, maxWidth: Int, maxLines: Int): androidx.compose.ui.text.TextLayoutResult {
+    val text = app.wayfinder.ui.tr(english)                                  // 1.5-beta3 step K (F28): the app's language
     val ph = text.indices.filter { FaceMark.ofSymbol(text[it]) != null }.map {
         androidx.compose.ui.text.AnnotatedString.Range(androidx.compose.ui.text.Placeholder(1.15.em, 1.15.em,
             androidx.compose.ui.text.PlaceholderVerticalAlign.TextCenter), it, it + 1)
@@ -447,9 +520,11 @@ private fun wrappedMarked(tm: androidx.compose.ui.text.TextMeasurer, text: Strin
 
 /** The selection ring of [c] (the motion pill's is drawn with it). Build 18 (GC11, gd-D09): [glow] (the drawing has the
  *  controller) = the full ring and its glow; else a faint, thin one. */
-private fun DrawScope.selection(c: ArtCtl, glow: Boolean, accent: Color, X: (Float) -> Float, Y: (Float) -> Float, k: Float) {
-    val acc = if (glow) accent else accent.copy(alpha = PINNED_ALPHA)
-    val sw = (if (glow) 6f else 3f) * k
+private fun DrawScope.selection(c: ArtCtl, glow: Boolean, accent: Color, X: (Float) -> Float, Y: (Float) -> Float, k: Float,
+                                 /** 1.5-beta3 step G (phase 5, G7): > 0 = a solid ring this wide (px), no glow (the mini drawing) */
+                                 solidPx: Float = 0f) {
+    val acc = if (glow || solidPx > 0f) accent else accent.copy(alpha = PINNED_ALPHA)
+    val sw = if (solidPx > 0f) solidPx else (if (glow) 6f else 3f) * k
     when (val sh = c.shape) {
         ArtShape.Gyro -> {}
         ArtShape.Bumper, ArtShape.Trigger -> {
@@ -476,7 +551,7 @@ private fun DrawScope.selection(c: ArtCtl, glow: Boolean, accent: Color, X: (Flo
 /** What [b]'s source becomes in [this] (its [PadRemap.buttons] entry, else a controller part's job in [PadRemap.pads]),
  *  in [look]'s names — null = itself. */
 private fun PadRemap.jobOf(b: ThorButton, look: PadLook): String? = buttons[b]?.short(look)
-    ?: PadRemap.outCode(b)?.let { c -> part(c)?.let { d -> partTarget(c)?.short(look) ?: PadRemap.PAD_PARTS[d] ?: "?" } }
+    ?: PadRemap.outCode(b)?.let { c -> part(c)?.let { d -> partTarget(c)?.short(look) ?: PadRemap.partWord(d, look) } }
 private fun PadRemap.jobAt(b: ThorButton) = buttons.containsKey(b) || PadRemap.outCode(b)?.let { pads.containsKey(it) } == true
 private fun PadRemap.changedAt(b: ThorButton) =
     jobAt(b) || fire.containsKey(b) || PadRemap.outCode(b)?.let { padFire.containsKey(it) } == true
@@ -489,13 +564,13 @@ internal fun tagText(c: ArtCtl, r: PadRemap, look: PadLook): Pair<String, Boolea
         ArtSrc.Dpad -> {
             val arrow = mapOf(ThorButton.UP to "↑", ThorButton.DOWN to "↓", ThorButton.LEFT to "←", ThorButton.RIGHT to "→")
             val parts = PadRemap.DIRS.mapNotNull { d -> r.jobOf(d, look)?.let { "${arrow[d]} $it" } } +
-                listOfNotNull("↔ Left stick".takeIf { r.dpadStick })
+                listOfNotNull("↔ Left stick".takeIf { r.dpadStick }, "+ Left stick".takeIf { r.dpadAlso })
             if (parts.isEmpty()) return null
             (if (parts.size <= 2) parts.joinToString("  ·  ") else parts.take(2).joinToString("  ·  ") + "  +${parts.size - 2}") to true
         }
         is ArtSrc.Btn -> {
             val s = src.b
-            val fire = r.fireOf(s)?.let { " · " + if (it.hasAlt) "${it.label.lowercase()} → ${r.alt[s]?.short(look) ?: "?"}" else it.label } ?: ""
+            val fire = r.fireOf(s)?.let { " · " + if (it.hasAlt) "${it.word} → ${r.alt[s]?.short(look) ?: "?"}" else it.label } ?: ""
             val becomes = r.jobOf(s, look)
             // 1.3: a stick with a job (mouse / scroll / keys) says so first
             val job = when (s) { ThorButton.L3 -> r.jobL; ThorButton.R3 -> r.jobR; else -> null }?.takeIf { !it.isDefault }
@@ -516,7 +591,7 @@ internal fun tagText(c: ArtCtl, r: PadRemap, look: PadLook): Pair<String, Boolea
             text to (becomes != null || job != null || other != null)
         }
         is ArtSrc.Part -> {
-            val to = r.part(src.code)?.let { d -> r.partTarget(src.code)?.short(look) ?: PadRemap.PAD_PARTS[d] ?: "?" }
+            val to = r.part(src.code)?.let { d -> r.partTarget(src.code)?.short(look) ?: PadRemap.partWord(d, look) }
             val f = r.partFire(src.code)?.label
             val text = when { to != null -> "→ $to" + (f?.let { " · $it" } ?: ""); f != null -> f; else -> null } ?: return null
             text to (to != null)
@@ -538,12 +613,20 @@ internal fun ArtCtl.title(look: PadLook): String = when (val s = src) {
     is ArtSrc.Part -> when (id) { ArtId.HOME -> Vocab.name(ThorButton.HOME, look.copy(home = null)); ArtId.SL -> "SL"; else -> "SR" }
 }
 
+/** b3y (T20, pure): the middle's title for a button with no new target: its fire mode when it has one ("rapid"; a long /
+ *  double press names its kind), else "as usual". It read "R2: as usual" above "Rapid", as if nothing had changed. */
+internal object InspectorWords {
+    fun sameTarget(fire: Fire?): String = fire?.takeIf { it != Fire.NORMAL }?.word ?: "as usual"
+}
+
 /** What the drawing's empty middle says about part [c]: line 1 what it does, line 2 how it fires — plus, on a controller's
  *  tab ([tab]), why it may do nothing. critique M8: no button hints here (the page's legend has them). */
-internal fun inspectorText(c: ArtCtl, r: PadRemap, look: PadLook, gyro: GyroPill? = null, tab: TabArt? = null): Pair<String, String> {
+internal fun inspectorText(c: ArtCtl, r: PadRemap, look: PadLook, gyro: GyroPill? = null, tab: TabArt? = null,
+                           padName: String? = null): Pair<String, String> {
+    // b3zb (gc_words 1.2): the place by the registry ([padName]: the controller, for its page's path)
     val note = when {
         tab == null -> null
-        c.id in tab.faint -> "Not set up — on its page: A button or stick is read wrong"
+        c.id in tab.faint -> "Not set up yet: " + Say.path(NavCards.PAD_SETUP, name = padName)
         else -> null
     }
     val (a, b) = when (val src = c.src) {
@@ -554,18 +637,19 @@ internal fun inspectorText(c: ArtCtl, r: PadRemap, look: PadLook, gyro: GyroPill
             val other = when (s) { ThorButton.L3 -> r.asOtherName(0); ThorButton.R3 -> r.asOtherName(1); else -> null }   // b19 (#96)
             (if (job != null) "${if (s == ThorButton.L3) "Left" else "Right"} stick  →  ${job.summary}"
                 else if (other != null) "${if (s == ThorButton.L3) "Left" else "Right"} stick  →  $other"
-                else if (t == null) "${Vocab.name(s, look)} — as usual" else "${Vocab.name(s, look)}  →  $t") to
-                (r.fireOf(s)?.let { if (it.hasAlt) "${it.label} → ${r.alt[s]?.short(look) ?: "nothing yet"}" else it.label } ?: "")
+                // b3y (T20): a fire mode with no new target says the mode ("R2: rapid"), not "as usual"
+                else if (t == null) "${Vocab.name(s, look)}: ${InspectorWords.sameTarget(r.fireOf(s))}" else "${Vocab.name(s, look)}  →  $t") to
+                (r.fireOf(s)?.let { if (it.hasAlt) "${it.word.replaceFirstChar { c -> c.uppercase() }} → ${r.alt[s]?.short(look) ?: "nothing yet"}" else it.label } ?: "")
         }
-        ArtSrc.Gyro -> "Gyro — ${r.gyro.summary()}" to "Mouse or stick from moving the Thor"
+        ArtSrc.Gyro -> "Gyro: ${r.gyro.summary()}" to "Mouse or stick from moving the Thor"
         // dev build 16 review (WP5-1): the pill's own words ("Motion → …" / "Motion · off") — "Motion — Motion → …" before
         ArtSrc.PadGyro -> (gyro?.text ?: "Motion · off") to "Turn and tilt the controller to aim"
         ArtSrc.Dpad -> "D-pad" to PadRemap.DIRS.count { r.changedAt(it) }.let { n ->
-            listOfNotNull("$n direction${if (n > 1) "s" else ""} changed".takeIf { n > 0 }, "swapped with the left stick".takeIf { r.dpadStick })
+            listOfNotNull("$n direction${if (n > 1) "s" else ""} changed".takeIf { n > 0 }, "swapped with the left stick".takeIf { r.dpadStick }, "also the left stick".takeIf { r.dpadAlso })
                 .joinToString(" · ").ifEmpty { "Each direction can do something else" }.replaceFirstChar { it.uppercase() } }
         is ArtSrc.Part -> {
-            val to = r.part(src.code)?.let { d -> r.partTarget(src.code)?.short(look) ?: PadRemap.PAD_PARTS[d] ?: "?" }
-            (if (to == null) "${c.title(look)} — as usual" else "${c.title(look)}  →  $to") to (r.partFire(src.code)?.label ?: "")
+            val to = r.part(src.code)?.let { d -> r.partTarget(src.code)?.short(look) ?: PadRemap.partWord(d, look) }
+            (if (to == null) "${c.title(look)}: as usual" else "${c.title(look)}  →  $to") to (r.partFire(src.code)?.label ?: "")
         }
     }
     return a to listOfNotNull(b.takeIf { it.isNotEmpty() }, note).joinToString("   ·   ")
@@ -579,11 +663,22 @@ internal fun inspectorText(c: ArtCtl, r: PadRemap, look: PadLook, gyro: GyroPill
  *  and the callbacks are always the latest (rememberUpdatedState: the tap detector outlives a recomposition). */
 @Composable
 internal fun Modifier.padArtInput(art: PadArt, sel: ArtId, focus: FocusRequester, enabled: Boolean,
-                                  onSelect: (ArtId) -> Unit, onOpen: (ArtId) -> Unit): Modifier {
+                                  onSelect: (ArtId) -> Unit, onOpen: (ArtId) -> Unit,
+                                  /** 1.5-beta3 step G (phase 1): false = a touch does nothing (a press is being captured) */
+                                  taps: Boolean = true,
+                                  /** 1.5-beta3 step G (phase 1): no part that way (dx, dy) — true = the page used the press;
+                                   *  review fix: the third value says it is a held key's repeat (PadNav marks them) */
+                                  onEdge: ((Float, Float, Boolean) -> Boolean)? = null,
+                                  /** 1.5-beta3 step G (phase 5): the box the drawing is drawn in (its mode's: [ArtLabels.view], the
+                                   *  mini drawing's [PadArt.frame]); a touch finds the part drawn under it */
+                                  box: ArtBox = ArtView.VIEW): Modifier {
     val artNow by rememberUpdatedState(art)
     val selNow by rememberUpdatedState(sel)
     val select by rememberUpdatedState(onSelect)
     val open by rememberUpdatedState(onOpen)
+    val tapsNow by rememberUpdatedState(taps)
+    val edge by rememberUpdatedState(onEdge)
+    val boxNow by rememberUpdatedState(box)
     return focusRequester(focus)
         .onPreviewKeyEvent { e ->
             val n = e.nativeKeyEvent
@@ -598,13 +693,15 @@ internal fun Modifier.padArtInput(art: PadArt, sel: ArtId, focus: FocusRequester
                 else -> return@onPreviewKeyEvent false
             }
             val a = artNow
-            a.neighbour(a.resolve(selNow), dir.first, dir.second)?.let { select(it.id); true } ?: false
+            a.neighbour(a.resolve(selNow), dir.first, dir.second)?.let { select(it.id); true }
+                ?: (edge?.invoke(dir.first, dir.second, n.repeatCount > 0) ?: false)
         }
         .focusProperties { canFocus = enabled }
         .focusable()
         .pointerInput(Unit) {
             detectTapGestures { p ->
-                artNow.hit(p.x, p.y, size.width.toFloat(), size.height.toFloat())?.let {
+                if (!tapsNow) return@detectTapGestures
+                artNow.hit(p.x, p.y, size.width.toFloat(), size.height.toFloat(), boxNow)?.let {
                     select(it.id); runCatching { focus.requestFocus() }; open(it.id)
                 }
             }

@@ -72,12 +72,14 @@ class PadNav(
         repeats.remove(dev)?.let { handler.removeCallbacks(it) }
         if (key == 0) { held.remove(dev); return }
         held[dev] = key
+        val down = android.os.SystemClock.uptimeMillis()
+        var n = 0
         // dev build 15 (WP2): moving with a controller's D-pad or stick only — its names on the hints too
         app.wayfinder.ButtonNames.inHand(app.wayfinder.ExtPadsCtl.srcOfDevice(InputDevice.getDevice(dev)))
         // device pass (P2-3): a controller drives — the page's legend comes back. The keys made below carry no gamepad source,
         // so the window's own key check (MainActivity.dispatchKeyEvent) never counted the Thor's D-pad (a HAT) or a stick
         InputMode.notePadKey()
-        press(dev, key)
+        press(dev, key, down, n)
         val r = object : Runnable {
             override fun run() {
                 // dev build 14 (review): only while this window gets the controller's moves — the test page and Wayfinder's
@@ -87,19 +89,24 @@ class PadNav(
                 // a controller that went away while held never says "centre"
                 if (InputDevice.getDevice(dev) == null) { held.remove(dev); repeats.remove(dev); return }
                 if (held[dev] != key) return
-                press(dev, key); handler.postDelayed(this, 120)
+                press(dev, key, down, ++n); handler.postDelayed(this, 120)
             }
         }
         repeats[dev] = r; handler.postDelayed(r, 400)
     }
 
-    private fun press(dev: Int, key: Int) {
+    /** 1.5-beta3 step G review fix: a repeat says so ([repeat] > 0, the press's own [downTime]), as Android's own key repeats
+     *  do. Before, every repeat was a fresh press (repeat 0): a held direction crossed Game controls' panel edges (Right off
+     *  the drawing opened the panel, Left off the panel closed it) as if pressed again. Screens that act on a press only
+     *  ([KeyEvent.getRepeatCount] 0) now see one press per hold; focus still moves on every repeat. */
+    private fun press(dev: Int, key: Int, downTime: Long, repeat: Int) {
         // dev build 14: keys made here don't leave touch mode (only Android's own input path does): after a touch — the
         // screen, or a PlayStation pad's touchpad acting as a mouse — no view had focus and the D-pad moved nothing ("menus
         // stuck") until A or B was pressed. Leave it first, as a real D-pad press does.
         if (touchMode()) focusView()?.requestFocusFromTouch()
-        val taken = send(KeyEvent(KeyEvent.ACTION_DOWN, key))
-        send(KeyEvent(KeyEvent.ACTION_UP, key))
+        val now = android.os.SystemClock.uptimeMillis()
+        val taken = send(KeyEvent(downTime, now, KeyEvent.ACTION_DOWN, key, repeat))
+        send(KeyEvent(downTime, now, KeyEvent.ACTION_UP, key, 0))
         // WP1: each press as it's made (a repeat too), and whether the window took it (focus moved, or a control used it)
         if (app.wayfinder.BuildConfig.DEBUG) Log.d("ThorNav", "device $dev → key $key ${if (taken) "taken" else "not taken"}")
     }

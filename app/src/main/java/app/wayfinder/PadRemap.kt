@@ -29,6 +29,9 @@ sealed class RemapTarget {
     /** A mouse button (0 left, 1 right, 2 middle) or the wheel (3 up, 4 down) — the input
      *  deck's virtual mouse. */
     data class Mouse(val b: Int) : RemapTarget()
+    /** 1.5-beta3 (GitHub D#116): a finger on the game's screen at [x], [y] (permille of its width and height), held while the
+     *  button is ([TouchTaps]): for games without controller support. One finger at a time. */
+    data class Touch(val x: Int, val y: Int) : RemapTarget()
 
     fun label(): String = when (this) {
         is Button -> b.spoken
@@ -39,6 +42,7 @@ sealed class RemapTarget {
         is Macro -> "Macro · ${steps.size} step${if (steps.size == 1) "" else "s"}${if (repeat) " · repeats" else ""}${if (!armed) " · off" else ""}"
         is Action -> a.title
         is Mouse -> MOUSE_NAMES.getOrElse(b) { "Mouse" }
+        is Touch -> "Touch the screen (${x / 10} %, ${y / 10} %)"
     }
 
     fun token(): String = when (this) {
@@ -50,6 +54,7 @@ sealed class RemapTarget {
         is Macro -> "macro:${if (repeat) 1 else 0}:" + steps.joinToString(";") { it.token() } + (if (armed) "" else ":off")
         is Action -> "act:${a.name}"
         is Mouse -> "mouse:$b"
+        is Touch -> "touch:$x:$y"
     }
 
     companion object {
@@ -67,6 +72,7 @@ sealed class RemapTarget {
                     .takeIf { it.isNotEmpty() }?.let { Macro(it, p[1] == "1", armed = p.getOrNull(3) != "off") }
                 "act" -> Action(ThorAction.valueOf(p[1]))
                 "mouse" -> p[1].toInt().takeIf { it in 0..4 }?.let { Mouse(it) }
+                "touch" -> Touch(p[1].toInt().coerceIn(0, 1000), p[2].toInt().coerceIn(0, 1000))     // 1.5-beta3 (D#116)
                 else -> null
             }
         }.getOrNull()
@@ -117,6 +123,8 @@ sealed class RemapTarget {
         }
 
         val MOUSE_NAMES = listOf("Left click", "Right click", "Middle click", "Wheel up", "Wheel down")
+        /** 1.5-beta3 b3zb (gc_words 1.3, 2.3): the most keys one button presses (the key picker's limit; its line says it). */
+        const val MAX_KEYS = 6
 
         /** Short names for the keys offered in the picker. */
         val KEY_NAMES = mapOf(
@@ -132,9 +140,12 @@ sealed class RemapTarget {
 }
 
 /** How a button fires (ordinal = the engine's value, fx/wfmap.h `fire`, for the first three).
- *  Long / double press give the button a second output ([PadRemap.alt]) — done by the app. */
-enum class Fire(val label: String) {
-    NORMAL("Normal"), TURBO("Turbo"), TOGGLE("Toggle"), LONG("Long press"), DOUBLE("Double press");
+ *  Long / double press give the button a second output ([PadRemap.alt]) — done by the app. Stored by its name (never
+ *  [label]). 1.5-beta3 step G (phase 2, study Q12, mockup 7b): the public names are the button panel's pictures' words
+ *  (were Normal / Turbo / Toggle / Long press / Double press); [word] is the name inside a sentence or a tag. */
+enum class Fire(val label: String, val word: String) {
+    NORMAL("One press", "one press"), TURBO("Rapid", "rapid"), TOGGLE("Stays on", "stays on"), LONG("Hold: 2nd", "hold"),
+    DOUBLE("Twice: 2nd", "twice");
     val hasAlt get() = this == LONG || this == DOUBLE
 }
 
@@ -170,21 +181,43 @@ data class Chord(val a: ThorButton, val b: ThorButton, val target: RemapTarget) 
 /** 1.3 — what a stick does for this app: itself, or it's Wayfinder's (fx/wfmap.h `apl` / `apr`, the
  *  game then sees it centred): the mouse pointer, the mouse wheel, or 4 keys. */
 enum class StickUse(val label: String, val caption: String) {
-    STICK("Stick", "as usual"), MOUSE("Mouse", "moves the pointer"), SCROLL("Scroll", "the mouse wheel"), KEYS("4 keys", "arrows or W A S D")
+    STICK("Stick", "as usual"), MOUSE("Mouse", "moves the pointer"), SCROLL("Scroll", "the mouse wheel"), KEYS("4 keys", "arrows or W A S D"),
+    /** 1.5-beta3 (GitHub D#117): flick stick, for games aimed with the mouse: point the stick and the view turns that way at
+     *  once; rotate it to keep turning. [StickJob.turn] = the mouse travel of one full turn in that game. */
+    FLICK("Flick", "point to turn")
 }
 
 /** 1.3 — a stick's job. [speed] 1..10 (mouse, scroll); [wasd] = W A S D instead of the arrow keys. The
- *  stick's own shape (deadzone, full at, response) applies, with a deadzone of at least 10 %. */
-data class StickJob(val use: StickUse = StickUse.STICK, val speed: Int = 5, val wasd: Boolean = false) {
+ *  stick's own shape (deadzone, full at, response) applies, with a deadzone of at least 10 %. 1.5-beta3 (GitHub D#133):
+ *  [buttons], with [StickUse.KEYS]: the four directions press these controller buttons instead of keys (up, down, left,
+ *  right; [DIR_BUTTONS] only), the same thresholds. */
+data class StickJob(val use: StickUse = StickUse.STICK, val speed: Int = 5, val wasd: Boolean = false,
+                    val buttons: List<ThorButton>? = null, val turn: Int = FLICK_TURN) {
     val isDefault get() = use == StickUse.STICK
     val summary: String get() = when (use) {
-        StickUse.STICK -> "Stick"; StickUse.MOUSE -> "🖱 Mouse"; StickUse.SCROLL -> "🖱 Scroll"
-        StickUse.KEYS -> if (wasd) "⌨ W A S D" else "⌨ Arrow keys"
+        // b3zb (gc_words 1.2): words, no emoji tags (SourceRulesTest rule 16)
+        StickUse.STICK -> "Stick"; StickUse.MOUSE -> "Mouse"; StickUse.SCROLL -> "Scroll"
+        StickUse.KEYS -> buttons?.joinToString(" ") { it.printed } ?: if (wasd) "W A S D" else "Arrow keys"
+        StickUse.FLICK -> "Flick"
     }
     fun toJson(): JSONObject = JSONObject().put("u", use.name).put("s", speed).put("k", wasd)
+        .apply { buttons?.let { put("b", it.joinToString(",") { b -> b.name }) } }    // 1.5-beta3 (D#133): an older app ignores it
+        .apply { if (turn != FLICK_TURN) put("t", turn) }                             // 1.5-beta3 (D#117)
     companion object {
+        /** 1.5-beta3 (GitHub D#133): what a direction may press: the face buttons, the shoulders, the triggers, the stick
+         *  clicks, Start and Select (never Home, Back or the AYN button). */
+        val DIR_BUTTONS = listOf(ThorButton.A, ThorButton.B, ThorButton.X, ThorButton.Y, ThorButton.L1, ThorButton.R1,
+            ThorButton.L2, ThorButton.R2, ThorButton.L3, ThorButton.R3, ThorButton.START, ThorButton.SELECT)
+        /** 1.5-beta3 (GitHub D#117): flick stick's full turn, mouse pixels (many PC games: 3600 at their default speed). */
+        const val FLICK_TURN = 3600
+        val TURN_STEPS = listOf(600, 900, 1200, 1800, 2400, 3000, 3600, 4800, 6000, 7200, 9000, 12000, 16000, 20000)
+        /** The first pick: where the face buttons sit (up Y, down A, left X, right B). */
+        val FACE = listOf(ThorButton.Y, ThorButton.A, ThorButton.X, ThorButton.B)
+        fun buttonsOf(s: String?): List<ThorButton>? = s?.split(',')?.mapNotNull { n -> runCatching { ThorButton.valueOf(n) }.getOrNull()?.takeIf { it in DIR_BUTTONS } }
+            ?.takeIf { it.size == 4 }
         fun fromJson(o: JSONObject?): StickJob = o?.let {
-            StickJob(runCatching { StickUse.valueOf(it.optString("u")) }.getOrDefault(StickUse.STICK), it.optInt("s", 5).coerceIn(1, 10), it.optBoolean("k"))
+            StickJob(runCatching { StickUse.valueOf(it.optString("u")) }.getOrDefault(StickUse.STICK), it.optInt("s", 5).coerceIn(1, 10), it.optBoolean("k"),
+                buttonsOf(it.optString("b", "").takeIf { s -> s.isNotEmpty() }), it.optInt("t", FLICK_TURN).coerceIn(300, 40000))
         }?.takeIf { !it.isDefault } ?: StickJob()
     }
 }
@@ -231,8 +264,8 @@ data class PadRemap(
     val digitalTriggers: Boolean = false,
     /** How a button fires (what it becomes stays in [buttons]); missing = normal. */
     val fire: Map<ThorButton, Fire> = emptyMap(),
-    /** Turbo presses per second. */
-    val turboHz: Int = 12,
+    /** Turbo presses per second ([PadRemap.TURBO_HZ] at first). */
+    val turboHz: Int = PadRemap.TURBO_HZ,
     /** Gyro as mouse / stick (the app's [GyroEngine]; the stick through wfpad "g"). */
     val gyro: GyroSettings = GyroSettings(),
     /** The second output of a long / double press button ([fire]). */
@@ -265,11 +298,14 @@ data class PadRemap(
     /** b19 (GitHub #96): both sticks move one of the game's sticks ([StickMerge]). Never with [swapSticks] (`sw` means nothing
      *  then): [withAsOther], [withStickJob], [withSwap] and [fromJson] keep them apart. */
     val bothSticks: StickMerge = StickMerge.NONE,
+    /** 1.5-beta3 (GitHub D#132): the D-pad ALSO moves the game's left stick (it wins while pressed); the left stick stays the
+     *  left stick and the D-pad rests for the game (`dl=2`). Never with [dpadStick] (the swap): [withDpad] keeps them apart. */
+    val dpadAlso: Boolean = false,
 ) {
     val isEmpty get() = this == PadRemap()
     val trigRanged get() = trigStart != 0 || trigFull != 100
     val changes: Int get() = (buttons.keys + fire.keys).size + chords.size +
-        listOf(swapSticks, invertLeftY, invertRightY, dpadStick, digitalTriggers, gyro.isOn,
+        listOf(swapSticks, invertLeftY, invertRightY, dpadStick, dpadAlso, digitalTriggers, gyro.isOn,
             !stickL.isDefault, !stickR.isDefault, trigRanged, shift != null, !jobL.isDefault, !jobR.isDefault,
             invertLeftX, invertRightX, bothSticks != StickMerge.NONE).count { it } +
             (if (shift != null) shifted.size else 0) +
@@ -334,6 +370,9 @@ data class PadRemap(
         val r = if (side == 0) copy(jobL = job) else copy(jobR = job)
         return if (asOther(side)) r.copy(bothSticks = StickMerge.NONE) else r
     }
+    /** 1.5-beta3 (GitHub D#132): the D-pad's one choice: 0 itself · 1 swapped with the left stick · 2 also the left stick. */
+    val dpadMode: Int get() = if (dpadStick) 1 else if (dpadAlso) 2 else 0
+    fun withDpad(mode: Int): PadRemap = copy(dpadStick = mode == 1, dpadAlso = mode == 2)
     /** "Swap with the … stick" and the Swap preset: on ends a merge. */
     fun withSwap(on: Boolean): PadRemap = copy(swapSticks = on, bothSticks = if (on) StickMerge.NONE else bothSticks)
     /** The game stick stick [side] moves as its page names it ("Left stick" for the right one), null = none. */
@@ -369,6 +408,7 @@ data class PadRemap(
         .apply { shift?.let { put("sh", it.name) }; if (shifted.isNotEmpty()) put("shl", JSONObject().apply { shifted.forEach { (k, v) -> put(k.name, v.token()) } }) }
         .apply { if (!jobL.isDefault) put("jl", jobL.toJson()); if (!jobR.isDefault) put("jr", jobR.toJson()) }
         .apply { if (bothSticks != StickMerge.NONE) put("ms", bothSticks.wire) }      // b19 (#96): an older app ignores it
+        .apply { if (dpadAlso && !dpadStick) put("da", true) }                       // 1.5-beta3 (D#132): an older app ignores it
         .apply { if (pads.isNotEmpty()) put("pk", JSONObject().apply { pads.forEach { (k, v) -> put("0x${k.toString(16)}", v) } }) }
         .apply { if (padFire.isNotEmpty()) put("pf", JSONObject().apply { padFire.forEach { (k, v) -> put("0x${k.toString(16)}", v) } }) }
 
@@ -393,10 +433,10 @@ data class PadRemap(
             CODE[src]?.let { add("f0x${it.toString(16)}=${f.ordinal}") }
         }
         for ((s, f) in padFire.toSortedMap()) if (BY_CODE[s]?.let { fire.containsKey(it) } != true) add("f0x${s.toString(16)}=$f")
-        if ((fire.isNotEmpty() || padFire.isNotEmpty()) && turboHz != 12) add("tr=${turboHz.coerceIn(2, 30)}")
+        if ((fire.isNotEmpty() || padFire.isNotEmpty()) && turboHz != TURBO_HZ) add("tr=${turboHz.coerceIn(2, 30)}")
         // b19 (GitHub #96): both sticks on one, in the swap's place (never both: `sw` means nothing with `ms`)
         if (bothSticks != StickMerge.NONE) add("ms=${bothSticks.wire}") else if (swapSticks) add("sw=1")
-        if (dpadStick) add("dl=1")
+        if (dpadStick) add("dl=1") else if (dpadAlso) add("dl=2")      // 1.5-beta3 (GitHub D#132)
         if (invertLeftY) add("il=1")
         if (invertRightY) add("ir=1")
         if (invertLeftX) add("xl=1")
@@ -429,6 +469,8 @@ data class PadRemap(
         /** What Wayfinder can press on the game's pad (combos, macros): the buttons + D-pad. */
         val OUTPUTS = BUTTONS + DIRS
         const val MAX_CHORDS = 4
+        /** 1.5-beta3 b3zb (gc_words 2.3): Rapid's presses a second at first (the engine's [turboHz]; the help text says it). */
+        const val TURBO_HZ = 12
         /** The buttons that can be the shift button (ones games rarely need held). */
         val SHIFTS = listOf(ThorButton.SELECT, ThorButton.START, ThorButton.L3, ThorButton.R3)
         /** The sticks' names on screen, [0] left, [1] right (b19, #96: the choice that makes one work as the other). */
@@ -440,6 +482,10 @@ data class PadRemap(
         /** dev build 16 (WP4): a controller's parts that aren't the Thor's buttons — Home, SL, SR (evdev codes). */
         const val HOME_CODE = 0x13c
         val PAD_PARTS = mapOf(HOME_CODE to "HO", 0x132 to "SL", 0x135 to "SR")
+        /** 1.5-beta3 b3zb (gc_words 1.7): a controller's part [d] as the drawing, its tags and Changes name it, in [look]'s
+         *  names: its Home is the controller's own (Home, PS, Xbox button…, as the panel's title), never "HO". */
+        fun partWord(d: Int, look: PadLook): String =
+            if (d == HOME_CODE) Vocab.name(ThorButton.HOME, look.copy(home = null)) else PAD_PARTS[d] ?: "?"
         /** Every part a controller's own controls can name ([pads], [padFire]): the Thor's buttons, the D-pad, [PAD_PARTS]. */
         val PAD_CODES: Set<Int> = (CODE.values + DPAD.values + PAD_PARTS.keys).toSet()
 
@@ -482,7 +528,7 @@ data class PadRemap(
             val ms = StickMerge.ofWire(o.optInt("ms", 0))
                 .takeIf { it == StickMerge.NONE || (if (it == StickMerge.LEFT) jr else jl).isDefault } ?: StickMerge.NONE
             return PadRemap(buttons, o.optBoolean("sw") && ms == StickMerge.NONE, o.optBoolean("il"), o.optBoolean("ir"),
-                o.optBoolean("dl"), o.optBoolean("td"), fire, o.optInt("tr", 12).coerceIn(2, 30),
+                o.optBoolean("dl"), o.optBoolean("td"), fire, o.optInt("tr", TURBO_HZ).coerceIn(2, 30),
                 GyroSettings.fromJson(o.optJSONObject("g")) ?: GyroSettings(), alt, chords,
                 StickShape.fromJson(o.optJSONObject("sl")), StickShape.fromJson(o.optJSONObject("sr")),
                 o.optInt("ts", 0).coerceIn(0, 50), o.optInt("tf", 100).coerceIn(50, 100),
@@ -497,7 +543,8 @@ data class PadRemap(
                 // dev build 16 (WP4): a controller's parts — only valid ones (values also come from files)
                 pads = codes(o.optJSONObject("pk")) { s, d -> s in PAD_CODES && (d in PAD_CODES || d == 0xffff) && s != d },
                 padFire = codes(o.optJSONObject("pf")) { s, f -> s in PAD_CODES && f in 1..2 },
-                bothSticks = ms).takeIf { !it.isEmpty }
+                bothSticks = ms,
+                dpadAlso = o.optBoolean("da") && !o.optBoolean("dl")).takeIf { !it.isEmpty }
         }
         /** "0x…" keys → int values, kept where [ok]. */
         private fun codes(j: JSONObject?, ok: (Int, Int) -> Boolean): Map<Int, Int> = buildMap {
@@ -508,4 +555,26 @@ data class PadRemap(
             }
         }
     }
+}
+
+/** 1.5-beta3 (GitHub D#132): the D-pad page's "whole D-pad" choice over [PadRemap.dpadMode]
+ *  (0 as usual · 1 swapped with the left stick · 2 also moves the left stick) and its "Reset all four". Pure (Beta3SmallTest).
+ *  On that page every D-pad press opens a direction, so the shoulder buttons step the choice and X held resets the four.
+ *  1.5-beta3 b3zb (2026-11-29): the whole D-pad moved from X to L1 / R1 ([prev] / [next]);
+ *  Reset all four is X held ([GameKeys.RESET_HOLD_MS], was Y twice). */
+object DpadWhole {
+    val LABELS = listOf("As usual", "Swapped", "Also the stick")
+    val CAPTIONS = listOf("the D-pad", "with the left stick", "moves the left stick too")
+    /** b3zc W12: the captions' lines at most ("with the left st…", "moves the left…" were cut at one). */
+    const val CAPTION_LINES = 2
+    /** R1: the next choice, round. */
+    fun next(mode: Int): Int = (mode.coerceIn(0, 2) + 1) % 3
+    /** L1: the choice before, round. */
+    fun prev(mode: Int): Int = (mode.coerceIn(0, 2) + 2) % 3
+
+    /** Its words, in the page's header (Game controls' "‹part›: nothing to reset" and "Keep holding X to reset ‹part›":
+     *  1.5-beta3, 2026-11-25: the Reset words again; step G phase 4 had said "put back"). */
+    const val NOTHING_TO_RESET = "D-pad: nothing to reset"
+    /** The line while X is held: "Keep holding X to reset all four". */
+    fun askAgain(x: String) = GameKeys.keepHolding(x, GameKeys.ALL_FOUR)
 }

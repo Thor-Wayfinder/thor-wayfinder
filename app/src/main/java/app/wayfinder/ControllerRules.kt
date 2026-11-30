@@ -13,8 +13,9 @@ sealed class CtlRef(val key: String) {
     companion object { fun of(key: String): CtlRef = if (key == HubPage.THOR) Thor else Pad(key) }
 }
 
-/** The template's sections, in the page's order (WP11: face; test; in games; Home; motion; setup). */
-enum class CtlSection { FACE, TEST, IN_GAMES, HOME, MOTION, SETUP, ABOUT }
+/** The template's sections, in the page's order (WP11: face; test; in games; Home; motion; setup). 1.5-beta3
+ *  (F3, C7 fold): [MORE] = the Thor's More options (Names as printed, Its name in games, Home needs two presses). */
+enum class CtlSection { FACE, TEST, IN_GAMES, HOME, MOTION, SETUP, ABOUT, MORE }
 
 /** What a controller's page can show. [away]: gone for a while (its place kept — nothing to read); [motionOnPage]: a motion
  *  aim of its own (the Nintendo kinds, D10 — the Thor's gyro is set per game); [readByWayfinder]: Wayfinder reads it
@@ -37,13 +38,18 @@ data class CtlRowFacts(val ownEdit: Boolean = false, val removable: Boolean = fa
  *  the Thor's page). dev build 18f: [seated] it plays as the Thor's controller by its switch, undocked ([player]: the copy's
  *  number; the Thor's page: [dockedName] which one). dev build 18f2: [after] what its number becomes when the game a new
  *  player order waits for closes ([CtlWords.afterClose]; [ControllerRules.playerNo]). b19 (H7): [homeTap] its Home is
- *  "Game + combos" and it plays as itself — a tap goes to the game, a hold is still the combos. */
+ *  "Game + combos" and it plays as itself — a tap goes to the game, a hold is still the combos. 1.5-beta3 b3zb (T16): [keep]
+ *  how long an away one keeps its place (Keep a player's place: [CtlWords.keptFor]). */
 data class CtlStatus(val state: CtlState, val player: Int = 0, val home: String? = null, val homeOurs: Boolean = true,
                      val back: String? = null, val gameControls: String? = null, val gcOnThor: Boolean = false,
                      val docked: Boolean = false, val dockedName: String? = null, val seated: Boolean = false,
-                     val after: String? = null, val homeTap: Boolean = false)
+                     val after: String? = null, val homeTap: Boolean = false, val keep: KeepPlace = KeepPlace.MINUTES)
 
 object ControllerRules {
+    /** 1.5-beta3 step C (V6): "Re-centre its sticks" sits right under Test it (Sticks
+     *  and deadzone), not under "When it's read wrong". A move, not a cut: false puts the row back where it was. */
+    const val RECENTRE_BY_TEST = true
+
     fun caps(thor: Boolean, kind: ControllerKind, away: Boolean, touchpad: Boolean = false) =
         CtlCaps(thor, away && !thor, motionOnPage = !thor && kind.gyro, readByWayfinder = !thor, touchpad = !thor && touchpad)
 
@@ -54,10 +60,14 @@ object ControllerRules {
     fun sections(c: CtlCaps): List<CtlSection> = buildList {
         add(CtlSection.FACE)
         if (!c.away) add(CtlSection.TEST)
-        add(CtlSection.IN_GAMES); add(CtlSection.HOME)
+        // 1.5-beta3: the Thor's Games row (C4) and Combos row (C3) are cut — its sections go with them ([Simplify])
+        if (!(c.thor && Simplify.C4)) add(CtlSection.IN_GAMES)
+        if (!(c.thor && Simplify.C3)) add(CtlSection.HOME)
         if (c.motionOnPage) add(CtlSection.MOTION)
         if (c.readByWayfinder) add(CtlSection.SETUP)
-        if (c.thor || c.readByWayfinder) add(CtlSection.ABOUT)
+        // 1.5-beta3 (F3): the Thor's name in games is in its More options
+        if (c.readByWayfinder) add(CtlSection.ABOUT)
+        if (c.thor) add(CtlSection.MORE)
     }
 
     /** 1.5-beta2 (Q5): the row Back focuses on a controller's page for the row [id] it asked for. Its Test it row while the
@@ -69,18 +79,24 @@ object ControllerRules {
     /** Build 18 (C7, VD-12): how many cards and rows section [s] shows now — a header over a single one only repeated its
      *  title ("MOTION" over "Aim with motion"). [f]: the rows that come and go. */
     fun rows(s: CtlSection, c: CtlCaps, f: CtlRowFacts = CtlRowFacts()): Int = when (s) {
-        CtlSection.FACE -> if (c.thor) 2 else 1                                  // the Thor's style + Names as printed
-        CtlSection.TEST -> 1
+        CtlSection.FACE -> 1                                     // its style (1.5-beta3, F3: the Thor's Names as printed folded)
+        // Test it (+ 1.5-beta3 step C, V6: Re-centre its sticks right under it, a controller that is here)
+        CtlSection.TEST -> 1 + if (!c.thor && !c.away && !Simplify.M5 && RECENTRE_BY_TEST) 1 else 0
         CtlSection.IN_GAMES -> if (c.thor) 1 else 1 + listOf(f.ownEdit, f.removable, f.previous).count { it }
-        // its Home, Back and AYN, Combos (+ controls back on; + dev build 18f: Touchpad moves the pointer)
-        CtlSection.HOME -> if (c.thor) 2 else 3 + (if (f.muted) 1 else 0) + (if (c.touchpad) 1 else 0)
+        // its Home, Back and AYN, Combos (+ controls back on; + dev build 18f: Touchpad moves the pointer). 1.5-beta3: the
+        // Thor's Home needs two presses is folded (C7), Combos cut on both (C3)
+        CtlSection.HOME -> (if (Simplify.C3) 0 else 1) + if (c.thor) 0 else 2 + (if (f.muted) 1 else 0) + (if (c.touchpad) 1 else 0)
         CtlSection.MOTION -> 1
-        CtlSection.SETUP -> listOf(f.joyCon, !c.away, !c.away, f.custom).count { it }     // sideways, set up, re-centre, automatic
-        // its name in games (C11) / dev build 18f: Plays as the Thor's controller, what games see, Find it
+        // sideways, set up, re-centre (1.5-beta3, M5 skipped: still here), automatic
+        CtlSection.SETUP -> listOf(f.joyCon, !c.away, !c.away && !Simplify.M5 && !RECENTRE_BY_TEST, f.custom).count { it }
+        // its name in games (C11; 1.5-beta3: the Thor's is folded) / dev build 18f: Plays as the Thor's controller, what games
+        // see, Find it
         CtlSection.ABOUT -> if (c.thor) 1 else 2 + (if (f.rumbles && !c.away) 1 else 0)
+        CtlSection.MORE -> 3                                     // Names as printed, Its name in games, Home needs two presses
     }
     /** A section's header shows over 2 cards or rows or more ([rows]) — or over a lone card that needs it ([headedAlone]). */
-    fun headed(s: CtlSection, c: CtlCaps, f: CtlRowFacts = CtlRowFacts()): Boolean = rows(s, c, f) >= 2 || headedAlone(s, c)
+    fun headed(s: CtlSection, c: CtlCaps, f: CtlRowFacts = CtlRowFacts()): Boolean =
+        s != CtlSection.MORE && (rows(s, c, f) >= 2 || headedAlone(s, c))    // 1.5-beta3: a fold is its own row, no header
     /** Device pass (C, d2 N1): a lone card whose title doesn't say its section keeps the header — the Thor's "Its name in
      *  games", last on its page, read as one of Home and combos' cards with no "What games see" over it (C11's accept names
      *  that section). [rows] stays the count: a connected controller's lone line already says "Games see it as …", and a

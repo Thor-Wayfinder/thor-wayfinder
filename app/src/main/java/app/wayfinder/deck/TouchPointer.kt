@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import app.wayfinder.ScreenSize
+import androidx.compose.ui.graphics.toArgb
 
 /**
  * 1.3 (GitHub #36) — the deck's trackpad in Touch mode: a pointer on the game's screen, and real
@@ -60,12 +61,15 @@ object TouchPointer {
         if (display != displayId) { x = w / 2; y = h / 2 }
         service = svc; display = displayId
         val size = (40 * ctx.resources.displayMetrics.density).toInt()
+        // 1.5-beta3 (step L): the dot's core is the keyboards' accent (Wayfinder blue: as before on dark).
+        // Review fix: read when it draws ([dotAccent]), and it redraws when the look changes while it shows ([watchLook])
         val dot = object : View(ctx) {
             private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = size / 10f; color = 0xE6FFFFFF.toInt() }
             private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = size / 5f; color = 0x66000000 }
-            private val core = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3D9BFF.toInt() }
+            private val core = Paint(Paint.ANTI_ALIAS_FLAG)
             override fun onDraw(c: Canvas) {
                 val r = size / 2f
+                core.color = dotAccent(svc)
                 c.drawCircle(r, r, r * 0.62f, edge); c.drawCircle(r, r, r * 0.62f, ring)
                 c.drawCircle(r, r, r * (if (stroke != null) 0.34f else 0.18f), core)
             }
@@ -78,10 +82,36 @@ object TouchPointer {
         val manager = ctx.getSystemService(WindowManager::class.java)
         try {
             manager.addView(dot, p); view = dot; wm = manager; lp = p; place()
+            watchLook(svc)
         } catch (e: Exception) { Log.w(TAG, "pointer on $displayId: ${e.message}") }
     }
 
+    // review fix (step L): the dot's accent follows "How the keys look" and the app's colours while it shows (they are
+    // Compose state: an applied change is checked against what the dot last drew with, and only a change redraws it)
+    private var lookKey: Any? = null
+    private var accentNow = 0xFF3D9BFF.toInt()
+    private var lookWatch: androidx.compose.runtime.snapshots.ObserverHandle? = null
+
+    /** The keyboards' accent, resolved again only when the look changed ([app.wayfinder.ui.KeyLooks.key]). */
+    private fun dotAccent(svc: AccessibilityService): Int {
+        val key = runCatching { app.wayfinder.ui.KeyLooks.key(svc) }.getOrNull()
+        if (key != null && key != lookKey) {
+            lookKey = key
+            accentNow = runCatching { app.wayfinder.ui.KeyLooks.resolve(svc).accent.toArgb() }.getOrDefault(0xFF3D9BFF.toInt())
+        }
+        return accentNow
+    }
+
+    private fun watchLook(svc: AccessibilityService) {
+        lookWatch?.dispose()
+        lookWatch = androidx.compose.runtime.snapshots.Snapshot.registerApplyObserver { _, _ ->
+            val key = runCatching { app.wayfinder.ui.KeyLooks.key(svc) }.getOrNull()
+            if (key != null && key != lookKey) main.post { view?.invalidate() }
+        }
+    }
+
     fun hide() {
+        lookWatch?.dispose(); lookWatch = null
         release()
         view?.let { v -> runCatching { wm?.removeViewImmediate(v) } }
         view = null; wm = null; lp = null

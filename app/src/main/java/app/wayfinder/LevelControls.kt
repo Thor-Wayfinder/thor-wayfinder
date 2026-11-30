@@ -10,9 +10,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material3.Icon
+import app.wayfinder.ui.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.ui.draw.alpha
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,16 +54,14 @@ import kotlin.math.roundToInt
  * row at its ends (the quick panel's cards side by side).
  */
 @Composable
-fun BrightnessSliders(compact: Boolean = false, collapsible: Boolean = compact, sideExit: Boolean = false) {
+fun BrightnessSliders(compact: Boolean = false, collapsible: Boolean = compact, sideExit: Boolean = false, foldSheet: Boolean = false) {
     val ctx = LocalContext.current
     // The Thor's two built-in screens, from Android itself (the service's list is empty until
     // it runs — a fresh install showed no "Bottom" row).
     val ids = remember {
-        val dm = ctx.getSystemService(android.hardware.display.DisplayManager::class.java)
-        val second = (ForegroundAppService.availableDisplayIds.filter { it != 0 } +
-            dm.displays.filter { it.displayId != 0 && it.name.orEmpty().equals("Screen-2", true) }.map { it.displayId } +
-            dm.displays.filter { it.displayId != 0 && (it.flags and android.view.Display.FLAG_PRIVATE) == 0 }.map { it.displayId })
-            .firstOrNull()
+        // 1.5-beta3 (D-18): the Thor's own second screen, never a TV listed first ([SecondDisplay])
+        // GitHub #153: no bottom slider with one screen or on a TV (the service's screens, else read on the spot)
+        val second = Screens.now(ctx).second
         listOfNotNull(0, second)
     }
     // build 18 (A6): from the cache at once (the last read or change) — the async read then corrects it
@@ -71,13 +70,20 @@ fun BrightnessSliders(compact: Boolean = false, collapsible: Boolean = compact, 
     // Follow changes made elsewhere (Home + R2/L2, the other slider set) the moment they land.
     val changed = ScreenLevels.changes.intValue
     LaunchedEffect(changed) { if (changed > 0) levels = levels + ids.mapNotNull { d -> ScreenLevels.known(d)?.let { d to it } } }
-    var open by rememberSaveable { mutableStateOf(!collapsible) }
-    val fold = rememberFold(collapsible, open) { open = false }
+    // 1.5-beta3 (GitHub D#136): a folded card opens as it was left, across panel openings and restarts
+    // 1.5-beta3 (panel rework, SPEC 4.2): [foldSheet] = a fixed cell of the new panel can't grow: the expand button opens the
+    // level sheet (the three sliders) instead of folding open in place; the levels_open_* keys stay the old panel's
+    var open by rememberSaveable { mutableStateOf(!collapsible || (!foldSheet && LevelFolds.open(ctx, LevelFolds.BRIGHTNESS))) }
+    val setOpen = { v: Boolean -> open = v; if (collapsible) LevelFolds.keep(ctx, LevelFolds.BRIGHTNESS, v) }
+    var sheet by remember { mutableStateOf(false) }
+    val fold = rememberFold(collapsible && !foldSheet, open) { setOpen(false) }
+    if (sheet) LevelSheet("Brightness", fold.expandFocus, { sheet = false }) { BrightnessSliders() }
     Column(fold.modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 2.dp)) {
         val ready = levels.size == ids.size
-        LevelRow(if (compact) null else Icons.Rounded.LightMode, if (compact) "Both" else "Both screens", compact = compact, value = if (ready) "${Math.round(ScreenLevels.snap(ScreenLevels.bothPos(levels)) * 100)} %" else null,
+        // b3zc W17: one screen, no "Both" ([LevelWords.both])
+        LevelRow(if (compact) null else Icons.Rounded.LightMode, LevelWords.both(PanelShortcuts.uiLayout(), compact), compact = compact, value = if (ready) "${Math.round(ScreenLevels.snap(ScreenLevels.bothPos(levels)) * 100)} %" else null,
             pos = if (ready) ScreenLevels.bothPos(levels) else null, sideExit = sideExit,
-            trailing = if (collapsible) ({ ExpandButton(open, fold.expandFocus) { open = !open } }) else null) { p ->
+            trailing = if (collapsible) ({ ExpandButton(open, fold.expandFocus) { if (foldSheet) sheet = true else setOpen(!open) } }) else null) { p ->
             levels = ScreenLevels.shiftBoth(ctx, levels, p - ScreenLevels.bothPos(levels))
         }
         if (open) for (d in ids) LevelRow(null, name(d == 0, compact), compact = compact, value =
@@ -86,6 +92,16 @@ fun BrightnessSliders(compact: Boolean = false, collapsible: Boolean = compact, 
             val v = ScreenLevels.fromSlider(p); levels = levels + (d to v); ScreenLevels.setAsync(ctx, d, v)
         }
     }
+}
+
+/** 1.5-beta3 (GitHub D#136): whether the quick panel's brightness and volume cards were left open (their Top and Bottom
+ *  sliders shown). Kept in thor_panel, so it lasts across panel openings, restarts and backups. Closed by default. */
+internal object LevelFolds {
+    const val BRIGHTNESS = "levels_open_brightness"
+    const val VOLUME = "levels_open_volume"
+    private fun prefs(ctx: android.content.Context) = ctx.getSharedPreferences("thor_panel", android.content.Context.MODE_PRIVATE)
+    fun open(ctx: android.content.Context, key: String): Boolean = prefs(ctx).getBoolean(key, false)
+    fun keep(ctx: android.content.Context, key: String, open: Boolean) { prefs(ctx).edit().putBoolean(key, open).apply() }
 }
 
 /** Build 18 (A6): an opened level card's Back — while its sliders are open and the controller is in them, B folds them
@@ -104,7 +120,8 @@ private fun rememberFold(collapsible: Boolean, open: Boolean, close: () -> Unit)
 }
 
 @Composable
-fun VolumeSliders(compact: Boolean = false, collapsible: Boolean = compact, sideExit: Boolean = false) {
+fun VolumeSliders(compact: Boolean = false, collapsible: Boolean = compact, sideExit: Boolean = false, foldSheet: Boolean = false) {
+    val ctx = LocalContext.current
     var top by remember { mutableIntStateOf(LinkedVolume.top()) }
     var bottom by remember { mutableIntStateOf(LinkedVolume.bottom()) }
     // Follow the volume buttons (and anything else) the moment they change — plus a slow
@@ -112,12 +129,15 @@ fun VolumeSliders(compact: Boolean = false, collapsible: Boolean = compact, side
     val changed = LinkedVolume.changes.intValue
     LaunchedEffect(changed) { top = LinkedVolume.top(); bottom = LinkedVolume.bottom() }
     LaunchedEffect(Unit) { while (true) { delay(2000); top = LinkedVolume.top(); bottom = LinkedVolume.bottom() } }
-    var open by rememberSaveable { mutableStateOf(!collapsible) }
-    val fold = rememberFold(collapsible, open) { open = false }
+    var open by rememberSaveable { mutableStateOf(!collapsible || (!foldSheet && LevelFolds.open(ctx, LevelFolds.VOLUME))) }   // 1.5-beta3 (D#136)
+    val setOpen = { v: Boolean -> open = v; if (collapsible) LevelFolds.keep(ctx, LevelFolds.VOLUME, v) }
+    var sheet by remember { mutableStateOf(false) }                     // 1.5-beta3 (SPEC 4.2): [foldSheet], as Brightness
+    val fold = rememberFold(collapsible && !foldSheet, open) { setOpen(false) }
+    if (sheet) LevelSheet("Volume", fold.expandFocus, { sheet = false }) { VolumeSliders() }
     Column(fold.modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 2.dp)) {
         // build 18 (A20, V21): volume in % like brightness, "Muted" at 0 (a bare "0" read as nothing)
-        LevelRow(if (compact) null else Icons.Rounded.VolumeUp, if (compact) "Both" else "Both screens", compact = compact, value = volumeText(top), pos = top / 15f, step = 1f / 15f,
-            sideExit = sideExit, trailing = if (collapsible) ({ ExpandButton(open, fold.expandFocus) { open = !open } }) else null) { p ->
+        LevelRow(if (compact) null else Icons.Rounded.VolumeUp, LevelWords.both(PanelShortcuts.uiLayout(), compact), compact = compact, value = volumeText(top), pos = top / 15f, step = 1f / 15f,
+            sideExit = sideExit, trailing = if (collapsible) ({ ExpandButton(open, fold.expandFocus) { if (foldSheet) sheet = true else setOpen(!open) } }) else null) { p ->
             val t = Math.round(p * 15); LinkedVolume.setBoth(t); top = t; bottom = (t + LinkedVolume.offset).coerceIn(0, 15)
         }
         if (open) LevelRow(null, name(true, compact), compact = compact, value = volumeText(top), pos = top / 15f, step = 1f / 15f,
@@ -143,11 +163,43 @@ fun VolumeSliders(compact: Boolean = false, collapsible: Boolean = compact, side
     }
 }
 
+/** 1.5-beta3 (panel rework, SPEC 4.2): the level sheet: one side's three sliders, full size (B or a tap outside closes it, the
+ *  controller goes back to the expand button [back]). */
+@Composable
+private fun LevelSheet(title: String, back: FocusRequester, close: () -> Unit, sliders: @Composable () -> Unit) {
+    app.wayfinder.ui.GlassSheet(onDismiss = close, modifier = Modifier.fillMaxWidth(LEVEL_SHEET_WIDTH), returnTo = back) {
+        app.wayfinder.ui.ModalHeader(title, onClose = close)
+        sliders()
+        // 1.5-beta3 b3zb (T39): the panel's sliders wait for A (ui/SliderAdjust.kt): their keys under them while a controller
+        // drives (the panel's page row, where they show too, sits under this sheet). Its room stays while the focus moves
+        val adjust = app.wayfinder.ui.LocalSliderAdjust.current
+        if (adjust != null && !app.wayfinder.ui.InputMode.lastWasTouch) {
+            val g = LocalGlass.current
+            app.wayfinder.ui.GlyphText(PanelWords.adjustKeys(adjust.on), color = g.textTertiary, style = MaterialTheme.typography.labelMedium,
+                maxLines = 1, modifier = Modifier.padding(top = 8.dp).alpha(if (adjust.on || adjust.focused) 1f else 0f))
+        }
+    }
+}
+
+/** The level sheet's width, of the window's. */
+private const val LEVEL_SHEET_WIDTH = 0.8f
+
+/** b3zc W17: the first level row's name: "Both" / "Both screens" with two screens (a TV too: the Thor's own two); with one
+ *  screen none (nothing to share between). Pure. */
+internal object LevelWords {
+    fun both(layout: ScreenLayout, compact: Boolean): String =
+        if (layout == ScreenLayout.ONE) "" else if (compact) "Both" else "Both screens"
+}
+
 private fun name(top: Boolean, compact: Boolean) = if (top) (if (compact) "Top" else "Top screen") else (if (compact) "Bottom" else "Bottom screen")
 
 /** Build 18 (A20, V21): a volume step (0–[max]) in words — "40 %" like brightness, "Muted" at 0. */
 internal fun volumeText(v: Int, max: Int = 15): String =
     if (v <= 0) "Muted" else "${(v * 100f / max).roundToInt()} %"
+
+/** D-14: the volume combo's pill in % like the sliders ([volumeText]): one screen's, or both ([bottom] not null). */
+internal fun volumePill(top: Int, bottom: Int?): String =
+    "Volume: " + if (bottom == null) volumeText(top) else "top ${volumeText(top).lowercase()}, bottom ${volumeText(bottom).lowercase()}"
 
 /**
  * One level: [icon] (in a 22 dp slot), its name, a slider and its value. Build 18 (A20): internal (Stick lights uses it,
@@ -164,7 +216,8 @@ internal fun LevelRow(icon: ImageVector?, label: String, compact: Boolean, value
     app.wayfinder.ui.SliderRow(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
         sideExit = sideExit) {
         if (!compact && iconSlot) Box(Modifier.size(22.dp)) { if (icon != null) Icon(icon, null, tint = g.accent, modifier = Modifier.size(22.dp)) }
-        Text(label, color = if (label.startsWith("Both")) g.textPrimary else g.textSecondary,
+        // b3zc W17: an empty label (one screen's level) draws none: the slider takes its room
+        if (label.isNotEmpty()) Text(label, color = if (label.startsWith("Both")) g.textPrimary else g.textSecondary,
             style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
             modifier = Modifier.width(if (compact) 44.dp else 118.dp))
         val h = if (compact) 30.dp else 36.dp
@@ -217,16 +270,24 @@ fun SaturationSlider() {
         }
     }
     val s = sat
-    // Slider 0..1 ↔ 50 %..130 %.
+    // Slider 0..1 ↔ 50 %..130 % ([Saturation.MIN_PCT] .. [Saturation.MAX_PCT], steps of [Saturation.STEP_PCT])
+    val lo = Saturation.MIN_PCT / 100f; val span = (Saturation.MAX_PCT - Saturation.MIN_PCT) / 100f
+    val per = 100 / Saturation.STEP_PCT
     LevelRow(null, "Saturation", compact = false, value = s?.let { "${(it * 100).toInt()} %" },
-        pos = s?.let { ((it - 0.5f) / 0.8f).coerceIn(0f, 1f) }, step = 0.05f / 0.8f) { p ->
-        val v = (Math.round((0.5f + p * 0.8f) * 20) / 20f)   // 5 % steps
+        pos = s?.let { ((it - lo) / span).coerceIn(0f, 1f) }, step = (Saturation.STEP_PCT / 100f) / span) { p ->
+        val v = (Math.round((lo + p * span) * per) / per.toFloat())   // 5 % steps
         sat = v; Saturation.apply(v); Saturation.keep(ctx, v)
     }
 }
 
 /** Applies the latest saturation only (a drag fires dozens of changes). */
 object Saturation {
+    /** The slider's range and step (%); 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    const val MIN_PCT = 50
+    const val MAX_PCT = 130
+    const val STEP_PCT = 5
+    /** 1.5-beta3 step H1: the colour as shipped (%), the slider's value while the Thor has none of its own. */
+    const val SHIPPED_PCT = 100
     @Volatile private var want = 1f
     @Volatile private var applied = -1f
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -257,7 +318,8 @@ object Saturation {
 fun StereoWidthSlider() {
     val w = SpeakerTune.width
     LevelRow(null, "Stereo width", compact = false, value = if (w <= 1.01f) "Off" else "%.1f×".format(w),
-        pos = (w - 1f) / 2f, step = 0.1f / 2f, iconSlot = false) { p ->     // build 18 (A20): lines up with "Equalizer" above
-        SpeakerTune.setStereoWidth(Math.round((1f + p * 2f) * 10) / 10f)
+        pos = (w - SpeakerTune.WIDTH_MIN) / (SpeakerTune.WIDTH_MAX - SpeakerTune.WIDTH_MIN), step = 0.1f / (SpeakerTune.WIDTH_MAX - SpeakerTune.WIDTH_MIN),
+        iconSlot = false) { p ->     // build 18 (A20): lines up with "Equalizer" above
+        SpeakerTune.setStereoWidth(Math.round((SpeakerTune.WIDTH_MIN + p * (SpeakerTune.WIDTH_MAX - SpeakerTune.WIDTH_MIN)) * 10) / 10f)
     }
 }

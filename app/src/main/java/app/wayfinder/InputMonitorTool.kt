@@ -83,7 +83,7 @@ object InputMonitorTool {
                 }
             } catch (_: Exception) {}
             Log.i("ThorInputTool", "app socket closed → exit")
-            RootInjector.release()
+            RootInjector.exit()   // 1.5-beta3 dfix3 review: the mouse and Wayfinder Keys at once (no key held for the uninstall check)
             runCatching { ExtPads.stopForExit() }
             runCatching { PadLayer.stopForExit() }
             // Wayfinder UNINSTALLED (not just restarting): its data folder disappears a moment after

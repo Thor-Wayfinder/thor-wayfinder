@@ -262,6 +262,8 @@ internal object DeckHold {
     private var dir = 0
     /** The pad's cell the light left for the header or the footer: back into the pad, it lands there ([DeckNav.move]). */
     private var left: String? = null
+    /** b3za (Z5-S2): the lit cell of each pad ([InputDeckOverlay.padId]) the light left with L1 / R1; cleared at each hold. */
+    private val litByPad = HashMap<String, String>()
 
     private val renew = object : Runnable {
         override fun run() {
@@ -289,7 +291,7 @@ internal object DeckHold {
         PadLayerCtl.hold(true)
         // what the app plays for the game on the Thor's controller (a button's keys, a macro, the mouse) lets go, as at Home
         ExtPadsCtl.rawSrcs(0).forEach { ExtEngine.releaseAll(it) }
-        rows = d.navRows(); at = DeckNav.first(rows, DeckNav.tab(d.padId)); lit = rows.getOrNull(at.row)?.getOrNull(at.col)?.id; left = null
+        rows = d.navRows(); at = DeckNav.first(rows, DeckNav.tab(d.padId)); lit = rows.getOrNull(at.row)?.getOrNull(at.col)?.id; left = null; litByPad.clear()
         main.removeCallbacks(renew); main.postDelayed(renew, DeckHoldRules.RENEW_MS)
         say(DeckWords.took(Say.menu(ThorButton.B, look)), d.displayId)
         Log.d(TAG, "the deck holds the controller")
@@ -377,17 +379,33 @@ internal object DeckHold {
                 relight()
             }
             DeckHoldRules.Job.BACK -> end(DeckHoldRules.End.BACK)
-            DeckHoldRules.Job.PREV, DeckHoldRules.Job.NEXT -> { d.stepTab(if (job == DeckHoldRules.Job.PREV) -1 else 1); relight() }
+            DeckHoldRules.Job.PREV, DeckHoldRules.Job.NEXT -> {
+                // b3za (Z5-S2): each pad keeps its lit key; back on it with L1 / R1, the light is where it was (it took the
+                // other pad's place: F9 on PC keys)
+                lit?.let { litByPad[d.padId] = it }
+                d.stepTab(if (job == DeckHoldRules.Job.PREV) -1 else 1); relight(litByPad[d.padId])
+            }
             else -> d.jobKey(job)?.let { k -> jobKeys[job] = k; d.pressKey(k, true) }
         }
     }
 
-    /** The rows changed (a tab, the clipboard, a mode): the light on the same cell, or the nearest one. */
-    private fun relight() {
+    /** b3za (Z5-S3): a cell that just showed asks for the light (the Guide's Retry): it moves there while the deck holds. */
+    fun offer(id: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) { main.post { offer(id) }; return }
         val d = deck ?: return
         if (!held) return
         val now = d.navRows()
-        at = DeckNav.find(now, lit) ?: DeckNav.keep(rows, at, now)
+        val to = DeckNav.find(now, id) ?: return
+        at = to; rows = now; lit = id; left = null
+    }
+
+    /** The rows changed (a tab, the clipboard, a mode): the light on the same cell, or the nearest one. b3za: [saved] = the
+     *  cell the pad shown now had lit (L1 / R1 back to it), first. */
+    private fun relight(saved: String? = null) {
+        val d = deck ?: return
+        if (!held) return
+        val now = d.navRows()
+        at = DeckNav.onTab(now, saved, lit, rows, at)
         rows = now
         lit = now.getOrNull(at.row)?.getOrNull(at.col)?.id
     }

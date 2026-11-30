@@ -1,0 +1,78 @@
+Wayfinder Keyboard typing data (assets/ime)
+===========================================
+
+Made by tools/ime_data/ime_data.py from files downloaded by hand (the script never downloads).
+The licences and notices are in assets/THIRD_PARTY_NOTICES.txt.
+
+## ja
+
+ja_words.tsv.gz: 42,486 readings, 50,000 words; 1,248,856 bytes of text, 380,156 gzip'd
+ja_kanji.tsv.gz: 3,724 readings; 128,705 bytes of text, 65,693 gzip'd
+
+Source: Mozc (https://github.com/google/mozc), master branch as fetched on 2026-11-24 (no commit recorded; checksums
+below). Files: src/data/dictionary_oss/dictionary00.txt to dictionary09.txt and src/data/single_kanji/single_kanji.tsv.
+Data sources and licences: https://raw.githubusercontent.com/google/mozc/master/src/data/dictionary_oss/README.txt and
+https://raw.githubusercontent.com/google/mozc/master/LICENSE (BSD 3-Clause; the NAIST / IPAdic notice with the ICOT
+"NO WARRANTY" section; the Okinawa dictionary in the public domain).
+
+Filters (ja_words): 1,289,076 dictionary lines read; kept only words with at least one kanji, readings made of hiragana
+and the long mark, no spaces; the lowest cost of each (reading, word) pair (751,682 pairs). Then by share (the cost
+is Mozc's word cost: lower = more usual; costs are not comparable across parts of speech, so each part is cut on its
+own): the 33,000 lowest-cost words ending in a kanji, a katakana or the long mark (not proper nouns); the
+5,000 lowest-cost proper nouns (Mozc's left ids 1920 to 1929: names, places, organisations); the
+12,000 lowest-cost words ending in hiragana (inflected forms), leaving out 3,444 volitional
+stems (作ろ) whose full form (作ろう) is in the dictionary. 50,000 pairs, grouped by reading, words by cost.
+Filters (ja_kanji): single_kanji.tsv as it is (kanji kept in its order, duplicates dropped), readings sorted.
+Changes: only words with kanji kept, 50,000 entries chosen as above; the columns other than reading and word dropped.
+
+Input checksums (sha256, file names as given to the script):
+  9e07ce292932c4fff327ed8cb06274c09acca556bd8bdf7c7ef1f6173eae3b61  d00.txt
+  836fd5fd8399510de0d8ef7b33be913cca6bbaee7b712cc8045fba03f4c75a89  d01.txt
+  93943858d0cfd092b849a78def6901eaf228177e1ac5663544e865a3a1e45a9e  d02.txt
+  cb9f1b0b4a7550d682d86244a021cd17e0b15366328819e69135b5f183a1a24b  d03.txt
+  9fdc4e3948d03463de13ab5782adffbc11dd06e934cb80138c5920029cd3d2f6  d04.txt
+  199e3b0f050b691823ae7ba943090d437f51af6436b27c5f3dc69cafa12000e4  d05.txt
+  b95b14f7770ae2a824bc8e9fad8b03c1bc45c504f93a36554b8b56daa0368d2a  d06.txt
+  7f53649b529d4c8c495d3a8dd9c4d489dfe7696080f7423107ff01331174be48  d07.txt
+  50a31bb5fc1646721b00be371a5695dffab1292bda143e1e59cc70cbbdd8643f  d08.txt
+  4e5fcd4cbfbf11395166a37b506f547fc54d20edc0884f5184ecd3fc705f0d9a  d09.txt
+  bfa6a4be1319a144f770ba281dfc04091a05320e334357f949b293dc5f9c3d0c  sk.tsv
+
+## zh
+
+zh_chars.tsv.gz: 8,104 characters, 411 syllables; 77,037 bytes of text, 40,892 gzip'd
+zh_words.tsv.gz: 50,000 words; 406,400 bytes of text, 238,632 gzip'd
+
+Sources:
+- Unicode Han Database (Unihan), Unicode 18.0.0 (files dated 2026-07-31), fetched on 2026-11-24 from
+  https://www.unicode.org/Public/UCD/latest/ucd/Unihan.zip ; Unicode License v3 (https://www.unicode.org/license.txt).
+  Fields used: kTGH (the 2013 Table of General Standard Chinese Characters), kMandarin, kTGHZ2013, kXHC1983,
+  kHanyuPinyin, kHanyuPinlu.
+- zh_everyday.txt (tools/ime_data): Wayfinder's own hand-written list of 341 everyday words.
+- Google Books Ngram Viewer dataset, Chinese (simplified), version 20200217, 1-grams, fetched on 2026-11-24 from
+  https://storage.googleapis.com/books/ngrams/books/20200217/chi_sim/1-00000-of-00001.gz ; licensed under CC BY 3.0
+  (https://creativecommons.org/licenses/by/3.0/), as stated at
+  https://storage.googleapis.com/books/ngrams/books/datasetsv3.html
+
+Filters (zh_chars): the 8,105 characters of kTGH 2013. Readings without tones (u-umlaut as v): the usual ones
+(kMandarin's first value, then kTGHZ2013) before the comma, the others (kMandarin's second value, kXHC1983, kHanyuPinyin)
+after it; 46 readings dropped (the interjections m, n, ng, hm, hng and e-circumflex, which are not
+syllables of the Hanyu Pinyin table); characters left with no reading, dropped: 1. For the
+2,829 characters kHanyuPinlu counts: a usual reading it never saw moved to the others (133); one under
+5 % of the character's uses marked minor, after a ";" (21: it makes words, the character alone comes after
+the others); kMandarin's first value always kept. Line order = rank: a
+character's count as a word of its own, then its count inside longer words (Ngram, 1980 on), then the 2013
+list's order (4,747 of the characters appear in the Ngram's Han words).
+Filters (zh_words): 508,674 Ngram lines read; Han-only words kept, part-of-speech tags merged (a word's
+untagged total, or the sum of its tagged lines when it has none), counts from 1980 on summed (98,570
+Han-only words, 93,956 of 2 or more characters); words of 2 to 8 characters made only of the characters above
+(93,934); the 341 words of zh_everyday.txt first (by their count; the 27 the
+Ngram lacks after them), then the most frequent, 50,000 in all (the last one counted 405 times).
+Line order = rank; the counts themselves are not shipped.
+Changes (CC BY 3.0): Han-only words kept, part-of-speech tags merged, counts from 1980 on summed, words of the
+8,105 standard characters only, the 50,000 most frequent kept, shipped as a ranked list without the counts;
+Wayfinder's everyday words moved to the top.
+
+Input checksums (sha256, file names as given to the script):
+  4c93ea9c1f636451729a840978f1667a53886af37ba854fdcce109721c63d43e  Unihan.zip
+  6ab29862a8c904c261bb9d5a02a342285c4dbabf79cee5c4f8818076fd44fb86  ng1.gz

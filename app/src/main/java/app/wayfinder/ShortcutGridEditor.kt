@@ -21,9 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
+import app.wayfinder.ui.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -161,15 +161,15 @@ fun ShortcutGridEditor(columns: Int = 4, cellHeight: Dp = 72.dp) {
         Text("In the panel (${chosen.size})", color = g.textSecondary, style = MaterialTheme.typography.bodyMedium)   // build 18 (E2, pF13)
         ChosenGrid(chosen, columns, cellHeight, reorder = { save(it) }, remove = { save(chosen - it) }, select = pick,
             placed = place)
-        if (chosen.isEmpty()) Text("Empty — add some below.", color = g.textTertiary, style = MaterialTheme.typography.bodyMedium)
+        if (chosen.isEmpty()) Text("Empty: add some below.", color = g.textTertiary, style = MaterialTheme.typography.bodyMedium)
         for (group in PanelShortcuts.Group.values()) {
             val rest = PanelShortcuts.CATALOG.filter { it.value.group == group && it.key !in chosen }.keys.toList()
             if (rest.isEmpty()) continue
-            Text("Add — ${group.title}", color = g.textPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
+            Text("Add: ${group.title}", color = g.textPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
             AvailableGrid(rest, columns, cellHeight, add = { save(chosen + it) }, select = pick,
                 placed = place)
         }
-        Text("Add — a tile that opens…", color = g.textPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
+        Text("Add: a tile that opens…", color = g.textPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((kind, label) in listOf("app" to "An app", "pair" to "An app pair", "page" to "A Wayfinder page"))
                 GlassButton("+ $label", { pickedFrom = kind; picking = kind }, kind = ButtonKind.PRIMARY,
@@ -189,6 +189,25 @@ private fun ArrangeLegend() {
         else "${Say.keyMenu(ThorButton.A)} lift / drop · ◀▶▲▼ move · ${Say.keyMenu(ThorButton.Y)} remove · ${Say.keyMenu(ThorButton.B)} drop"
     app.wayfinder.ui.GlyphText(text, color = g.textTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1,
         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+}
+
+/** 1.5-beta3 (PNL-198): where a D-pad press takes a lifted tile in the panel's shortcut grid. */
+internal object LiftedMove {
+    enum class Dir { LEFT, RIGHT, UP, DOWN }
+
+    /** The tile at [here] of [size] in [columns] moved one step [dir]: its new index, [here] at a side edge (nothing to do),
+     *  or null: Up from the top row or Down from the last row leaves the grid, and the tile is put down where it is (it
+     *  stayed lifted under the focus that left, and the next Down moved it). Down into a short last row: its last place. */
+    fun target(here: Int, size: Int, columns: Int, dir: Dir): Int? {
+        val cols = columns.coerceAtLeast(1)
+        val lastRow = (size - 1).coerceAtLeast(0) / cols
+        return when (dir) {
+            Dir.LEFT -> (here - 1).coerceAtLeast(0)
+            Dir.RIGHT -> (here + 1).coerceAtMost(size - 1)
+            Dir.UP -> (here - cols).takeIf { it >= 0 }
+            Dir.DOWN -> if (here / cols >= lastRow) null else (here + cols).coerceAtMost(size - 1)
+        }
+    }
 }
 
 /** A tile's icon — an app tile shows the app's own (1.4). */
@@ -303,12 +322,20 @@ private fun ChosenGrid(
                         e.type == KeyEventType.KeyUp && e.key == Key.ButtonY -> {
                             focusNext = latestIds.getOrNull(here + 1) ?: latestIds.getOrNull(here - 1)
                             moving = null; remove(id); true }
-                        moving == id && e.type == KeyEventType.KeyDown -> when (e.key) {
-                            Key.DirectionLeft -> { move(id, here - 1); true }
-                            Key.DirectionRight -> { move(id, here + 1); true }
-                            Key.DirectionUp -> { move(id, here - columns); true }
-                            Key.DirectionDown -> { move(id, here + columns); true }
-                            else -> false
+                        moving == id && e.type == KeyEventType.KeyDown -> {
+                            val dir = when (e.key) {
+                                Key.DirectionLeft -> LiftedMove.Dir.LEFT
+                                Key.DirectionRight -> LiftedMove.Dir.RIGHT
+                                Key.DirectionUp -> LiftedMove.Dir.UP
+                                Key.DirectionDown -> LiftedMove.Dir.DOWN
+                                else -> null
+                            }
+                            if (dir == null) false
+                            else when (val to = LiftedMove.target(here, latestIds.size, columns, dir)) {
+                                // 1.5-beta3 (PNL-198): out of the grid: put down where it is, the key goes on (the focus leaves)
+                                null -> { moving = null; false }
+                                else -> { move(id, to); true }
+                            }
                         }
                         else -> false
                     }
@@ -351,6 +378,9 @@ private fun EditorCell(id: String, modifier: Modifier, lifted: Boolean, badge: S
     val g = LocalGlass.current
     val info = PanelShortcuts.info(LocalContext.current, id) ?: return
     var focused by remember { mutableStateOf(false) }
+    // 1.5-beta3 H0 review: its own requester, so a help sheet opened on it gives the focus back here (the window's memory)
+    val own = remember { androidx.compose.ui.focus.FocusRequester() }
+    val mem = app.wayfinder.ui.LocalFocusMemory.current
     // A tile added / removed with the controller: the focus stays in this slot, which now shows
     // ANOTHER tile — no focus change, so say it again (the card kept describing the old tile)
     androidx.compose.runtime.LaunchedEffect(id) { if (focused) onFocus(true) }
@@ -361,7 +391,8 @@ private fun EditorCell(id: String, modifier: Modifier, lifted: Boolean, badge: S
     Box(modifier.graphicsLayer { scaleX = scale; scaleY = scale }
         .onGloballyPositioned { placed(it.positionInWindow().y + it.size.height / 2f) }   // not clipped: off screen = off screen
         .focusIndicator(shape)
-        .onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) }
+        .focusRequester(own)
+        .onFocusChanged { focused = it.isFocused; if (it.isFocused) mem?.last = own; onFocus(it.isFocused) }
         .focusable()
         .glassSurface(g, shape, raised = focused || lifted)) {
         Column(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center,

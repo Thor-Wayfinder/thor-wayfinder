@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.runtime.Composable
@@ -144,13 +144,14 @@ fun ColorWheel(argb: Int, size: Dp, legend: Boolean, onPick: (Int) -> Unit) {
     val gate = remember { ReleaseGate() }   // dev build 16 (WP7): A toggles moving on a release seen here
     val req = remember { FocusRequester() }
     OfferEntry(req)
+    val mem = LocalFocusMemory.current          // 1.5-beta3 step H0: a sheet opened from the wheel gives the focus back to it
     // build 18 (A19): the wheel, then its legend line
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(size)
                 .focusRequester(req)
                 .focusIndicator(CircleShape)
-                .onFocusChanged { FocusTruth.report(req, it.hasFocus); focused = it.isFocused; if (!it.isFocused) { editing = false; gate.armed = false } }
+                .onFocusChanged { FocusTruth.report(req, it.hasFocus); focused = it.isFocused; if (it.isFocused) mem?.last = req; if (!it.isFocused) { editing = false; gate.armed = false } }
                 .onKeyEvent { e ->
                     if (ReleaseGate.isSelect(e)) return@onKeyEvent gate.onKey(e) { editing = !editing }
                     if (editing && (e.key == Key.ButtonB || e.key == Key.Back || e.key == Key.Escape)) {
@@ -240,7 +241,8 @@ fun SliderRow(modifier: Modifier = Modifier, horizontalArrangement: Arrangement.
 
 /**
  * A glass slider 0..1: drag or tap with touch; with the controller, focus it and
- * ←/→ step by [step] (hold to keep going).
+ * ←/→ step by [step] (hold to keep going). 1.5-beta3 b3zb (T39): in a window that provides [LocalSliderAdjust] (the quick
+ * panel), A first: A starts adjusting it, ←/→ then step, A or B ends it ([SliderKeys]).
  * Build 18 (A6): [enabled] false = its value isn't known yet (a level still loading) — drawn empty with no knob, keys and
  * touch change nothing ([onChange] is never called), but it is focusable and offers the page's entry, so a page opens on it.
  */
@@ -258,27 +260,49 @@ fun GlassSlider(value: Float, modifier: Modifier = Modifier, step: Float = 0.05f
     val inRow = LocalSliderRow.current
     val req = remember { FocusRequester() }
     OfferEntry(req)
+    val mem = LocalFocusMemory.current
+    // 1.5-beta3 b3zb (T39): the quick panel's sliders wait for A; B (the window's one Back path) only ends the adjusting
+    val adjust = LocalSliderAdjust.current
+    val me = remember { Any() }
+    val adjusting = adjust?.isOn(me) == true
+    val gate = remember { ReleaseGate() }
+    if (adjust != null) {
+        androidx.compose.runtime.DisposableEffect(adjust) { onDispose { adjust.end(me); adjust.focus(me, false) } }
+        BackLayer(enabled = adjusting, onBack = { adjust.end(me) })
+    }
     Box(
         modifier.fillMaxWidth().height(height)
             .focusRequester(req)
             // dev build 17 (WP8): the one focus look, inside its edge (was a 2 dp white border)
             .focusIndicator(CapsuleShape, inset = true)
-            .onFocusChanged { FocusTruth.report(req, it.hasFocus); focused = it.isFocused }   // device pass (P1-3): requestAfterLayout
+            .onFocusChanged { FocusTruth.report(req, it.hasFocus); focused = it.isFocused; if (it.isFocused) mem?.last = req }   // device pass (P1-3): requestAfterLayout; 1.5-beta3 step H0: the window's memory
+            // b3zb (T39): the focus leaving it ends its adjusting (a move away, a touch elsewhere, the panel closing)
+            .onFocusChanged { adjust?.focus(me, it.isFocused); if (!it.isFocused) adjust?.end(me) }
             .onKeyEvent { e ->
-                if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 // not known yet (A6): nothing to change — the key goes on, as at a limit
                 if (!enabled) return@onKeyEvent false
-                when (e.key) {
-                    Key.DirectionLeft -> if (inRow && value <= 0.0005f) false else { latest((value - step).coerceIn(0f, 1f)); true }
-                    Key.DirectionRight -> if (inRow && value >= 0.9995f) false else { latest((value + step).coerceIn(0f, 1f)); true }
-                    else -> false
+                val k = when {
+                    e.key == Key.DirectionLeft -> SliderKeys.Key.LEFT
+                    e.key == Key.DirectionRight -> SliderKeys.Key.RIGHT
+                    ReleaseGate.isSelect(e) -> SliderKeys.Key.SELECT
+                    else -> SliderKeys.Key.OTHER
+                }
+                val left = k == SliderKeys.Key.LEFT
+                val atLimit = if (left) value <= 0.0005f else value >= 0.9995f
+                when (SliderKeys.act(k, adjust != null, adjusting, atLimit, inRow)) {
+                    // a step on the press (held: its repeats keep going); the release is not taken, as before
+                    SliderKeys.Act.CHANGE -> if (e.type != KeyEventType.KeyDown) false
+                        else { latest((value + if (left) -step else step).coerceIn(0f, 1f)); true }
+                    SliderKeys.Act.START -> gate.onKey(e) { adjust?.start(me) }
+                    SliderKeys.Act.DONE -> gate.onKey(e) { adjust?.end(me) }
+                    SliderKeys.Act.PASS -> false
                 }
             }
             .focusRole(FocusRole.SLIDER)        // build 18 (A14): the page's button legend ("◀▶ change")
             .focusable()
             .clip(shape)
-            // The empty part must read on light glass too (white-on-white vanished).
-            .background(if (g.dark) Color(0x26FFFFFF) else Color(0x1F28306A), shape)
+            // The empty part must read on light glass too (white-on-white vanished). 1.5-beta3 (token pass): the theme's g.track
+            .background(g.track, shape)
             .border(1.dp, g.rimBottom, shape)
             .pointerInput(Unit) { detectTapGestures { latest(posToValue(it.x, size.width.toFloat(), size.height.toFloat())) } }
             // Sideways drags only: a vertical swipe that starts on the slider scrolls the page
@@ -303,7 +327,13 @@ fun GlassSlider(value: Float, modifier: Modifier = Modifier, step: Float = 0.05f
             val c = Offset(x, h / 2f)
             drawCircle(Color.Black.copy(alpha = 0.22f), r, c + Offset(1.dp.toPx(), 0f))   // soft edge on the track side
             drawCircle(Color.White, r - 0.5.dp.toPx(), c)
-            if (focused) drawCircle(g.accent, r - 2.5.dp.toPx(), c, style = Stroke(3.dp.toPx()))
+            if (adjusting) {
+                // b3zb (T39): being adjusted (after A): the knob filled in the accent and the track's edge in it
+                drawCircle(g.accent, r - 2.5.dp.toPx(), c)
+                val edge = 1.dp.toPx()
+                drawRoundRect(g.accent, topLeft = Offset(edge, edge), size = androidx.compose.ui.geometry.Size(w - 2f * edge, h - 2f * edge),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(r - edge), style = Stroke(2f * edge))
+            } else if (focused) drawCircle(g.accent, r - 2.5.dp.toPx(), c, style = Stroke(3.dp.toPx()))
         }
     }
 }
@@ -354,7 +384,7 @@ fun HexColorField(argb: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifie
         val measurer = androidx.compose.ui.text.rememberTextMeasurer()
         val density = androidx.compose.ui.platform.LocalDensity.current
         val labelW = remember(labelStyle, density) {
-            with(density) { measurer.measure(COLOUR_CODE, labelStyle, maxLines = 1, softWrap = false).size.width.toDp() }
+            with(density) { measurer.measure(tr(COLOUR_CODE), labelStyle, maxLines = 1, softWrap = false).size.width.toDp() }
         }
         if (hexLabelLeads(maxWidth.value, labelW.value, previewSize.value, fieldWidth.value, HEX_GAP_DP))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HEX_GAP_DP.dp)) {

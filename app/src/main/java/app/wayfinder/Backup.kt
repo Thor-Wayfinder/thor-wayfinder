@@ -9,7 +9,8 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Full backup / restore of Wayfinder's settings (2026-09-25).
+ * Full backup / restore of Wayfinder's settings (2026-09-25: the
+ * "Profile export / import").
  *
  * **Trust.** A backup is signed (HMAC-SHA256) with a key that exists only on this Thor, in the
  * app's private files — never in a backup, never copied off the device (dataExtractionRules).
@@ -99,7 +100,7 @@ object Backup {
     fun parse(ctx: Context, text: String): Pair<Incoming?, String?> {
         val o = runCatching { JSONObject(text) }.getOrNull() ?: return null to "That isn't a Wayfinder backup."
         if (o.optString("format") != FORMAT) return null to "That isn't a Wayfinder backup."
-        if (o.optInt("version", 0) > VERSION) return null to "This backup was made by a newer Wayfinder — update Wayfinder first."
+        if (o.optInt("version", 0) > VERSION) return null to "This backup was made by a newer Wayfinder: update Wayfinder first."
         val data = o.optString("data")
         val d = runCatching { JSONObject(data) }.getOrNull() ?: return null to "That backup is damaged."
         val prefs = d.optJSONObject("prefs") ?: return null to "That backup is damaged."
@@ -162,8 +163,20 @@ object Backup {
     fun restoreAll(ctx: Context, prefs: JSONObject, controllers: Boolean = false) {
         for (name in FILES) {
             val o = prefs.optJSONObject(name) ?: continue
-            val e = ctx.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear()
+            val sp = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
+            // 1.5-beta3 (D-3): this Thor's own keys (the automatic backups') stay as they are, the backup's are not taken
+            val kept = sp.all.filterKeys { BackupRules.keptOnRestore(name, it) }
+            val e = sp.edit().clear()
+            for ((k, v) in kept) when (v) {
+                is String -> e.putString(k, v)
+                is Boolean -> e.putBoolean(k, v)
+                is Int -> e.putInt(k, v)
+                is Long -> e.putLong(k, v)
+                is Float -> e.putFloat(k, v)
+                is Set<*> -> e.putStringSet(k, v.filterIsInstance<String>().toSet())
+            }
             o.keys().forEach { k ->
+                if (BackupRules.keptOnRestore(name, k)) return@forEach
                 val x = o.optJSONObject(k) ?: return@forEach
                 when (x.optString("t")) {
                     "s" -> e.putString(k, x.optString("v"))

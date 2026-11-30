@@ -37,6 +37,8 @@ object HubPage {
     /** dev build 17 (WP11): the Thor's page — the same template as each controller's ("extpad:<key>"). Also the Thor's key on
      *  the Test page ("padtest:thor"): it can never match [ExtRules.KEY] (8 hex digits and a dash). */
     const val THOR = "thor"
+    /** 1.5-beta3 step K (F28): the language of Wayfinder's words, under More. */
+    const val LANGUAGE = "language"
     fun lightsFor(pkg: String) = "lights:$pkg"
     fun controlsFor(pkg: String) = "controls:$pkg"
     fun remapFor(pkg: String) = "remap:$pkg"
@@ -51,7 +53,7 @@ object HubPage {
     fun gameFor(key: String) = remapFor(key)
 
     internal val ALL = setOf(HOME, SCREENS, CONTROLLER, CONTROLS, APPS, SHOTS, APPEARANCE, HELP, SEARCH, KEYBOARD, LIGHTS, PAIRS, SLEEP, TOUR, PANEL, PADTEST, LICENSES,
-        MORE, SOUND, HINTS, FEATURES, BATTERY, EXTPADS, THOR)
+        MORE, SOUND, HINTS, FEATURES, BATTERY, EXTPADS, THOR, LANGUAGE)
     /** A `page` extra from an intent (any app can send one): only known pages, and per-app
      *  pages only for a real package name. Anything else → null (the Hub opens normally). */
     fun safe(p: String?): String? = when {
@@ -101,6 +103,6 @@ fun hubParent(page: String): String? = when {
     page == HubPage.LICENSES -> HubPage.HELP
     // 1.4: under More
     page == HubPage.SOUND || page == HubPage.HINTS || page == HubPage.FEATURES || page == HubPage.LIGHTS ||
-        page == HubPage.APPEARANCE || page == HubPage.HELP -> HubPage.MORE
+        page == HubPage.APPEARANCE || page == HubPage.HELP || page == HubPage.LANGUAGE -> HubPage.MORE
     else -> HubPage.HOME
 }

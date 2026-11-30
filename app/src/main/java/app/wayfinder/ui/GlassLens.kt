@@ -140,9 +140,10 @@ private class LightState {
     var key = ""
 }
 
-/** Specular bevel + edge glow over the frost. Cheap: one shader pass, only when the panel redraws. */
-fun Modifier.glassLight(shape: Shape, dark: Boolean): Modifier = composed {
-    if (!GlassLensConfig.supported || !GlassLensConfig.enabled) return@composed this
+/** Specular bevel + edge glow over the frost. Cheap: one shader pass, only when the panel redraws. 1.5-beta3 (step L): [on]
+ *  false = nothing (GlassColors.bevel: the Plain look, Your own colours). */
+fun Modifier.glassLight(shape: Shape, dark: Boolean, on: Boolean = true): Modifier = composed {
+    if (!on || !GlassLensConfig.supported || !GlassLensConfig.enabled) return@composed this
     val state = remember { LightState() }
     drawBehind {
         if (size.width < 2f || size.height < 2f) return@drawBehind
@@ -172,9 +173,10 @@ private class LensState {
  * Draws the backdrop bent through the panel's bevel, behind its frost (must come
  * after the clip). No-op without a backdrop we drew ourselves.
  */
-fun Modifier.glassLens(shape: Shape): Modifier = composed {
+fun Modifier.glassLens(shape: Shape, on: Boolean = true): Modifier = composed {
     val bd = LocalGlassBackdrop.current
-    if (bd == null || !GlassLensConfig.supported || !GlassLensConfig.enabled) return@composed this
+    // 1.5-beta3 (step L): [on] false (the Plain look) = nothing to bend
+    if (!on || bd == null || !GlassLensConfig.supported || !GlassLensConfig.enabled) return@composed this
     val state = remember { LensState() }
     var pos by remember { mutableStateOf(Offset.Zero) }
     this

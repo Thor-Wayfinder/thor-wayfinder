@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +39,8 @@ import app.wayfinder.ForegroundAppService
 import app.wayfinder.GameProfiles
 import kotlinx.coroutines.delay
 import app.wayfinder.ui.LocalGlass
+import app.wayfinder.ui.accentFill
+import app.wayfinder.ui.litRing
 import app.wayfinder.ui.Radii
 import app.wayfinder.ui.fillSubtle
 import app.wayfinder.ui.fillWell
@@ -107,7 +109,7 @@ fun DeckGuidePane(pkg: String?, appLabel: String?, onClose: () -> Unit, modifier
             val notes = remember(key) { CompanionStore.notes(ctx, key) }
             Box(UiModifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(Radii.Control))
                 .background(g.fillWell).padding(14.dp)) {
-                Text(notes.ifBlank { "No notes for $game yet — write them in the full page (Full page)." },
+                Text(notes.ifBlank { "No notes for $game yet: write them in the full page (Full page)." },
                     color = if (notes.isBlank()) g.textTertiary else g.textPrimary, fontSize = 16.sp,
                     modifier = UiModifier.fillMaxSize().verticalScroll(rememberScrollState()))
             }
@@ -140,26 +142,42 @@ private fun GuideWeb(pkg: String, game: String, pinned: String?, modifier: UiMod
             onRelease = { app.wayfinder.GuideCache.release(it) },   // b18p (GitHub #108): its cookies kept, then freed
             modifier = UiModifier.fillMaxSize(),
         )
+        // b3za (Z5-S3): the controller's light: Retry is the Guide's body while the page can't load, and it takes the light when
+        // it shows (the light stayed on a tab of the header)
+        androidx.compose.runtime.DisposableEffect(pkg) { onDispose { GuideRetry.shown = false; GuideRetry.run = null } }
+        LaunchedEffect(failed) {
+            GuideRetry.shown = failed; GuideRetry.run = { failed = false; webRef?.reload() }
+            if (failed) DeckHold.offer(DeckNav.RETRY)
+        }
         if (failed) Column(
             UiModifier.fillMaxSize().background(g.surfaceSolid).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("The guide page couldn't load", color = g.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            Text("Check the Thor's Wi-Fi — some networks need you to sign in on a login page first.",
-                color = g.textSecondary, fontSize = 15.sp)
-            Box(UiModifier.height(44.dp)) { Chip("Retry", selected = true) { failed = false; webRef?.reload() } }
+            // b3y (T27): airplane mode says so
+            val c = androidx.compose.ui.platform.LocalContext.current
+            val airplane = androidx.compose.runtime.remember(failed) { app.wayfinder.GuideWords.airplaneOn(c) }
+            Text(app.wayfinder.GuideWords.couldNotLoad(airplane, offline = false), color = g.textSecondary, fontSize = 15.sp)
+            Box(UiModifier.height(44.dp)) { Chip("Retry", selected = true, lit = DeckHold.held && DeckHold.lit == DeckNav.RETRY) { failed = false; webRef?.reload() } }
         }
     }
 }
 
+/** b3za (Z5-S3): the Guide tab's page could not load ([shown]) and what its Retry does ([run]): the deck's light reads them. */
+internal object GuideRetry {
+    var shown by mutableStateOf(false)
+    var run: (() -> Unit)? = null
+}
+
 @Composable
-private fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun Chip(text: String, selected: Boolean, lit: Boolean = false, onClick: () -> Unit) {
     val g = LocalGlass.current
     Box(
-        UiModifier.fillMaxHeight().clip(RoundedCornerShape(Radii.Chip))
+        UiModifier.fillMaxHeight().then(if (lit) UiModifier.litRing(g.focusRing, RoundedCornerShape(Radii.Chip)) else UiModifier)
+            .clip(RoundedCornerShape(Radii.Chip))
             .background(
-                if (selected) Brush.linearGradient(listOf(g.accent, g.accent2))
+                if (selected) g.accentFill()
                 else Brush.linearGradient(listOf(g.fillSubtle, g.fillSubtle))
             )
             .pointerInput(onClick) { detectTapGestures { onClick() } }

@@ -18,7 +18,7 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -71,7 +71,7 @@ internal fun ControllerListPage(myDisplayId: Int, onBack: () -> Unit, go: (Strin
     val thorAlone = ExtPadsCtl.byPlayer().isEmpty() && ExtPadsCtl.isOn(LocalContext.current)
     // build 18 (C12, T18-03 / H5): the Thor alone — the list stays (WP11), its words say what is on it
     SubPage(myDisplayId, NavPages.title(HubPage.CONTROLLER),
-        if (thorAlone) "The Thor's controller and which screen gets it" else "Every controller, the Thor first — and which screen gets the controller",
+        if (thorAlone) "The Thor's controller and which screen gets it" else "Every controller, the Thor first, and which screen gets the controller",
         onBack) {
         @Suppress("UNUSED_VARIABLE") val v = ControlsStore.version.intValue + ExtPadsCtl.version.intValue + AppConfigStore.version.intValue
         val ctx = LocalContext.current
@@ -88,19 +88,27 @@ internal fun ControllerListPage(myDisplayId: Int, onBack: () -> Unit, go: (Strin
         CompositionLocalProvider(LocalPadLook provides ButtonNames.thorLook) {
             GlassListRow(NavPages.title(HubPage.THOR), rowLog("thor"), value = thorSummary(thorNo.now,
                     CtlWords.afterClose(ExtPadsCtl.orderWaitsLabel(ctx), thorNo.after)),
-                icon = Icons.Rounded.SportsEsports, id = Nav.rowTo(HubPage.THOR), end = RowEnd.CHEVRON, labelLines = 1) { go(HubPage.THOR) }
+                icon = Icons.Rounded.SportsEsports, id = Nav.rowTo(HubPage.THOR), end = RowEnd.CHEVRON, labelLines = 1,
+                // 1.5-beta3 step C (V1): its own outline (lid and base the same width), its player only beside another; step C
+                // review (mockups 2): the outline in the icon's place at one width, the badge after the name (the names line up)
+                leading = { PadOutline(PicFamily.THOR, talk = PadMarkRules.talk(PicFamily.THOR, thorNo, -1, false, false)) },
+                afterLabel = { PadBadges(thorNo) }) { go(HubPage.THOR) }
         }
         // b18n (N3-ui 3, b18w w1): an away one's row says its kept place, as its page does
         for (pad in pads) GlassListRow(pad.name, rowLog("pad"), value = if (pad.away) ExtPadsCtl.playerNo(ctx, pad).let { no ->
-                CtlWords.awayRow(no.now, CtlWords.afterClose(ExtPadsCtl.orderWaitsLabel(ctx), no.after)) } else padSummary(ctx, pad),
-            icon = Icons.Rounded.Gamepad, id = Nav.rowTo(HubPage.extpad(pad.key)), end = RowEnd.CHEVRON, labelLines = 1) { go(HubPage.extpad(pad.key)) }
+                CtlWords.awayRow(no.now, CtlWords.afterClose(ExtPadsCtl.orderWaitsLabel(ctx), no.after), ExtPadsCtl.keepPlace(ctx)) } else padSummary(ctx, pad),
+            icon = Icons.Rounded.Gamepad, id = Nav.rowTo(HubPage.extpad(pad.key)), end = RowEnd.CHEVRON, labelLines = 1,
+            // 1.5-beta3 step C (V1): its own outline, its player badge and its battery (the words stay in the value: question 1);
+            // step C review: the outline (dashed away, a small Thor while it plays as it, a screen docked) in the icon's place,
+            // the badge and battery after its name, as the mockup
+            leading = { PadOutlineOf(ctx, pad) }, afterLabel = { PadBadgesOf(ctx, pad) }) { go(HubPage.extpad(pad.key)) }
         // build 18 (C12, T18-03): the Thor alone — no empty-state paragraph: the row under it says how to add one
         if (pads.isEmpty() && !on) {
             EmptyState("Wayfinder doesn't read other controllers now: ${Say.path(NavCards.HANDLES)}.")
             NavLink(NavCards.HANDLES, go)                                   // dev build 17 (WP9): the way there
         }
         GlassListRow(NavCards.EVERY.title, rowLog("every"), value = when {
-                !on -> "off — Wayfinder doesn't read them"
+                !on -> "off: Wayfinder doesn't read them"
                 pads.isEmpty() -> "pair a controller in Bluetooth settings"
                 else -> "player order, TV, Joy-Cons"
             },
@@ -108,14 +116,17 @@ internal fun ControllerListPage(myDisplayId: Int, onBack: () -> Unit, go: (Strin
         if (ExtPadsCtl.holdBroken) Caption("AYN's system took over a controller: it now uses AYN's id, so an emulator may lose it after a reconnect.")
 
         SectionHeader("Combos and Game controls")
-        AynHomeWarning()
+        // b3za (CMB-191): turned off from its card, the ring goes to the row under it (Combos)
+        val entryHere = LocalEntryFocus.current
+        AynHomeWarning(onDone = { entryHere?.request(NavCards.COMBOS.id) })
         // build 18 (C7, VD-07): the Combos icon; (C3's rule, C10 / ps-F7) its buttons in the hand's names
         GlassListRow(NavCards.COMBOS.title, rowLog("combos"), value = combosValue(ButtonNames.handLook),
             icon = Icons.Rounded.Keyboard, id = NavCards.COMBOS.id, end = RowEnd.CHEVRON) { go(HubPage.CONTROLS) }
         // out of More options (dev build 17, WP11): where Game controls work is a first question, not a hidden one
         GameControlsWhereCard()
-        // b18i (D1, 2026-10-10): Game controls beside the game, which keeps running
-        GameControlsScreenCard()
+        // b18i (D1, 2026-10-10): Game controls beside the game, which keeps running. 1.5-beta3 (M2): an inset row of the
+        // card above — this card only for Simplify.M2 = false
+        if (!Simplify.M2) GameControlsScreenCard()
 
         SectionHeader("Screens")
         ControllerScreenCard()
@@ -130,6 +141,21 @@ internal fun thorSummary(player: Int = 0, after: String? = null): String = Contr
     AppSettings.stickDefaults.let { d -> if (d.stickL.isDefault && d.stickR.isDefault) null else "deadzone ${d.stickL.dead} / ${d.stickR.dead} %" },
 ), after = after)                                                       // (dev build 18f2: [ControllerRules.playerNo])
 
+/** 1.5-beta3 step C (V7): the Thor's page, what games see — a small card, not focusable (the strip is a picture; the page's
+ *  edge scroll brings it into view on the way to More options). Step C review (mockups 1): [slots] built in the page's scope,
+ *  which reads ExtPadsCtl.version (a pad seated, gone, or "Its name in games" turned on: the strip follows at once). */
+@Composable
+private fun ThorGamesSee(slots: List<GamesSeeRules.Slot>) {
+    val g = LocalGlass.current
+    app.wayfinder.ui.GlassPanel(Modifier.fillMaxWidth(), radius = app.wayfinder.ui.Radii.Card) {
+        androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            Text("What games see", color = g.textPrimary, style = MaterialTheme.typography.titleSmall)
+            GamesSeeStrip(slots)
+        }
+    }
+}
+
 /** Build 18 (C11, T18-10): the name games list for the Thor's controller — the Thor's page, what games see (it was filed
  *  under "Settings for every controller"). The same setting as before ([ExtPadsCtl.setThorNamed]). */
 @Composable
@@ -140,8 +166,8 @@ private fun ThorNameCard() {
     // 1.5-beta2 (GitHub #102, repair): not "games list every controller, hidden ones too": AYN's pad is out of Android's
     // list while Game controls run (PadPark), so the option is for a game that still shows two
     SettingCard(NavCards.THOR_NAME,
-        (if (named) "Games list it as “Odin Controller (Wayfinder)”" else "Off — games list it as “Odin Controller”") +
-            " — it tells the Thor's real controller apart when a game still shows two “Odin Controller”. " +
+        (if (named) "On: games list it as “Odin Controller (Wayfinder)”" else "Off: games list it as “Odin Controller”") +
+            ". It tells the Thor's real controller apart when a game still shows two “Odin Controller”. " +
             "Emulators that saved your buttons under the old name may ask you to set them up again. Works " +
             "while Game controls are on.",
         checked = named, onChecked = { named = it; ExtPadsCtl.setThorNamed(ctx, it) })
@@ -176,9 +202,19 @@ internal fun GameControlsWhereCard() {
     ) {
         // build 18 (A21 adoption): what each choice does, while it is focused
         GlassSegmentedControl(PadLayerCtl.Mode.values().map { it.label }, layerMode.ordinal, Modifier.fillMaxWidth(),
-            hints = listOf("every app gets Game controls", "only the games you changed",
-                if (ownOn) "only apps set to On get them" else "Game controls do nothing")) {
+            // 1.5-beta3 step H0 (question 3): the option hints are off behind one switch (HelpFlags.OPTION_HINTS, the code kept)
+            hints = HelpFlags.optionHints(listOf("every app gets Game controls", "only the games you changed",
+                if (ownOn) "only apps set to On get them" else "Game controls do nothing"))) {
             layerMode = PadLayerCtl.Mode.values()[it]; PadLayerCtl.setMode(ctx, layerMode)
+        }
+        // 1.5-beta3 (M2): "Open on the other screen" in its card (its title can say Game controls here); its focus id kept, so
+        // links and Search land on it
+        if (Simplify.M2) {
+            androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 4.dp))
+            app.wayfinder.ui.GlassSwitchRow(NavCards.GC_SCREEN.title, AppSettings.controlsOtherScreen, { AppSettings.setControlsOtherScreenOn(it) },
+                explanation = if (AppSettings.controlsOtherScreen) "On: it opens on the screen the game isn't on, so the game keeps running"
+                    else "Off: it opens where Wayfinder is; over the game, some games pause",
+                inset = true, focusId = NavCards.GC_SCREEN.id, help = NavCards.GC_SCREEN.id)
         }
     }
 }
@@ -190,9 +226,9 @@ internal fun GameControlsWhereCard() {
 internal fun GameControlsScreenCard() {
     SettingCard(
         NavCards.GC_SCREEN,
-        if (AppSettings.controlsOtherScreen) "On — Game controls opens on the screen the game isn't on, so the game keeps running. " +
-            "One screen or docked: where the Hub is."
-        else "Off — Game controls opens where the Hub is. Over the game, some games pause until you resume them in the game.",
+        if (AppSettings.controlsOtherScreen) "On: Game controls opens on the screen the game isn't on, so the game keeps running. " +
+            "One screen or docked: where Wayfinder is."
+        else "Off: Game controls opens where Wayfinder is. Over the game, some games pause until you resume them in the game.",
         checked = AppSettings.controlsOtherScreen, onChecked = { AppSettings.setControlsOtherScreenOn(it) },
     )
 }
@@ -214,6 +250,7 @@ private fun statusOf(ctx: Context, pad: ExtPadsCtl.Pad?, look: PadLook, docked: 
     val homeOurs = ExtPadsCtl.homeIsThors(ctx, pad.key)
     return CtlStatus(
         state = when { pad.away -> CtlState.AWAY; pad.ours == null -> CtlState.STARTING; else -> CtlState.HANDLED },
+        keep = ExtPadsCtl.keepPlace(ctx),                               // 1.5-beta3 b3zb (T16): "Away: its place is kept …"
         player = no.now, after = after, home = Vocab.name(ThorButton.HOME, look), homeOurs = homeOurs,
         // dev build 17 (theme G): its Back in its words — its own button ("touchpad click") or Home + Select standing in
         back = Say.spare(ExtPadsCtl.spares(ctx, pad).back, look),
@@ -285,7 +322,7 @@ internal fun ControllerDetailPage(myDisplayId: Int, ref: CtlRef, onBack: () -> U
             withFrameNanos { }                                          // after the rows changed
             runCatching { (if (pad?.away == true) forgetF else wizardF).requestFocus() }
         }
-        // b18g (WI-6, g1 O2 / t1 C4): two presses, as every row that drops something ("Press again to …", 3 s) — one press
+        // b18g (WI-6, g1 O2 / t1 C4): two presses, as every row that drops something ("Press again to …", 5 s) — one press
         // forgot it at once
         val forgetAsk = rememberConfirmState(pad?.key, pad?.away)
         if (pad?.away == true) GlassListRow("Forget it", Modifier.focusRequester(forgetF).then(handOn(true)),
@@ -312,14 +349,19 @@ internal fun ControllerDetailPage(myDisplayId: Int, ref: CtlRef, onBack: () -> U
                 CtlSection.FACE -> if (pad == null) {
                     // dev build 15 (WP2): ONE style and ONE setter for this page, the tile and the names (FaceStyleControl.kt)
                     ThorFaceCard()
-                    NamesAsPrintedCard()
+                    // 1.5-beta3 (F3): Names as printed is in the Thor's More options (CtlSection.MORE)
                 } else PadFaceCard(pad)            // dev build 15 (WP2, D1): Automatic first (its maker's convention)
                 // ── its drift, and a deadzone of its own (every game) ──
-                CtlSection.TEST -> GlassListRow(NavCards.TEST_IT.title, if (pad != null) handOn(false) else Modifier,
-                    value = (if (pad != null) ExtPadsCtl.padSticks(ctx, pad.key)
-                        else AppSettings.stickDefaults.let { d -> if (d.stickL.isDefault && d.stickR.isDefault) null else d.stickL.dead to d.stickR.dead })
-                        ?.let { (l, r) -> "deadzone $l / $r %" } ?: "sticks, triggers, buttons",
-                    icon = Icons.Rounded.Speed, id = NavCards.TEST_IT.id, end = RowEnd.CHEVRON) { go(HubPage.padtestFor(ref.key)) }
+                CtlSection.TEST -> {
+                    GlassListRow(NavCards.TEST_IT.title, if (pad != null) handOn(false) else Modifier,
+                        value = (if (pad != null) ExtPadsCtl.padSticks(ctx, pad.key)
+                            else AppSettings.stickDefaults.let { d -> if (d.stickL.isDefault && d.stickR.isDefault) null else d.stickL.dead to d.stickR.dead })
+                            ?.let { (l, r) -> "deadzone $l / $r %" } ?: "sticks, triggers, buttons",
+                        icon = Icons.Rounded.Speed, id = NavCards.TEST_IT.id, end = RowEnd.CHEVRON) { go(HubPage.padtestFor(ref.key)) }
+                    // 1.5-beta3 step C (V6, study D13): drift is measured on Test it and fixed right under it (it sat under
+                    // "When it's read wrong"); the same row, the same pill, still reached with the D-pad (M5 stays off)
+                    if (pad != null && !pad.away && !Simplify.M5 && ControllerRules.RECENTRE_BY_TEST) RecentreRow(pad, myDisplayId, handOn(false))
+                }
                 // ── what it does in games ──
                 CtlSection.IN_GAMES -> if (pad == null) {
                     // the Thor has no every-game controls: each game's are on its page (Games), or Home + the top button in it.
@@ -336,18 +378,18 @@ internal fun ControllerDetailPage(myDisplayId: Int, ref: CtlRef, onBack: () -> U
                         (if (seatedNow) CtlWords.seatGames + " " else "") + when (mode) {
                             // dev build 17 (WP9): the effect first, the rest behind "?"
                             1 -> "Its own controls: the same in every game, set on the Game controls page. Buttons, keys, macros, " +
-                                "turbo, sticks. A game can still have its own for it: ${gc ?: "Game controls"} in that game, on its tab. " +
+                                "rapid fire, sticks. A game can still have its own for it: ${gc ?: "Game controls"} in that game, on its tab. " +
                                 "They're kept when you switch away."
-                            2 -> "Plain buttons: each button is itself in every game — nothing from Game controls."
+                            2 -> "Plain buttons: each button is itself in every game, nothing from Game controls."
                             // build 18 (C7, CTL-17): the combo stays on the line (in parentheses Say.split moved it behind "?")
                             else -> "Like the Thor's: each game's Game controls work here too" + (gc?.let { ", opened with $it" } ?: "") +
-                                " — button changes, keys, macros, turbo, sticks as a mouse, shapes. Nothing to set here."
+                                ": button changes, keys, macros, rapid fire, sticks as a mouse, shapes. Nothing to set here."
                         },
                     ) {
                         // build 18 (A21 adoption): what each choice does, while it is focused
                         GlassSegmentedControl(listOf("Like the Thor's", "Its own", "Plain"), mode, Modifier.fillMaxWidth(),
-                            hints = listOf("what Game controls sets for a game works here too", "the same in every game, set in Game controls",
-                                "each button is itself, nothing from Game controls")) { i ->
+                            hints = HelpFlags.optionHints(listOf("what Game controls sets for a game works here too", "the same in every game, set in Game controls",
+                                "each button is itself, nothing from Game controls"))) { i ->
                             mode = i
                             // its own, every game: the same Game controls page (switched back on as it was, or new: the Thor's usual
                             // controls — none); Like the Thor's / Plain switch it off, never delete it
@@ -356,7 +398,7 @@ internal fun ControllerDetailPage(myDisplayId: Int, ref: CtlRef, onBack: () -> U
                         // build 18 (C7, VD-13): the card's last line (it was a loose note at its own left edge)
                         Caption(when {
                             gc == null -> "One game differently for this controller: Game controls in that game, on its tab."
-                            homeThor -> "One game differently for this controller: in that game, $gc on it — Game controls opens on its tab."
+                            homeThor -> "One game differently for this controller: in that game, $gc on it. Game controls opens on its tab."
                             else -> "One game differently for this controller: in that game, $gc, then its tab."
                         })
                     }
@@ -377,7 +419,7 @@ internal fun ControllerDetailPage(myDisplayId: Int, ref: CtlRef, onBack: () -> U
                     if (PadControls.hasPrevious(every)) GlassListRow("Bring back its earlier controls", value = "what a change or Remove replaced",
                         icon = Icons.Rounded.Restore, id = "pad:bringback") {
                         if (PadControls.bringBack(every)) {
-                            Overlays.pill(GameWords.broughtBack(pad.name, "every game"), CueOrigin.Window(myDisplayId))
+                            Overlays.pill(GameWords.broughtBack(pad.name, "every game"), CueOrigin.Window(myDisplayId), done = true)
                             // review H-REMOVE-FOCUS-LOST: nothing more to bring back — this row goes with the focus: to the
                             // controls it brought back ("Edit its own controls"), else the mode's card
                             if (!PadControls.hasPrevious(every))
@@ -386,10 +428,11 @@ internal fun ControllerDetailPage(myDisplayId: Int, ref: CtlRef, onBack: () -> U
                     }
                 }
                 // ── its Home, and the combos (the Thor's, on every controller whose Home is the Thor's) ──
+                // 1.5-beta3: the Thor's section only for Simplify.C3 = false (its Combos row); Home needs two presses is in
+                // its More options (C7 fold)
                 CtlSection.HOME -> if (pad == null) {
                     GlassListRow(NavCards.COMBOS.title, value = combosValue(look), icon = Icons.Rounded.Keyboard,
                         id = NavCards.COMBOS.id, end = RowEnd.CHEVRON) { go(HubPage.CONTROLS) }
-                    HomeTwiceCard()
                 } else {
                     // dev build 16 (theme F): its combos in its names, whatever the switch
                     val combos = listOfNotNull(Say.combo(ThorAction.GAME_CONTROLS, look)?.let { "$it: Game controls" },
@@ -408,8 +451,10 @@ internal fun ControllerDetailPage(myDisplayId: Int, ref: CtlRef, onBack: () -> U
                         val asThors = ExtPadsCtl.seatPad()?.key == pad.key && role == ExtRules.HomeRole.SPLIT
                         SettingCard(CtlWords.roleTitle(home),
                             short = if (asThors) CtlWords.roleSeat else CtlWords.roleLine(home, role, combos),
-                            more = CtlWords.ROLE_MORE) {
-                            GlassSegmentedControl(CtlWords.HOME_ROLES, role.ordinal, Modifier.fillMaxWidth(), hints = CtlWords.HOME_ROLE_HINTS) { i ->
+                            more = CtlWords.ROLE_MORE, help = "pad:homerole") {
+                            // 1.5-beta3 step C (V4): each choice shows its own Home button and what a tap and a hold do
+                            GlassSegmentedControl(CtlWords.HOME_ROLES, role.ordinal, Modifier.fillMaxWidth(), hints = HelpFlags.optionHints(CtlWords.HOME_ROLE_HINTS),
+                                pictures = picturesOf(CtlWords.HOME_ROLES.size) { k, sel -> HomeRolePictureView(k, look, sel) }) { i ->
                                 val r = ExtRules.HomeRole.values()[i]
                                 role = r; homeThor = r != ExtRules.HomeRole.GAME
                                 ExtPadsCtl.setHomeRole(ctx, pad.key, r)
@@ -418,26 +463,27 @@ internal fun ControllerDetailPage(myDisplayId: Int, ref: CtlRef, onBack: () -> U
                     } else SettingCard(CtlWords.homeTitle(home),
                         short = CtlWords.homeLine(home, on = homeThor, combos = combos),
                         more = "Wayfinder's combos need it on; the Thor's own Home always works.",
-                        checked = homeThor, onChecked = { homeThor = it; ExtPadsCtl.setHomeIsThors(ctx, pad.key, it) })
+                        checked = homeThor, onChecked = { homeThor = it; ExtPadsCtl.setHomeIsThors(ctx, pad.key, it) }, help = "pad:homeswitch")
                     // dev build 17 (theme G, D4): its Back and its AYN button (and its controls back after Home + Back held 5 s)
                     // 1.5-beta2 (GitHub #137): its Home too (when it has one), so Home and Back can be swapped or cleared
-                    PadSparesRows(pad) { wizardOnly = WizardSteps.ROW }
+                    PadSparesRows(pad, homeThor) { wizardOnly = WizardSteps.ROW }
                     // dev build 18f: its touchpad moves Android's pointer — on by default, PlayStation controllers
                     if (caps.touchpad) PadTouchpadCard(pad, look)
-                    // (C9): its combos are the Thor's — said once, with the one it presses for Game controls
-                    GlassListRow(NavCards.COMBOS.title, value = "same as the Thor's" + (gc?.let { " · $it: Game controls" } ?: ""),
+                    // (C9): its combos are the Thor's — said once, with the one it presses for Game controls. 1.5-beta3 (C3): cut, the
+                    // status header says its Game controls combo. Undo: Simplify.C3 = false
+                    if (!Simplify.C3) GlassListRow(NavCards.COMBOS.title, value = "same as the Thor's" + (gc?.let { " · $it: Game controls" } ?: ""),
                         icon = Icons.Rounded.Keyboard, id = NavCards.COMBOS.id, end = RowEnd.CHEVRON) { go(HubPage.CONTROLS) }
                 }
                 // ── its motion aim (dev build 16, WP4, D10: the kinds with motion) ──
                 CtlSection.MOTION -> if (pad != null) {
                     var gy by remember(pad.key) { mutableStateOf(ExtPadsCtl.gyro(ctx, pad.key)) }
                     fun setG(n: ExtPadsCtl.Gyro) { gy = n; ExtPadsCtl.setGyro(ctx, pad.key, n) }
+                    // b3zb (gc_words 3c): the motion aim rows' words (MotionWords), as Game controls says them
                     SettingCard("Aim with motion",
-                        "Turn and tilt the controller to move a stick, for aiming in shooters. Turning left-right moves it " +
-                            "sideways, tilting up-down moves it up and down. Put the controller down for a second after " +
-                            "choosing, so it learns its rest.",
+                        "Turn and tilt the controller to move a stick, for aiming in shooters. Turning it aims left and right, " +
+                            "tilting it aims up and down. " + MotionWords.SET_DOWN,
                         // dev build 16 (WP6): the same rows as Game controls' motion popup (one game's own aim)
-                        body = { PadMotionRows(gy) { setG(it) } })
+                        body = { PadMotionRows(gy) { setG(it) } }, help = "pad:motion")
                 }
                 // ── its buttons and sticks: when they're read wrong ──
                 CtlSection.SETUP -> if (pad != null) {
@@ -445,35 +491,46 @@ internal fun ControllerDetailPage(myDisplayId: Int, ref: CtlRef, onBack: () -> U
                         var side by remember(pad.node, pad.sideways) { mutableStateOf(pad.sideways || ExtPadsCtl.sideways(ctx, pad.key)) }
                         // build 18 (C7): what the switch does now (it described On while off)
                         SettingCard("Held sideways",
-                            if (side) "On: a small controller of its own — its stick is the left stick, its four buttons the face buttons, " +
+                            if (side) "On: a small controller of its own. Its stick is the left stick, its four buttons the face buttons, " +
                                 "SL / SR the shoulders. Holding SL + SR for a moment turns it sideways too."
-                            else "Off: held upright — holding SL + SR for a moment turns it sideways, a small controller of its own.",
-                            checked = side, onChecked = { side = it; ExtPadsCtl.setSideways(ctx, pad.key, it) })
+                            else "Off: held upright. Holding SL + SR for a moment turns it sideways, a small controller of its own.",
+                            checked = side, onChecked = { side = it; ExtPadsCtl.setSideways(ctx, pad.key, it) }, help = "pad:sideways")
                     }
                     val custom = ExtPadsCtl.savedMap(ctx, pad.key, pad.sideways) != null
                     // away: nothing to hear (the wizard, re-centring, rumbling wait for it to be back)
                     // build 18 (C7, VD-07 / addendum ps-F4, ps-F16): an icon by job; the wizard opens over the page (a chevron)
                     if (!pad.away) GlassListRow(NavCards.PAD_SETUP.title, Modifier.focusRequester(wizardF).then(handOn(false)),
-                        value = if (custom) "set up by you — set up again" else "a button or stick is read wrong",
-                        icon = Icons.Rounded.Build, id = NavCards.PAD_SETUP.id, end = RowEnd.CHEVRON) { wizard = true }
+                        value = if (custom) "set up by you · set up again" else "a button or stick is read wrong",
+                        icon = Icons.Rounded.Build, id = NavCards.PAD_SETUP.id, end = RowEnd.CHEVRON, help = NavCards.PAD_SETUP.id) { wizard = true }
                     if (custom) GlassListRow("Back to automatic buttons", value = if (pad.sideways) "held sideways" else "", icon = Icons.Rounded.RestartAlt) {
                         ExtPadsCtl.saveMap(ctx, pad.key, null, pad.sideways)
                     }
-                    if (!pad.away) GlassListRow("Re-centre its sticks", handOn(false), value = "leave them at rest, then press", icon = Icons.Rounded.CenterFocusStrong) {
-                        ExtPadsCtl.center(pad.key)
-                        Overlays.pill("${pad.name}: sticks re-centred", CueOrigin.Window(myDisplayId))
-                    }
+                    // 1.5-beta3 (M5): SKIPPED (Simplify.M5 = false, the row stays here; a later step puts it beside Test it)
+                    // (1.5-beta3 step C, V6: under Test it now; here again only with ControllerRules.RECENTRE_BY_TEST = false)
+                    if (!pad.away && !Simplify.M5 && !ControllerRules.RECENTRE_BY_TEST) RecentreRow(pad, myDisplayId, handOn(false))
                 }
                 // ── what games see: one id and one place, kept while it's off for a while (dev build 15, C4 / C6) ──
-                CtlSection.ABOUT -> if (pad == null) ThorNameCard()
-                else {
+                // 1.5-beta3 (F3): the Thor's name in games is in its More options
+                CtlSection.ABOUT -> if (pad != null) {
+                    // 1.5-beta3 step C (V7): what games see, its own slot ringed (the words under stay as they were)
+                    GamesSeeStrip(ExtPadsCtl.version.intValue.let { gamesSeeNow(ctx, pad.key) }, Modifier.padding(horizontal = 8.dp))
                     PadSeatCard(pad, look)                              // dev build 18f: the Thor's controller for games
                     Text(identityLine(ctx, pad), color = g.textSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 8.dp))
                     // build 18 (C7, CTL-18): it says so on screen too (nothing showed it happened)
                     if (pad.rumbles && !pad.away) GlassListRow("Find it", handOn(false), value = "it rumbles for a moment", icon = Icons.Rounded.Vibration) {
                         ExtPadsCtl.buzz(pad.key)
-                        Overlays.pill("${pad.name} rumbles", CueOrigin.Window(myDisplayId))
+                        Overlays.pill("${pad.name} rumbles", CueOrigin.Window(myDisplayId), done = true)
                     }
+                }
+                // ── 1.5-beta3 (F3, C7 fold): the Thor's rare cards behind one row ──
+                CtlSection.MORE -> {
+                    // 1.5-beta3 step C (V7): what games see, the Thor's slot ringed (its name follows "Its name in games")
+                    ThorGamesSee(ExtPadsCtl.version.intValue.let { gamesSeeNow(ctx, HubPage.THOR) })
+                    MoreOptions(cards = listOf(NavCards.NAMES_PRINTED, NavCards.THOR_NAME, NavCards.HOME_TWICE)) {
+                    NamesAsPrintedCard()
+                    ThorNameCard()
+                    HomeTwiceCard()
+                }
                 }
             }
         }
@@ -481,13 +538,22 @@ internal fun ControllerDetailPage(myDisplayId: Int, ref: CtlRef, onBack: () -> U
     }
 }
 
+/** "Re-centre its sticks": re-centres now and says so (one row, wherever [ControllerRules.RECENTRE_BY_TEST] puts it). */
+@Composable
+private fun RecentreRow(pad: ExtPadsCtl.Pad, myDisplayId: Int, modifier: Modifier) =
+    GlassListRow("Re-centre its sticks", modifier, value = "leave them at rest, then press", icon = Icons.Rounded.CenterFocusStrong) {
+        ExtPadsCtl.center(pad.key)
+        Overlays.pill("${pad.name}: sticks re-centred", CueOrigin.Window(myDisplayId), done = true)
+    }
+
 /** A controller that isn't connected: its page, or (b19, device pass O2) its Test page, in one wording. [forgot]: "Forget
  *  it" was confirmed on its page. [backLabel]: where Back goes (its page goes back to the controllers, its Test page to its
  *  page). */
 @Composable
 internal fun ControllerGone(myDisplayId: Int, onBack: () -> Unit, forgot: Boolean = false, backLabel: String = "Back to the controllers") {
-    SubPage(myDisplayId, if (forgot) "Controller forgotten" else "Controller gone",
-        if (forgot) "The next time it connects, it's made again" else "It disconnected (turned off, out of battery or out of range)", onBack) {
+    // b3z (Y pass): "not connected", not "gone": a link can open a controller that was never here (T28's page said gone)
+    SubPage(myDisplayId, if (forgot) "Controller forgotten" else CtlWords.NOT_CONNECTED,
+        if (forgot) "The next time it connects, it's made again" else CtlWords.NOT_CONNECTED_WHY, onBack) {
         // build 18 (C7 addendum, ps-F4): a way back is an arrow (a blue × reads as PlayStation's ✕)
         GlassActionButton(backLabel, Icons.AutoMirrored.Rounded.ArrowBack, Modifier.fillMaxWidth()) { onBack() }
     }
@@ -502,8 +568,8 @@ private fun PadSeatCard(pad: ExtPadsCtl.Pad, look: PadLook) {
     var on by remember(pad.key) { mutableStateOf(ExtPadsCtl.seatOn(ctx, pad.key)) }
     val back = (ExtPadsCtl.spares(ctx, pad).back as? Say.Spare.Own)?.name
     SettingCard(NavCards.PAD_SEAT,
-        short = if (on) "On: games see only the Thor's controller — this one and the Thor's own buttons both drive it."
-            else "Off: it's its own player — games see it as “${ExtPadsCtl.shownName(pad)}”.",
+        short = if (on) "On: games see only the Thor's controller. This one and the Thor's own buttons both drive it."
+            else "Off: it's its own player. Games see it as “${ExtPadsCtl.shownName(pad)}”.",
         more = if (on) "It uses the Thor's controls and face buttons, and games don't see it on its own, so an emulator set up " +
             "for the Thor needs no change. With two on, the first connected plays as the Thor's. It needs Game controls on in " +
             "that app. " +
@@ -519,7 +585,7 @@ private fun PadSeatCard(pad: ExtPadsCtl.Pad, look: PadLook) {
     val seat = ExtPadsCtl.seatPad()?.takeIf { !ExtPadsCtl.seatDocked }
     when {
         on && pad.aynId -> Caption("It uses AYN's id now, so it stays its own player for now.")
-        on && seat != null && seat.key != pad.key -> Caption("${seat.name} plays as the Thor's now — this one is its own player.")
+        on && seat != null && seat.key != pad.key -> Caption("${seat.name} plays as the Thor's now: this one is its own player.")
     }
 }
 

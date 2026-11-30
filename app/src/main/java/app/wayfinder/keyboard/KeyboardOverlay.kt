@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import app.wayfinder.MainActivity
+import app.wayfinder.ScreenSize
 import app.wayfinder.ui.ThorGlassTheme
 
 /**
@@ -44,9 +45,23 @@ class KeyboardOverlay(private val service: AccessibilityService) {
     }
 
     private var ime: ThorKeyboardService? = null
+    private val mainH = android.os.Handler(android.os.Looper.getMainLooper())
 
-    /** Show on [displayId] (replacing any other placement). True if it's up. */
-    fun show(displayId: Int, ime: ThorKeyboardService, secure: Boolean = false): Boolean {
+    /** Review fix (step L): "How the keys look" changed while it shows: the system blur behind it follows ([blur]: Glass keys
+     *  yes, Plain and Black keys no). Re-created, as [setSecure] does (not updateViewLayout()); the keys' state is the IME's. */
+    private fun reblur(blur: Boolean) {
+        if (view == null || Build.VERSION.SDK_INT < 31) return
+        val p = lp ?: return; val w = wm ?: return
+        val want = blur && w.isCrossWindowBlurEnabled
+        if (((p.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0) == want) return
+        val d = displayId ?: return; val i = ime ?: return
+        val secure = (p.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        hide(); show(d, i, secure)
+    }
+
+    /** Show on [displayId] (replacing any other placement). True if it's up. GitHub #153: [half], the lower half only (keys on
+     *  the field's own screen, a TV: the app stays in sight above them, as with the keyboard window); else the whole screen. */
+    fun show(displayId: Int, ime: ThorKeyboardService, secure: Boolean = false, half: Boolean = false): Boolean {
         if (view != null && this.displayId == displayId) { setSecure(secure); return true }
         hide()
         this.ime = ime
@@ -57,7 +72,13 @@ class KeyboardOverlay(private val service: AccessibilityService) {
         val v = ComposeView(ctx).apply {
             owner.attach(this)
             setContent {
-                ThorGlassTheme(dark = ime.isDark()) { app.wayfinder.ui.CappedFontScale {
+                // 1.5-beta3 (step L): the keys' own look (Keyboard › How the keys look), this window only
+                ThorGlassTheme(dark = ime.isDark()) { app.wayfinder.ui.KeyboardLook { app.wayfinder.ui.CappedFontScale {
+                    // review fix (step L): the system blur follows "How the keys look" while it shows ([reblur])
+                    androidx.compose.runtime.LaunchedEffect(Unit) {
+                        androidx.compose.runtime.snapshotFlow { app.wayfinder.ui.KeyLooks.blurs(service) }
+                            .collect { blur -> mainH.post { reblur(blur) } }
+                    }
                     ThorKeyboardPanel(
                         ime.kb, overlay = true, preview = ime.preview,
                         modifier = Modifier.fillMaxSize(),
@@ -65,11 +86,14 @@ class KeyboardOverlay(private val service: AccessibilityService) {
                         moveLabel = ime.overlayMoveLabel(),
                         onMove = { ime.moveToSameScreen() },
                     )
-                }}
+                }}}
             }
         }
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            // b3zc: the screen's height from ScreenSize (a display context's metrics follow the focused screen: ScreenSizeTest)
+            if (half) ScreenSize.real(service, displayId)?.let { (it.y * KeyboardRules.FIELD_KEYS_PART).toInt() } ?: WindowManager.LayoutParams.MATCH_PARENT
+            else WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -77,10 +101,12 @@ class KeyboardOverlay(private val service: AccessibilityService) {
                 (if (secure) WindowManager.LayoutParams.FLAG_SECURE else 0),
             PixelFormat.TRANSLUCENT,
         ).apply {
-            if (Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled) {
+            // 1.5-beta3 (step L): the system blur only behind Glass keys (Plain and Black keys draw none)
+            if (Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled && app.wayfinder.ui.KeyLooks.blurs(service)) {
                 flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
                 blurBehindRadius = MainActivity.BLUR_RADIUS_PX
             }
+            if (half) gravity = android.view.Gravity.BOTTOM
             dimAmount = 0f
             title = "ThorKeyboard"
         }

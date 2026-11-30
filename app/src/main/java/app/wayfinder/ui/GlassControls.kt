@@ -1,5 +1,6 @@
 package app.wayfinder.ui
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -24,11 +25,11 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Icon
+import app.wayfinder.ui.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -91,8 +93,16 @@ fun GlassSwitchRow(title: String, checked: Boolean, onChecked: (Boolean) -> Unit
                    onFocus: (Boolean) -> Unit = {},
                    confirmOff: String? = null,
                    details: @Composable ColumnScope.() -> Unit = {},
+                   /** 1.5-beta3 step H0: its help entry: a card of its own gets the "?" and the help button; an inset row (an INSET of
+                    *  HelpText) only the help button, which opens its card's sheet at its section. */
+                   help: String? = null,
+                   /** b3zc W04: false = the switch dimmed and out of reach (one screen, a TV: its line says why); nothing is set. */
+                   enabled: Boolean = true,
                    trailing: @Composable RowScope.() -> Unit = {}) {
     val g = LocalGlass.current
+    val mark = !inset && helpOn(help)
+    val can by rememberUpdatedState(enabled)
+    var rowFocused by remember { mutableStateOf(false) }
     val onSet by rememberUpdatedState(onChecked)
     val now by rememberUpdatedState(checked)
     val ask by rememberUpdatedState(confirmOff)
@@ -100,7 +110,8 @@ fun GlassSwitchRow(title: String, checked: Boolean, onChecked: (Boolean) -> Unit
     val confirm = rememberConfirmState(checked)
     // read through a State: the inset row's tap handler is installed once (pointerInput(Unit)), the confirm state follows [checked]
     val set by rememberUpdatedState<(Boolean) -> Unit> { v ->
-        if (!v && ask != null) confirm.press { onSet(false) } else { confirm.cancel(); onSet(v) }
+        if (!can) Unit
+        else if (!v && ask != null) confirm.press { onSet(false) } else { confirm.cancel(); onSet(v) }
     }
     val row: @Composable (Modifier) -> Unit = { pad ->
         Row(Modifier.fillMaxWidth().then(pad), verticalAlignment = Alignment.CenterVertically) {
@@ -113,20 +124,22 @@ fun GlassSwitchRow(title: String, checked: Boolean, onChecked: (Boolean) -> Unit
                 details()
             }
             trailing()
+            if (mark && help != null) HelpMark(help, title, explanation, focused = rowFocused, returnId = focusId)
             Spacer(Modifier.width(8.dp))
             // build 18 (A16): the glass colours — Material's defaults drew a dark-purple knob in Dark, a navy one on Your own
             // colours and a heavy outline when off (ComponentRulesTest: no Switch without colors)
-            Switch(checked = checked, onCheckedChange = null, modifier = Modifier.focusProperties { canFocus = false },
+            Switch(checked = checked, onCheckedChange = null, modifier = Modifier.focusProperties { canFocus = false }
+                .then(if (enabled) Modifier else Modifier.alpha(GREYED_SWITCH_ALPHA)),
                 colors = SwitchDefaults.colors(checkedThumbColor = g.onAccent, checkedTrackColor = g.accent,
                     checkedBorderColor = Color.Transparent, uncheckedThumbColor = g.textTertiary,
                     uncheckedTrackColor = g.textTertiary.copy(alpha = 0.18f), uncheckedBorderColor = g.textTertiary.copy(alpha = 0.35f)))
         }
     }
     if (!inset) {
-        FocusableGlass(onClick = { set(!now) }, modifier = modifier, radius = if (compact) Radii.Chip else Radii.Card,
+        FocusableGlass(onClick = { set(!now) }, modifier = modifier.focusProperties { canFocus = enabled }.helpKey(help, title, explanation), radius = if (compact) Radii.Chip else Radii.Card,
             focusRequester = focusRequester, focusId = focusId, role = FocusRole.SWITCH) { focused ->
             val tell by rememberUpdatedState(onFocus)
-            SideEffect { tell(focused) }
+            SideEffect { tell(focused); rowFocused = focused }
             row(if (compact) Modifier.padding(horizontal = 12.dp, vertical = 4.dp) else Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
         }
         return
@@ -142,12 +155,16 @@ fun GlassSwitchRow(title: String, checked: Boolean, onChecked: (Boolean) -> Unit
     }
     OfferEntry(req)                         // a page opening on this card opens here
     val tell by rememberUpdatedState(onFocus)
+    val mem = LocalFocusMemory.current
     Box(modifier.fillMaxWidth()
+        .helpKey(help, title, explanation)   // 1.5-beta3 step H0: an INSET opens its card's sheet at its section
         .focusRequester(req)
         .focusIndicator(RoundedCornerShape(Radii.Control), inset = true)
-        .onFocusChanged { FocusTruth.report(req, it.hasFocus); tell(it.isFocused); if (!it.isFocused) gate.armed = false }
+        // 1.5-beta3 step H0: the window's memory names it (a sheet opened from it gives the focus back here)
+        .onFocusChanged { FocusTruth.report(req, it.hasFocus); tell(it.isFocused); if (it.isFocused) mem?.last = req; if (!it.isFocused) gate.armed = false }
         .onKeyEvent { e -> gate.onKey(e) { set(!now) } }
         .focusRole(FocusRole.SWITCH)        // build 18 (A14): the page's button legend
+        .focusProperties { canFocus = enabled }   // b3zc W04
         .focusable()
         .pointerInput(Unit) { detectTapGestures(onTap = { set(!now) }) }) {
         row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
@@ -158,6 +175,9 @@ fun GlassSwitchRow(title: String, checked: Boolean, onChecked: (Boolean) -> Unit
 
 /** dev build 17 (WP8): what a [GlassButton] does, in its label's colour: accent · text · secondary text · danger. */
 enum class ButtonKind { PRIMARY, NORMAL, QUIET, DANGER }
+
+/** b3zc W04: a switch that needs the two screens, with one screen or on a TV (the Hub's GREYED_ALPHA). */
+internal const val GREYED_SWITCH_ALPHA = 0.38f
 
 /** Build 18 (A0): a disabled control's content (a [GlassButton] that can't act yet). */
 internal const val DISABLED_ALPHA = 0.45f
@@ -174,10 +194,12 @@ object GlassButtonDefaults {
 }
 
 private fun ButtonKind.ink(g: GlassColors) = when (this) {
-    ButtonKind.PRIMARY -> g.accent
+    // b3za (GSL-203): a set's accent made readable as words on a dark side. b3zc (U05, the owner's option b): on a Glass look the
+    // look's primary text, the accent going on the button's ring ([primaryRing]); Plain and Your own colours keep the accent
+    ButtonKind.PRIMARY -> g.primaryInk
     ButtonKind.NORMAL -> g.textPrimary
     ButtonKind.QUIET -> g.textSecondary
-    ButtonKind.DANGER -> g.danger
+    ButtonKind.DANGER -> g.dangerInk     // b3zc W08: option (b) for DANGER too (a Glass look: the text colour, red ring)
 }
 
 /**
@@ -199,7 +221,12 @@ fun GlassButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
     val act by rememberUpdatedState(onClick)
     val why by rememberUpdatedState(onDisabledClick)
     val on by rememberUpdatedState(enabled)
-    FocusableGlass(onClick = { if (on) act() else why?.invoke() }, modifier = modifier, radius = size.radius,
+    // b3zc (U05): a PRIMARY button on a Glass look wears the accent as its ring, its words in the look's text colour
+    // b3zc W08: a DANGER one wears the danger colour as its ring there (its words in the look's text colour)
+    val ring = when (kind) { ButtonKind.PRIMARY -> g.primaryRing; ButtonKind.DANGER -> g.dangerRing; else -> null }
+    val ringed = if (ring != null) modifier.border(PRIMARY_RING, ring.copy(alpha = if (enabled) 1f else DISABLED_ALPHA), RoundedCornerShape(size.radius))
+        else modifier
+    FocusableGlass(onClick = { if (on) act() else why?.invoke() }, modifier = ringed, radius = size.radius,
         focusRequester = focusRequester, focusId = focusId, contentAlignment = Alignment.Center) {
         Row(Modifier.padding(horizontal = size.padH, vertical = size.padV).alpha(if (enabled) 1f else DISABLED_ALPHA),
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
@@ -215,14 +242,18 @@ fun GlassButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
 /** A number changed by steps: [label], then − [value] + ([dec] / [inc] keep it in range). b18h: moved here from
  *  RemapScreen (Game controls' speeds, the gyro, macro timings), unchanged, for Keyboard's Pointer speed too. */
 @Composable
-fun Stepper(label: String, value: String, dec: () -> Unit, inc: () -> Unit) {
+fun Stepper(label: String, value: String, dec: () -> Unit, inc: () -> Unit) = Stepper(label, value, dec, true, true, inc)
+
+/** D-14: a [Stepper] whose − / + are dimmed at their ends ([canDec] / [canInc] false: a press does nothing there). */
+@Composable
+fun Stepper(label: String, value: String, dec: () -> Unit, canDec: Boolean, canInc: Boolean, inc: () -> Unit) {
     val g = LocalGlass.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, color = g.textPrimary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-        GlassButton("−", dec, Modifier.width(46.dp), size = ButtonSize.COMPACT)
+        GlassButton("−", dec, Modifier.width(46.dp), size = ButtonSize.COMPACT, enabled = canDec)
         Text(value, color = g.accent, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.width(54.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        GlassButton("+", inc, Modifier.width(46.dp), size = ButtonSize.COMPACT)
+        GlassButton("+", inc, Modifier.width(46.dp), size = ButtonSize.COMPACT, enabled = canInc)
     }
 }
 
@@ -243,7 +274,7 @@ class ConfirmState internal constructor() {
  *  and when its target changes — [keys] = what the confirmation is for (the selected step, a row's item): a row drawn in
  *  a plain loop takes the next item's place when one is deleted, and must not hand it a pending "Press again". */
 @Composable
-fun rememberConfirmState(vararg keys: Any?, windowMs: Long = 3000): ConfirmState {
+fun rememberConfirmState(vararg keys: Any?, windowMs: Long = CONFIRM_WINDOW_MS): ConfirmState {
     val s = remember(*keys) { ConfirmState() }
     LaunchedEffect(s, s.asked) { if (s.asked) { kotlinx.coroutines.delay(windowMs); s.cancel() } }
     DisposableEffect(s) { onDispose { s.cancel() } }
@@ -251,7 +282,7 @@ fun rememberConfirmState(vararg keys: Any?, windowMs: Long = 3000): ConfirmState
 }
 
 /**
- * dev build 17 (WP8): anything that deletes what the user made — two presses: the first shows [confirmText] for 3 s, the
+ * dev build 17 (WP8): anything that deletes what the user made — two presses: the first shows [confirmText] for 5 s, the
  * second acts. Always the danger colour. [state] hoisted when a key asks too (Game controls' Y); [enabled] false = a press
  * does nothing (nothing to delete). Replaces RemapScreen's ConfirmPill and every page's own confirm flag.
  */
@@ -285,9 +316,19 @@ fun KeyHint(text: String, wide: Boolean = false) {
     }
 }
 
-/** dev build 17 (WP8): the hand's button for that menu job (B = Back: ○ on a DualSense, B on the Thor…). */
+/** dev build 17 (WP8): the hand's button for that menu job (B = Back: ○ on a DualSense, B on the Thor…). b3za (Z4): a face
+ *  button is drawn as every face badge ([ButtonGlyph]: Button colours, the owner's yellow B under Thor rainbow), as T44 did for
+ *  the help badge; it stayed the accent blue on the Back pill. Other buttons (L1, R1…) keep the accent dot. */
 @Composable
-fun KeyHint(job: ThorButton) = KeyHint(app.wayfinder.Say.menu(job))
+fun KeyHint(job: ThorButton) {
+    if (KeyHintRules.faceBadge(job)) ButtonGlyph(app.wayfinder.ButtonNames.menuPos(job), 22.dp, look = app.wayfinder.ButtonNames.handLook)
+    else KeyHint(app.wayfinder.Say.menu(job))
+}
+
+/** b3za: [KeyHint]'s face badge for a menu job: A, B, X and Y. */
+internal object KeyHintRules {
+    fun faceBadge(job: ThorButton): Boolean = job == ThorButton.A || job == ThorButton.B || job == ThorButton.X || job == ThorButton.Y
+}
 
 // ── headers ───────────────────────────────────────────────────────────────────
 
@@ -302,7 +343,7 @@ fun BackPill(onClick: () -> Unit, modifier: Modifier = Modifier, label: String? 
     val g = LocalGlass.current
     CompositionLocalProvider(LocalEntryFocus provides null) {
         FocusableGlass(onClick = onClick, radius = Radii.Row, focusRequester = focusRequester,
-            modifier = modifier.then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier)) {
+            modifier = modifier.then(if (contentDescription != null) Modifier.semantics { this.contentDescription = tr(contentDescription) } else Modifier)) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = g.accent, modifier = Modifier.size(20.dp))
@@ -372,6 +413,10 @@ private fun Modifier.gapBefore(gap: Dp): Modifier = layout { m, c ->
     layout(p.width + lead, p.height) { p.place(lead, 0) }
 }
 
+/** b3za (Z5-S5): a panel drawn as a read-only preview (Game controls' side slot): its header shows no Close or B badge, so the
+ *  page's own "Back to Games (B)" is the only B in sight. */
+val LocalHeaderPreview = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 /**
  * dev build 17 (WP8): a popup's or sheet's header — Close / Back on the LEFT (with the hand's Back button), the title
  * (titleMedium semibold: popups must fit the bottom screen), what's on the right ([trailing]: Reset, Save), and an optional
@@ -386,19 +431,179 @@ fun ModalHeader(title: String, onClose: () -> Unit, modifier: Modifier = Modifie
                 status: String? = null, fillTitle: Boolean = true, leading: (@Composable () -> Unit)? = null,
                 trailing: @Composable RowScope.() -> Unit = {}) {
     val g = LocalGlass.current
+    val titleStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+    val closeVisible = closeVisible && !LocalHeaderPreview.current   // b3za (Z5-S5)
+    // b3zd W11: the line its buttons ask for under the header ([LocalHeaderNote])
+    val noteLine = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalHeaderNote provides noteLine) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // [fillTitle] false (no status): [trailing] takes the room (a search field), as before
+        if (status == null && !fillTitle) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (closeVisible) BackPill(onClose, label = closeLabel, focusRequester = closeFocus)
             leading?.invoke()
-            val titleStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-            if (status == null && fillTitle) GlyphText(title, Modifier.weight(1f), color = g.textPrimary, style = titleStyle,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            else GlyphText(title, color = g.textPrimary, style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (status != null) GlyphText(status, Modifier.weight(1f), color = g.accent,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            GlyphText(title, color = g.textPrimary, style = titleStyle, maxLines = HEADER_TITLE_LINES, overflow = TextOverflow.Ellipsis)
             trailing()
         }
+        // b3y (T10, R2 F2): the title takes 2 lines before it is cut (beside Reset and its Y badge it read "Start b…"). b3z (T10
+        // on b3y): and when even 2 lines beside Close and Reset would cut it ("R1 / becom… / Now: R…" on the top screen's side
+        // panel), the title and its status go on a line of their own under them, the header's whole width
+        // b3zb (T10): a host that asks for it (Game controls' side panel) has the title on its own
+        // line first, its status, Close, the "?" and Reset on the line under it: the title is never cut beside them
+        else if (LocalHeaderStyle.current.titleFirst) TitleFirstRow(title, status, titleStyle, closeVisible, onClose, closeLabel, closeFocus, leading, trailing)
+        else HeaderTitleRow(title, status, titleStyle, closeVisible, onClose, closeLabel, closeFocus, leading, trailing)
+        // b3zd W11: on a line of its own under the buttons, at their end (beside Reset it pushed Reset out of its line)
+        noteLine.value?.let { GlyphText(it, Modifier.fillMaxWidth(), color = g.accent,
+            style = MaterialTheme.typography.labelMedium.copy(textAlign = androidx.compose.ui.text.style.TextAlign.End),
+            maxLines = 2, overflow = TextOverflow.Ellipsis) }
         if (subtitle != null) GlyphText(subtitle, color = g.textTertiary, style = MaterialTheme.typography.bodyMedium)
+    }
+    }
+}
+
+/** b3zd W11: a line a [ModalHeader]'s buttons ask for under the header, the whole width (null: none). A tap on a panel's Reset
+ *  says "Hold the button to reset A" there for 2.5 s; beside Reset it pushed Reset itself out of its line. */
+val LocalHeaderNote = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<String?>?> { null }
+
+/** b3z (T10): [ModalHeader]'s row: Close (and [leading]), the title (with its [status], [TitleAndStatus]) taking the room
+ *  left, [trailing] at the end, 10 dp apart as the Row was. When the title would not be whole there ([headerTitleWhole]:
+ *  within its lines, no word cut) or the status is wider than that room ([headerTitleBelow]), the buttons keep their line and
+ *  the title goes under them. Measured as drawn: the app's language ([tr]), the look's text style, the font scale. */
+@Composable
+private fun HeaderTitleRow(title: String, status: String?, titleStyle: androidx.compose.ui.text.TextStyle, closeVisible: Boolean,
+                           onClose: () -> Unit, closeLabel: String, closeFocus: FocusRequester?, leading: (@Composable () -> Unit)?,
+                           trailing: @Composable RowScope.() -> Unit) {
+    val g = LocalGlass.current
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val statusStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+    androidx.compose.ui.layout.Layout({
+        if (closeVisible) BackPill(onClose, label = closeLabel, focusRequester = closeFocus)
+        leading?.invoke()
+        Row(Modifier.layoutId(HEADER_TRAIL), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) { HeaderHelp(); trailing() }
+        Box(Modifier.layoutId(HEADER_TITLE)) {
+            if (status == null) GlyphText(title, color = g.textPrimary, style = titleStyle, maxLines = HEADER_TITLE_LINES, overflow = TextOverflow.Ellipsis)
+            // 1.5-beta3 step M (Game controls polish): the status beside the title when both fit, else on its own line under it
+            // (beside Close and Put back, "A becomes  Now: as usual" read "Now: as …")
+            else TitleAndStatus(title, status, titleStyle, Modifier)
+        }
+    }) { ms, c ->
+        val gap = 10.dp.roundToPx()
+        val loose = c.copy(minWidth = 0, minHeight = 0)
+        val bounded = c.hasBoundedWidth
+        val leads = ms.filter { it.layoutId == null }
+        val trailM = ms.first { it.layoutId == HEADER_TRAIL }
+        val titleM = ms.first { it.layoutId == HEADER_TITLE }
+        // Close and leading first, then trailing (the Row's order: what has no weight), the title gets what is left
+        var used = 0
+        val leadP = leads.map { m ->
+            val p = m.measure(loose.copy(maxWidth = if (bounded) (c.maxWidth - used).coerceAtLeast(0) else loose.maxWidth))
+            used += p.width + gap
+            p
+        }
+        val leadW = if (leadP.isEmpty()) 0 else used                      // with the gap before the title
+        val trail = trailM.measure(loose.copy(maxWidth = if (bounded) (c.maxWidth - leadW).coerceAtLeast(0) else loose.maxWidth))
+        val trailW = if (trail.width > 0) trail.width + gap else 0
+        val room = if (bounded) c.maxWidth - leadW - trailW else Int.MAX_VALUE
+        val below = bounded && run {
+            if (room <= 0) return@run true
+            // the title and the status in the language they are drawn in
+            val r = measurer.measure(tr(title), titleStyle, overflow = TextOverflow.Clip,
+                maxLines = HEADER_TITLE_LINES, constraints = androidx.compose.ui.unit.Constraints(maxWidth = room))
+            val whole = headerTitleWhole(r.layoutInput.text.text, r.hasVisualOverflow, (0 until r.lineCount).map { r.getLineEnd(it) })
+            val statusPx = status?.let { measurer.measure(tr(it), statusStyle, maxLines = 1, softWrap = false).size.width } ?: 0
+            headerTitleBelow(whole, statusPx, room)
+        }
+        if (!below) {
+            val t = titleM.measure(loose.copy(minWidth = if (bounded) room else 0, maxWidth = if (bounded) room else loose.maxWidth))
+            val width = if (bounded) c.maxWidth else leadW + t.width + trailW
+            val h = maxOf(t.height, trail.height, leadP.maxOfOrNull { it.height } ?: 0)
+            layout(width, h) {
+                var x = 0
+                leadP.forEach { p -> p.place(x, (h - p.height) / 2); x += p.width + gap }
+                t.place(leadW, (h - t.height) / 2)
+                trail.place(width - trail.width, (h - trail.height) / 2)
+            }
+        } else {
+            val t = titleM.measure(loose.copy(maxWidth = c.maxWidth))
+            val top = maxOf(trail.height, leadP.maxOfOrNull { it.height } ?: 0)
+            val under = HEADER_BELOW_GAP_DP.dp.roundToPx()
+            layout(c.maxWidth, top + under + t.height) {
+                var x = 0
+                leadP.forEach { p -> p.place(x, (top - p.height) / 2); x += p.width + gap }
+                trail.place(c.maxWidth - trail.width, (top - trail.height) / 2)
+                t.place(0, top + under)
+            }
+        }
+    }
+}
+
+/** b3z (T10): [HeaderTitleRow]'s parts. */
+private const val HEADER_TRAIL = "header:trail"
+private const val HEADER_TITLE = "header:title"
+
+/** 1.5-beta3 b3zb: what a panel host asks of the [ModalHeader]s drawn in it (Game controls'
+ *  side panel and the bottom screen's panel beside the mini drawing): [titleFirst] = the title on a line of its own, Close,
+ *  the status and the buttons under it ([TitleFirstRow], T10); [help] = the "?" of that sheet before the header's buttons
+ *  (touch opens it; the help button opens it from anywhere in the panel). Elsewhere: neither. */
+data class HeaderStyle(val titleFirst: Boolean = false, val help: String? = null)
+
+val LocalHeaderStyle = androidx.compose.runtime.compositionLocalOf { HeaderStyle() }
+
+/** The host's "?" in a header's buttons ([HeaderStyle.help]; nothing without a sheet). */
+@Composable
+private fun HeaderHelp() {
+    val id = LocalHeaderStyle.current.help ?: return
+    HelpMark(id, null, null, focused = false)
+}
+
+/** b3zb (T10): [ModalHeader] with [HeaderStyle.titleFirst]. b3zc W02: line 1 = [leading] and the title with its status
+ *  ([TitleAndStatus]: beside it when it fits whole, else under it); line 2 = Close, then the "?" and [trailing] at the end.
+ *  The status never shares Reset's line (it was squeezed to a dot there), and [leading] (the gyro icon) leaves the
+ *  buttons' line (Reset's badge was cut at the panel's edge). */
+@Composable
+private fun TitleFirstRow(title: String, status: String?, titleStyle: androidx.compose.ui.text.TextStyle, closeVisible: Boolean,
+                          onClose: () -> Unit, closeLabel: String, closeFocus: FocusRequester?, leading: (@Composable () -> Unit)?,
+                          trailing: @Composable RowScope.() -> Unit) {
+    val g = LocalGlass.current
+    Column(verticalArrangement = Arrangement.spacedBy(HEADER_BELOW_GAP_DP.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            leading?.invoke()
+            if (status != null) TitleAndStatus(title, status, titleStyle, Modifier.weight(1f))
+            else GlyphText(title, Modifier.weight(1f), color = g.textPrimary, style = titleStyle, maxLines = HEADER_TITLE_LINES, overflow = TextOverflow.Ellipsis)
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (closeVisible) BackPill(onClose, label = closeLabel, focusRequester = closeFocus)
+            Spacer(Modifier.weight(1f))
+            HeaderHelp()
+            trailing()
+        }
+    }
+}
+
+/** Step M (polish): [ModalHeader]'s title and its status ("Now: …", in the accent): side by side, 10 dp apart, when the
+ *  status fits whole beside the title; else the status on a line of its own under it ([headerStatusBelow]). The title keeps
+ *  its own width either way (one line, "…" only when it alone is wider than the room). */
+@Composable
+private fun TitleAndStatus(title: String, status: String, titleStyle: androidx.compose.ui.text.TextStyle, modifier: Modifier) {
+    val g = LocalGlass.current
+    androidx.compose.ui.layout.Layout({
+        GlyphText(title, color = g.textPrimary, style = titleStyle, maxLines = HEADER_TITLE_LINES, overflow = TextOverflow.Ellipsis)
+        GlyphText(status, color = g.accent, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }, modifier) { ms, c ->
+        val loose = c.copy(minWidth = 0, minHeight = 0)
+        val gap = HEADER_STATUS_GAP_DP.dp.roundToPx()
+        val t = ms[0].measure(loose)
+        val need = ms[1].maxIntrinsicWidth(androidx.compose.ui.unit.Constraints.Infinity)
+        val room = if (c.hasBoundedWidth) c.maxWidth else t.width + gap + need
+        if (!headerStatusBelow(t.width, gap, need, room)) {
+            val s = ms[1].measure(loose.copy(maxWidth = (room - t.width - gap).coerceAtLeast(0)))
+            val h = maxOf(t.height, s.height)
+            layout(room, h) { t.place(0, (h - t.height) / 2); s.place(t.width + gap, (h - s.height) / 2) }
+        } else {
+            val s = ms[1].measure(loose)
+            layout(room, t.height + s.height) { t.place(0, 0); s.place(0, t.height) }
+        }
     }
 }
 
@@ -448,11 +653,13 @@ fun GlassNotice(text: String, kind: NoticeKind = NoticeKind.WARN, modifier: Modi
 
 /** dev build 17 (WP8): an empty list says so in one place, one way (+ an optional way out). */
 @Composable
-fun EmptyState(text: String, modifier: Modifier = Modifier, action: String? = null, onAction: (() -> Unit)? = null) {
+/** b3za (App pairs): [actionFocus], its action's focus (a page that empties itself gives the focus to it). */
+fun EmptyState(text: String, modifier: Modifier = Modifier, action: String? = null, onAction: (() -> Unit)? = null,
+               actionFocus: FocusRequester? = null) {
     val g = LocalGlass.current
     Column(modifier.padding(horizontal = 8.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         GlyphText(text, color = g.textSecondary, style = MaterialTheme.typography.bodyMedium)
-        if (action != null && onAction != null) GlassButton(action, onAction, kind = ButtonKind.PRIMARY, size = ButtonSize.COMPACT)
+        if (action != null && onAction != null) GlassButton(action, onAction, kind = ButtonKind.PRIMARY, size = ButtonSize.COMPACT, focusRequester = actionFocus)
     }
 }
 

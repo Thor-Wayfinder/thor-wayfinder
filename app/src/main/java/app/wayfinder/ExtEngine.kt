@@ -141,7 +141,8 @@ object ExtEngine {
         if (shiftHeldBy.remove(src) && shiftHintFor == src) h.removeCallbacks(shiftHint)
         hideShiftList(src)
         shiftActive.keys.removeAll { it ushr 8 == src }
-        for (side in 0..1) { stickPos.remove(src * 2 + side); stickKeys.remove(src * 2 + side); scrollAcc.remove(src * 2 + side); scrolling.remove(src * 2 + side) }
+        for (side in 0..1) { stickPos.remove(src * 2 + side); stickKeys.remove(src * 2 + side); scrollAcc.remove(src * 2 + side); scrolling.remove(src * 2 + side)
+            flicks.remove(src * 2 + side); stickBtns.remove(src * 2 + side) }
         if (padDown.keys.any { srcOf(it) == src }) {
             if (src == 0) InputMonitor.send("G p 0 0") else padSink(src, 0, 0)
             padDown.keys.removeAll { srcOf(it) == src }
@@ -201,6 +202,7 @@ object ExtEngine {
             is RemapTarget.Keys -> if (t.inOrder) { if (down) type(t.codes, src) }
                 else (if (down) t.codes else t.codes.reversed()).forEach { key(it, down, src) }
             is RemapTarget.Mouse -> mouse(t.b, down, src)
+            is RemapTarget.Touch -> TouchTaps.finger(t.x, t.y, down, display())          // 1.5-beta3 (GitHub D#116)
             is RemapTarget.Action -> if (down) main.post { perform(t.a, src) }
             is RemapTarget.Macro -> if (!t.armed) {}                       // imported, not turned on yet
                 else if (down) play(who, t) else plays[who]?.held = false
@@ -348,6 +350,8 @@ object ExtEngine {
     // ── 1.3: a stick that is Wayfinder's — mouse, wheel or 4 keys. wfpad sends its shaped position
     // ("T" lines, −1000..1000, a deadzone of at least 10 % already applied: at rest it's exactly 0) ──
     private const val TICK_MS = 10L
+    /** 1.5-beta3 (GitHub D#133): a stick direction's holder id (chords 0x1000, shift jobs 0x2000): + side * 4 + direction. */
+    private const val STICK_DIR_ID = 0x3000
     // per (source, side): key = source * 2 + side
     private val stickPos = HashMap<Int, FloatArray>()
     private val stickKeys = HashMap<Int, HashSet<Int>>()
@@ -382,21 +386,24 @@ object ExtEngine {
         val k = src * 2 + side
         pos(k)[0] = x.coerceIn(-1f, 1f); pos(k)[1] = y.coerceIn(-1f, 1f)
         val j = job(side, src)
-        if (j.use == StickUse.KEYS || keysOf(k).isNotEmpty()) stickKeysUpdate(k, j)
+        if (j.use == StickUse.KEYS || keysOf(k).isNotEmpty() || stickBtns[k]?.isNotEmpty() == true) stickKeysUpdate(k, j)
+        if (j.use == StickUse.FLICK || flicks[k] != null) flickUpdate(k, j)                // 1.5-beta3 (GitHub D#117)
         if (!ticking && (x != 0f || y != 0f) && (j.use == StickUse.MOUSE || j.use == StickUse.SCROLL)) {
             ticking = true; h.postDelayed(tick, TOK, TICK_MS)
         }
     }
 
     /** 4 keys: a direction presses its key past 50 %, lets go below 35 % (no flicker at the edge);
-     *  diagonals press two. Arrow keys, or W A S D. */
+     *  diagonals press two. Arrow keys, or W A S D. 1.5-beta3 (GitHub D#133): or four controller buttons ([StickJob.buttons]),
+     *  pressed on the source's own pad as any remapped button is ([pad], one holder id per stick direction). */
     private fun stickKeysUpdate(k: Int, j: StickJob) {
+        stickButtonsUpdate(k, j)
         val (x, y) = pos(k)[0] to pos(k)[1]
         val held0 = keysOf(k)
         val codes = if (j.wasd) intArrayOf(android.view.KeyEvent.KEYCODE_W, android.view.KeyEvent.KEYCODE_S, android.view.KeyEvent.KEYCODE_A, android.view.KeyEvent.KEYCODE_D)
             else intArrayOf(android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN, android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
         val amount = floatArrayOf(-y, y, -x, x)
-        val keysJob = j.use == StickUse.KEYS
+        val keysJob = j.use == StickUse.KEYS && j.buttons == null
         for (i in 0..3) {
             val c = codes[i]; val held = c in held0
             val on = keysJob && if (held) amount[i] > .35f else amount[i] > .5f
@@ -405,6 +412,37 @@ object ExtEngine {
         // the job changed from 4 keys (or W A S D ↔ arrows): whatever it still holds goes
         for (c in held0.toList()) if (c !in codes || !keysJob) { key(c, false, k / 2); held0.remove(c) }
     }
+
+    /** 1.5-beta3 (GitHub D#133): the directions that press a button now, per stick ([k]): index 0 up · 1 down · 2 left ·
+     *  3 right → the button pressed (kept, so a job changed mid-press lets go of what it pressed). */
+    private val stickBtns = HashMap<Int, HashMap<Int, ThorButton>>()
+    private fun stickButtonsUpdate(k: Int, j: StickJob) {
+        val (x, y) = pos(k)[0] to pos(k)[1]
+        val held = stickBtns.getOrPut(k) { HashMap() }
+        val bs = j.buttons.takeIf { j.use == StickUse.KEYS }
+        val amount = floatArrayOf(-y, y, -x, x)
+        for (i in 0..3) {
+            val was = held[i]
+            val want = bs?.getOrNull(i)?.takeIf { if (was != null) amount[i] > .35f else amount[i] > .5f }
+            if (was != null && was != want) { pad(was, false, whoOf(k / 2, STICK_DIR_ID + (k % 2) * 4 + i)); held.remove(i) }
+            if (want != null && was != want) { pad(want, true, whoOf(k / 2, STICK_DIR_ID + (k % 2) * 4 + i)); held[i] = want }
+        }
+    }
+
+    /** 1.5-beta3 (GitHub D#117): flick stick. Pushed past [FlickStick.ON] the view turns to where the stick points (forward =
+     *  up), in [FlickStick.FLICK_MS]; while held out there, turning the stick turns the view by the same angle at once; back
+     *  under [FlickStick.OFF] it stops. Mouse travel through the virtual mouse ("M dx 0"), [StickJob.turn] px a full turn. */
+    private val flicks = HashMap<Int, FlickStick.State>()
+    private fun flickUpdate(k: Int, j: StickJob) {
+        val (x, y) = pos(k)[0] to pos(k)[1]
+        val st = flicks.getOrPut(k) { FlickStick.State() }
+        val px = FlickStick.step(st, x, y, if (j.use == StickUse.FLICK) j.turn else 0, android.os.SystemClock.uptimeMillis())
+        if (px != 0) InputMonitor.send("M $px 0")
+        if (st.flickLeft != 0) { h.removeCallbacksAndMessages(flickTok(k)); h.postDelayed({ flickUpdate(k, job(k % 2, k / 2)) }, flickTok(k), TICK_MS) }
+        if (j.use != StickUse.FLICK && st.idle) flicks.remove(k)
+    }
+    private val flickToks = HashMap<Int, Any>()
+    private fun flickTok(k: Int) = flickToks.getOrPut(k) { Any() }
 
     private val tick: Runnable = object : Runnable {
         override fun run() {
@@ -458,7 +496,9 @@ object ExtEngine {
         for (t in toks.values) h.removeCallbacksAndMessages(t)
         keyBy.clear(); mouseBy.clear()
         ticking = false; mouseAcc.fill(0f)
-        stickPos.clear(); stickKeys.clear(); scrollAcc.clear(); scrolling.clear()
+        stickPos.clear(); stickKeys.clear(); stickBtns.clear(); flicks.clear(); scrollAcc.clear(); scrolling.clear()
+        flickToks.values.forEach { h.removeCallbacksAndMessages(it) }
+        TouchTaps.reset()                                    // 1.5-beta3 (D#116): a held touch lifts
         shiftHeldBy.clear(); shiftActive.clear(); h.removeCallbacks(shiftHint)
         shiftListsUp.toList().forEach { hideShiftList(it) }
         srcs.forEach { (k, s) -> if (s.turbo != null) turboSaid(s.active, k ushr 8, false) }           // b18o: every turbo ends

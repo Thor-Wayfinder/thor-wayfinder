@@ -16,10 +16,20 @@ object VirtualInput {
     /** The game's screen (the other one from the deck). */
     @Volatile var targetDisplay: Int = android.view.Display.DEFAULT_DISPLAY
 
-    fun key(code: Int, down: Boolean, meta: Int = 0) =
-        InputMonitor.send("K $code ${if (down) 1 else 0} $meta $targetDisplay")
+    /** A key of the deck. 1.5-beta3 (KBD-147): from Wayfinder Keys, the deck's keyboard device, when the helper can
+     *  ([KeysDevice.viaDevice]), else injected. [onDevice] false: always injected (typed text and pastes: a burst of keys
+     *  must keep its order, and two ways could swap two keys). */
+    fun key(code: Int, down: Boolean, meta: Int = 0, onDevice: Boolean = true) =
+        InputMonitor.send(keyLine(code, down, meta, targetDisplay, onDevice))
 
-    fun tap(code: Int, meta: Int = 0) { key(code, true, meta); key(code, false, meta) }
+    /** The helper's command for one key ([app.wayfinder.RootInjector] "K"). */
+    internal fun keyLine(code: Int, down: Boolean, meta: Int, display: Int, onDevice: Boolean): String =
+        "K $code ${if (down) 1 else 0} $meta $display" + if (onDevice) " 1" else ""
+
+    /** Keyboard & mouse opened: the helper makes Wayfinder Keys now if it isn't there yet, so its first key can use it. */
+    fun keysReady() = InputMonitor.send("KS")
+
+    fun tap(code: Int, meta: Int = 0) { key(code, true, meta, onDevice = false); key(code, false, meta, onDevice = false) }
 
     /** Type [text] as key presses (whatever the virtual keyboard map can express). */
     fun type(text: String) {
@@ -28,7 +38,7 @@ object VirtualInput {
         val map = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
         for (c in text) {
             val events = map.getEvents(charArrayOf(c)) ?: continue
-            for (e in events) key(e.keyCode, e.action == KeyEvent.ACTION_DOWN, e.metaState)
+            for (e in events) key(e.keyCode, e.action == KeyEvent.ACTION_DOWN, e.metaState, onDevice = false)
         }
     }
 
@@ -43,9 +53,9 @@ object VirtualInput {
         val ok = runCatching { cm.setPrimaryClip(android.content.ClipData.newPlainText("Wayfinder", text)) }.isSuccess
         if (!ok) { type(text); return }
         val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
-        key(KeyEvent.KEYCODE_CTRL_LEFT, true, ctrl)
+        key(KeyEvent.KEYCODE_CTRL_LEFT, true, ctrl, onDevice = false)
         tap(KeyEvent.KEYCODE_V, ctrl)
-        key(KeyEvent.KEYCODE_CTRL_LEFT, false, 0)
+        key(KeyEvent.KEYCODE_CTRL_LEFT, false, 0, onDevice = false)
         // the user's own clip back once the paste went through
         if (before != null) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             runCatching { cm.setPrimaryClip(before) }
@@ -70,7 +80,7 @@ object VirtualInput {
      * `dual_screen_brightness_level`, which is AYN's "both screens" slider.)
      */
     fun brightness(ctx: Context, top: Boolean, dir: Int) = Thread {
-        val d = if (top) 0 else app.wayfinder.ForegroundAppService.availableDisplayIds.firstOrNull { it != 0 } ?: return@Thread
+        val d = if (top) 0 else app.wayfinder.ForegroundAppService.bottomDisplayId ?: return@Thread   // D-18: never a TV
         val cur = app.wayfinder.ScreenLevels.get(ctx, d) ?: return@Thread
         app.wayfinder.ScreenLevels.set(ctx, d, app.wayfinder.ScreenLevels.step(cur, dir))
     }.apply { isDaemon = true }.start()

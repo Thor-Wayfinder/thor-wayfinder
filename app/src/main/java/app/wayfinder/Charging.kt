@@ -47,12 +47,12 @@ object Charging {
 
     /** The 80 % card's line, for what's happening now. */
     fun limitLine(n: Now): String = when {
-        !n.limit -> "Off — charges to 100 %"
-        !n.plugged -> "On — charging stops at 80 %: the battery wears out more slowly"
-        n.direct -> "On — the charger runs the Thor now (Direct power), the battery rests"
-        (n.level ?: 0) > 80 -> "On — ${n.level} % now: it won't charge more, and stays there until you use it"
-        (n.level ?: 0) >= 80 -> "On — not charging: held at 80 %"
-        else -> "On — charging, it stops at 80 % (${n.level ?: "—"} % now)"
+        !n.limit -> "Off: charges to 100 %"
+        !n.plugged -> "On: charging stops at 80 %, so the battery wears out more slowly"
+        n.direct -> "On: the charger runs the Thor now (Direct power), the battery rests"
+        (n.level ?: 0) > 80 -> "On: ${n.level} % now. It won't charge more, and stays there until you use it"
+        (n.level ?: 0) >= 80 -> "On: not charging, held at 80 %"
+        else -> "On: charging, it stops at 80 %" + (n.level?.let { " ($it % now)" } ?: "")
     }
 
     /** 1.5-beta2 (big test t1): the Battery page's line beside the watts while plugged in. It says "on the charger" once:
@@ -61,9 +61,9 @@ object Charging {
         "the Thor draws now, on the charger" + (if (n.direct) " · the battery rests" else n.phrase?.let { " · $it" } ?: "")
 
     fun directLine(n: Now): String = when {
-        !n.direct -> "Off — plugged in, the battery charges"
-        n.plugged -> "On — the charger runs the Thor now; the battery rests at ${n.level ?: "—"} %"
-        else -> "On — plugged in, the Thor runs from the charger and the battery rests: cooler, kinder to it in long sessions"
+        !n.direct -> "Off: plugged in, the battery charges"
+        n.plugged -> "On: the charger runs the Thor now; the battery rests" + (n.level?.let { " at $it %" } ?: "")
+        else -> "On: plugged in, the Thor runs from the charger and the battery rests"
     }
 
     /** Turn one on / off: AYN's setting (its settings app applies it), then its node checked — and written here if

@@ -39,6 +39,34 @@ class EntryFocus internal constructor() {
     internal val reports = HashSet<String>()
     internal val focused = HashSet<String>()
     internal fun landed(id: String) = id !in reports || id in focused
+
+    /** dfix4 review: the controls that share one key ([focusIdFirst]: a help sheet's, [HelpFocus]), in the order they came.
+     *  The first holds the key; when it leaves the page, the next one takes it. */
+    internal val sharers = HashMap<String, ArrayList<FocusRequester>>()
+
+    /** b3z review (T03): the stable id [r] is registered under on this page (a shared help key is not one), none = null. */
+    internal fun idOf(r: FocusRequester?): String? =
+        if (r == null) null else ids.entries.firstOrNull { it.value === r && !it.key.startsWith(HelpFocus.PREFIX) }?.key
+
+    /** [r] shares [id]: it holds it only when no control holds it yet (the first of a page's rows keeps it). */
+    internal fun share(id: String, r: FocusRequester) {
+        val list = sharers.getOrPut(id) { ArrayList() }
+        if (r !in list) list += r
+        if (id !in ids) { ids[id] = r; reports += id }
+    }
+
+    /** [r] leaves [id]: if it held it, the next control that shares it takes it (none: the key goes). */
+    internal fun unshare(id: String, r: FocusRequester) {
+        val list = sharers[id] ?: return
+        list.remove(r)
+        if (list.isEmpty()) sharers.remove(id)
+        if (ids[id] !== r) return
+        focused.remove(id)
+        val next = list.firstOrNull()
+        if (next == null) { ids.remove(id); reports.remove(id); return }
+        ids[id] = next
+        if (FocusTruth.of(next) == true) focused += id
+    }
 }
 
 val LocalEntryFocus = compositionLocalOf<EntryFocus?> { null }
@@ -52,7 +80,7 @@ internal val LocalInSheet = staticCompositionLocalOf { false }
  *  it takes it and focuses nothing (Compose 1.6). A target that says whether it holds the focus ([FocusTruth]) is believed;
  *  one that doesn't is trusted, as before. Device pass (GC: P1-3, P2-1): an explicit request — the arrival rules on its way
  *  stand aside ([arrivalTo]), so it lands where it was sent on its first try (not one frame on the drawing first). */
-private fun tryFocus(r: FocusRequester): Boolean {
+internal fun tryFocus(r: FocusRequester): Boolean {
     FocusTruth.explicit++
     val asked = try { runCatching { r.requestFocus() }.isSuccess } finally { FocusTruth.explicit-- }
     return asked && FocusTruth.of(r) != false
@@ -176,6 +204,22 @@ fun Modifier.focusId(id: String): Modifier = composed {
     focusRequester(r).onFocusChanged {
         FocusTruth.report(r, it.hasFocus)
         if (it.hasFocus) entry?.focused?.add(id) else entry?.focused?.remove(id)
+    }
+}
+
+/** dfix4 review: [focusId] for a key several controls of a page share (a help sheet's key, [HelpFocus]: every row of "Other
+ *  apps on this Thor" carries its section's sheet). The first one composed holds it, not the last ([EntryFocus.share]); when
+ *  it leaves, the next takes it. Only the holder says whether the key has the focus. */
+fun Modifier.focusIdFirst(id: String): Modifier = composed {
+    val entry = LocalEntryFocus.current
+    val r = remember { FocusRequester() }
+    DisposableEffect(entry, id) {
+        entry?.share(id, r)
+        onDispose { entry?.unshare(id, r) }
+    }
+    focusRequester(r).onFocusChanged {
+        FocusTruth.report(r, it.hasFocus)
+        if (entry != null && entry.ids[id] === r) { if (it.hasFocus) entry.focused.add(id) else entry.focused.remove(id) }
     }
 }
 

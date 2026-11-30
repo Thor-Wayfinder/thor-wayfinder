@@ -1873,6 +1873,36 @@ int main(void) {
               "(bad %d, %d holds said), none left held once the controller went (%d)", bad, said1, left);
     }
 
+    // 1.5-beta3 D-10: a controller's reader runs the same engine (fx/wfmap.h): a combo's game-button modifier (L1) holds back
+    // R2 (key and pull) and a flicked stick there too, echoed as "J" lines; L1 and the rest reach the game
+    {   fresh(); hx_add_source_bus(0, 3, 0x054c, 0x0ce6, 0, 0); hx_apply_map();
+        uint8_t ds[64]; memset(ds, 0, sizeof ds); ds[0] = 0x01; ds[1] = ds[2] = ds[3] = ds[4] = 128; ds[8] = 0x08; hx_report(0, ds, 64);
+        CHECK(hx_profile("cm0x136=10") == 0, "D10 profile: L1's combos take R2 and the right stick");
+        nlines = 0; ds[9] = 0x01; hx_report(0, ds, 64);
+        CHECK(KEY[0x136] && said("J 3 2 ") && said("J 3 5 ") && !said("J 1 "), "D10 L1 held: the game's; the right stick said where it is");
+        nlines = 0; ds[9] = 0x09; ds[6] = 200; hx_report(0, ds, 64);
+        CHECK(KEY[0x136] && !KEY[0x139] && ABSV[WF_GAS] == 0 && said("J 1 313 1") && said("J 3 9 "),
+              "D10 R2 under L1: key and pull echoed, nothing for the game (%d)", ABSV[WF_GAS]);
+        nlines = 0; ds[3] = 255; hx_report(0, ds, 64);
+        CHECK(said("J 3 2 ") && ABSV[WF_RX] == 0, "D10 a right-stick flick under L1: echoed, centred for the game (%d)", ABSV[WF_RX]);
+        nlines = 0; ds[3] = 128; ds[9] = 0x08; hx_report(0, ds, 64);
+        CHECK(!KEY[0x136] && !KEY[0x139] && ABSV[WF_GAS] == 0, "D10 L1 let go first: R2 still held back (consumed)");
+        nlines = 0; ds[9] = 0; ds[6] = 0; hx_report(0, ds, 64);
+        CHECK(said("J 1 313 0"), "D10 ...its release echoed");
+        nlines = 0; ds[9] = 0x08; ds[6] = 200; hx_report(0, ds, 64);
+        CHECK(KEY[0x139] && ABSV[WF_GAS] > 25000 && !said("J "), "D10 R2 alone after: the game's (%d)", ABSV[WF_GAS]);
+        ds[9] = 0; ds[6] = 0; hx_report(0, ds, 64);
+        // review: swapped triggers. The physical L2 is the copy's R2: held back under L1, said as R2 (313), press and release
+        CHECK(hx_profile("k0x138=0x139 k0x139=0x138 cm0x136=2") == 0, "D10 profile: swapped triggers, L1's combos take R2");
+        nlines = 0; ds[9] = 0x01; hx_report(0, ds, 64);
+        nlines = 0; ds[9] = 0x05; ds[5] = 200; hx_report(0, ds, 64);
+        CHECK(KEY[0x136] && !KEY[0x139] && ABSV[WF_GAS] == 0 && said("J 1 313 1") && !said("J 1 312 ") && said("J 3 9 ") && !said("J 3 10 "),
+              "D10 swapped: the physical L2 under L1 said as R2 (key and pull), nothing for the game (%d)", ABSV[WF_GAS]);
+        nlines = 0; ds[9] = 0x01; ds[5] = 0; hx_report(0, ds, 64);
+        CHECK(said("J 1 313 0"), "D10 ...its release said as R2 too");
+        ds[9] = 0; hx_report(0, ds, 64); hx_profile("");
+    }
+
     printf("%s: %d checks, %d failed\n", fails ? "FAILED" : "OK", checks, fails);
     return fails != 0;
 }

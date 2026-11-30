@@ -30,11 +30,13 @@ object Tuners {
 
     /** Pulse also sets the fan mode and the refresh rate: then those stand down too. */
     fun ownsFanAndHz(ctx: Context) = installed(ctx) == "Pulse"
+    /** D-13: the quick panel's Fan / Refresh rate tile pressed with Pulse installed ([what]: "the fan"). */
+    fun leftToPulse(what: String) = "Pulse manages $what, so Wayfinder leaves it alone"
 
     /** One line where performance would be. */
     fun note(name: String) = if (name == "Pulse") "Pulse is installed: it manages the CPU, GPU, fan and refresh rate, so " +
-        "Wayfinder's per-game performance, fan and refresh rate are off — the two never fight. Use Pulse for those."
-        else "$name is installed: it manages the CPU, so Wayfinder's per-game performance is off — the two never fight. " +
+        "Wayfinder's per-game performance, fan and refresh rate are off: the two never fight. Use Pulse for those."
+        else "$name is installed: it manages the CPU, so Wayfinder's per-game performance is off. The two never fight. " +
         "Use $name's own settings; fan and refresh rate here still work."
 
     private val POLICIES = intArrayOf(0, 3, 7)

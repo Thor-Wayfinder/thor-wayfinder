@@ -27,9 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.Icon
+import app.wayfinder.ui.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -235,14 +235,20 @@ private fun TourCard(s: TourStep, scroll: ScrollState) {
                 val allDone = s.tasks.all { it.done() }
                 val off = !ForegroundAppService.isRunning
                 val msg = when {
-                    off -> "Wayfinder's service is off, so nothing can be ticked — go back to Quick setup and turn it on."
+                    off -> "Wayfinder's service is off, so nothing can be ticked: go back to Quick setup and turn it on."
                     s.tasks.all { it.action in TourPractice.CARRIED_OUT } ->
                         // dev build 16 (theme F): the back button of the controller in hand
-                        if (allDone) "That's it — the panel is on the bottom screen. The AYN button again (or ${Say.keyMenu(ThorButton.B)}) closes it; then Next."
-                        else "The panel opens on the bottom screen; the tour stays here."
-                    allDone -> "That's it — Next when you're ready."
-                    last != null && last !in TourPractice.CARRIED_OUT && s.tasks.none { it.action == last } -> "That was “${last.title}” — not carried out while you practise."
-                    else -> "While you practise here, Wayfinder only ticks it — nothing moves."
+                        // GitHub #153: with one screen or on a TV the panel opens on this screen, over the tour
+                        if (ForegroundAppService.hasSecondScreen()) {
+                            if (allDone) "That's it. The panel is on the bottom screen. The AYN button again (or ${Say.keyMenu(ThorButton.B)}) closes it; then Next."
+                            else "The panel opens on the bottom screen; the tour stays here."
+                        } else {
+                            if (allDone) "That's it. The panel is open on this screen. The AYN button again (or ${Say.keyMenu(ThorButton.B)}) closes it; then Next."
+                            else "The panel opens on this screen, over the tour."
+                        }
+                    allDone -> "That's it. Press Next when you're ready."
+                    last != null && last !in TourPractice.CARRIED_OUT && s.tasks.none { it.action == last } -> "That was “${last.title}”, not carried out while you practise."
+                    else -> "While you practise here, Wayfinder only ticks it: nothing moves."
                 }
                 app.wayfinder.ui.GlyphText(msg, color = if (off) g.accent else if (allDone) g.positive else g.textTertiary,
                     style = MaterialTheme.typography.bodyMedium)
@@ -265,7 +271,7 @@ private fun TaskLine(t: Task) {
             tint = if (done) g.positive else g.textTertiary, modifier = Modifier.size(28.dp))
         trigger?.let { TriggerGlyphs(it, 30.dp) }
         // build 18 (B21, FTU-05): a combo to try says itself in words after its badges ("Back · hold — Move / swap apps")
-        app.wayfinder.ui.GlyphText(if (trigger != null && t.action != null) "${Say.of(trigger, app.wayfinder.ui.currentLook())} — ${t.text}" else t.text,
+        app.wayfinder.ui.GlyphText(if (trigger != null && t.action != null) "${Say.of(trigger, app.wayfinder.ui.currentLook())}: ${t.text}" else t.text,
             color = g.textPrimary, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
     }
 }
@@ -277,7 +283,7 @@ private fun ComboLine(a: ThorAction, what: String) {
         val t = ControlsStore.triggerFor(a)
         if (t != null) TriggerGlyphs(t, 30.dp) else Text("not set", color = g.textTertiary, style = MaterialTheme.typography.labelLarge)
         // build 18 (B21, FTU-05): and in words
-        app.wayfinder.ui.GlyphText(if (t != null) "${Say.of(t, app.wayfinder.ui.currentLook())} — $what" else what,
+        app.wayfinder.ui.GlyphText(if (t != null) "${Say.of(t, app.wayfinder.ui.currentLook())}: $what" else what,
             color = g.textPrimary, style = MaterialTheme.typography.bodyLarge)
     }
 }
@@ -333,10 +339,19 @@ private fun FixRow(ok: Boolean, okText: String, todo: String, button: String, op
 
 /** Build 18 (B21, FTU-07 / FTU-09): every setup check that must pass — Wayfinder Keyboard is optional (the tour's first step
  *  offers "Skip to setup" while one fails; the setup step moves on by itself once they all pass). */
-internal fun setupAllOk(ctx: Context): Boolean =
-    ForegroundAppService.isRunning && Setup.notificationsAllowed(ctx) &&
+internal fun setupAllOk(ctx: Context): Boolean = setupChecksOk(ctx, ForegroundAppService.isRunning)
+
+/** b3z (O-Y5): the same checks with the service's state as the caller read it ([running]): Help & status passes the one its
+ *  status rows show, so its subtitle turns with them (it turned one frame before the row, reading the service again).
+ *  b3za (O-Y5 again): Turn off pauses the input layer at once and stops the service 1.5 s later, so the live layer check
+ *  turned the subtitle first: a layer paused by Turn off counts as fine ([PadLayerCtl.offPaused]). */
+internal fun setupChecksOk(ctx: Context, running: Boolean): Boolean =
+    running && Setup.notificationsAllowed(ctx) &&
         ctx.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) &&
-        !AynHomeGuard.isOn(ctx) && PServiceBridge.cachedAvailable() && layerOk()
+        !AynHomeGuard.isOn(ctx) && PServiceBridge.cachedAvailable() && (layerOk() || PadLayerCtl.offPaused)
+
+/** The setup checks' re-reading; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+internal object SetupCheckTimes { const val EVERY_MS = 1_500L }
 
 /** The setup checks — the tour's Quick setup and Help & status's Status (build 18, B20 / FTU-18: one list, the tour's words).
  *  [onAllOk]: when the last one turns fine (the tour moves on to Next; Help passes nothing); [firstProblem]: the button of the
@@ -345,7 +360,7 @@ internal fun setupAllOk(ctx: Context): Boolean =
 internal fun SetupChecks(onAllOk: (() -> Unit)? = null, firstProblem: FocusRequester? = null) {
     val ctx = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { while (true) { delay(1500); tick++ } }   // re-check after the user comes back
+    LaunchedEffect(Unit) { while (true) { delay(SetupCheckTimes.EVERY_MS); tick++ } }   // re-check after the user comes back
     @Suppress("UNUSED_EXPRESSION") tick
     val pm = ctx.getSystemService(android.os.PowerManager::class.java)
     val g = LocalGlass.current
@@ -355,18 +370,18 @@ internal fun SetupChecks(onAllOk: (() -> Unit)? = null, firstProblem: FocusReque
     val onOk by androidx.compose.runtime.rememberUpdatedState(onAllOk)
     var wasOk by remember { mutableStateOf(allOk) }
     LaunchedEffect(allOk) { if (allOk && !wasOk) { delay(600); onOk?.invoke() }; wasOk = allOk }
-    if (allOk) Text("All set — nothing to do here.", color = g.positive, style = MaterialTheme.typography.titleMedium)
+    if (allOk) Text("All set: nothing to do here.", color = g.positive, style = MaterialTheme.typography.titleMedium)
     // the first must-pass check that fails, in the rows' order (the keyboard's place: never)
     val bad = listOf(ForegroundAppService.isRunning, Setup.notificationsAllowed(ctx), pm.isIgnoringBatteryOptimizations(ctx.packageName),
         !AynHomeGuard.isOn(ctx), true, PServiceBridge.cachedAvailable(), layerOk()).indexOfFirst { !it }
     fun focusOf(k: Int) = firstProblem.takeIf { bad == k }
     val rows: List<@Composable () -> Unit> = listOf({
-        FixRow(ForegroundAppService.isRunning, "Wayfinder's service is on", "Wayfinder's service is off — it does all the work", "Turn on",
+        FixRow(ForegroundAppService.isRunning, "Wayfinder's service is on", "Wayfinder's service is off: it does all the work", "Turn on",
             focus = focusOf(0)) {
             Setup.enableService(ctx)
         } }, {
         FixRow(Setup.notificationsAllowed(ctx), "Its status notification is on",
-            "Its status notification is off — a silent notification that keeps Wayfinder running", "Allow", focus = focusOf(1)) {
+            "Its status notification is off: a silent notification that keeps Wayfinder running", "Allow", focus = focusOf(1)) {
             (ctx as? android.app.Activity)?.let { Setup.allowNotifications(it) }
         } }, {
         FixRow(pm.isIgnoringBatteryOptimizations(ctx.packageName), "Android won't put it to sleep", "Android may stop it in the background", "Allow",
@@ -378,23 +393,24 @@ internal fun SetupChecks(onAllOk: (() -> Unit)? = null, firstProblem: FocusReque
         } }, {
         // build 18 (B21, FTU-09): optional — your own keyboard stays
         FixRow(keyboardState(ctx) == KeyboardState.ACTIVE, "Wayfinder Keyboard is ready",
-            "Optional: Wayfinder Keyboard — type with the controller; your keyboard stays", "Use it", optional = true) {
+            "Optional: Wayfinder Keyboard, to type with the controller; your keyboard stays", "Use it", optional = true) {
             Setup.useKeyboard(ctx)
         } }, {
         // build 18 (B21, FTU-09): "Force SELinux" only once "Check again" didn't help (it was said before anything was tried)
         FixRow(PServiceBridge.cachedAvailable(), "Wayfinder can use the Thor's system service",
             "Wayfinder can't reach the Thor's system service yet", "Check again",
-            afterTry = "Still not reachable — turn off “Force SELinux” in the Thor's settings, then restart the Thor", focus = focusOf(5)) {
+            afterTry = "Still not reachable: turn off “Force SELinux” in the Thor's settings, then restart the Thor", focus = focusOf(5)) {
             Thread { PServiceBridge.isAvailable() }.apply { isDaemon = true }.start() } }, {
         // 1.4: with "Only games I set up" it starts in those games — nothing to fix here. Build 18 (B21, FTU-02): and it says
         // so ("Game controls are on" read false on a game not set up yet)
         FixRow(layerOk(), when (PadLayerCtl.mode) {
-                PadLayerCtl.Mode.NOWHERE -> "Game controls are off — your choice (${Nav.place(HubPage.FEATURES)})"
+                // b3y (T23): the choice is made in Controller › Where Game controls work (was: More › Features)
+                PadLayerCtl.Mode.NOWHERE -> "Game controls are off: your choice (${Say.path(NavCards.LAYER)})"
                 PadLayerCtl.Mode.SET_UP -> "Game controls: in the games you set up"
                 else -> "Game controls are on"
             },
             // dev build 17 (WP9): "Game controls" — the input layer is Help's word
-            if (PadLayerCtl.wanted) (if (ForegroundAppService.isRunning) "Game controls are starting…" else "Game controls start once the service is on") else "Game controls are off — games' own buttons, gyro and macros won't work",
+            if (PadLayerCtl.wanted) (if (ForegroundAppService.isRunning) "Game controls are starting…" else "Game controls start once the service is on") else "Game controls are off: games' own buttons, gyro and macros won't work",
             "Turn on", focus = focusOf(6)) { PadLayerCtl.set(ctx, true) } })
     // two columns where there's room (the top screen): seven lines didn't fit one
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -430,8 +446,8 @@ private fun AccessRows() {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                 Icon(icon, null, tint = g.accent, modifier = Modifier.size(22.dp).padding(top = 2.dp))
                 Text(androidx.compose.ui.text.buildAnnotatedString {
-                    pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold, color = g.textPrimary)); append(what); pop()
-                    append(" — $why")
+                    pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold, color = g.textPrimary)); append(app.wayfinder.ui.tr(what)); pop()
+                    append(": "); append(app.wayfinder.ui.tr(why))
                 }, color = g.textSecondary, style = MaterialTheme.typography.bodyLarge)
             }
         }
@@ -450,13 +466,13 @@ private fun ConnectedPads() {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(if (names.isEmpty()) Icons.Rounded.BluetoothSearching else Icons.Rounded.CheckCircle, null,
             tint = if (names.isEmpty()) g.textTertiary else g.positive, modifier = Modifier.size(24.dp))
-        Text(if (names.isEmpty()) "None connected right now — pair one in Android's Bluetooth settings whenever you like."
-            else "Connected: ${names.joinToString(", ")} — ready.", color = g.textPrimary, style = MaterialTheme.typography.bodyLarge)
+        Text(if (names.isEmpty()) "None connected right now: pair one in Android's Bluetooth settings whenever you like."
+            else "Connected: ${names.joinToString(", ")}. Ready.", color = g.textPrimary, style = MaterialTheme.typography.bodyLarge)
     }
     for (p in pads) {
         val s = ExtPadsCtl.spares(ctx, p)
         val none = s.back == Say.Spare.None && s.ayn == Say.Spare.None
-        app.wayfinder.ui.GlyphText("${p.name} — " + if (none) "no Back or AYN button yet: its page sets them up" else Say.spares(s.back, s.ayn, ExtPadsCtl.padLook(p.key)),
+        app.wayfinder.ui.GlyphText("${p.name}: " + if (none) "no Back or AYN button yet: its page sets them up" else Say.spares(s.back, s.ayn, ExtPadsCtl.padLook(p.key)),
             color = g.textSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 36.dp))
     }
 }
@@ -476,15 +492,15 @@ private const val ACCESS_STEP = "What Wayfinder uses"
 
 /** The tour's steps. [withPad]: a controller was connected when the tour opened — the "another controller" step, else the last
  *  step's "pair it" line (one decision for both, kept for the whole tour: [TourPage]). */
-private fun tourSteps(ctx: Context, withPad: Boolean) = listOfNotNull(
+private fun tourSteps(ctx: Context, withPad: Boolean, two: Boolean = Screens.now(ctx).layout == ScreenLayout.TWO) = listOfNotNull(
     TourStep(Icons.Rounded.AutoAwesome, "Welcome to Wayfinder",
         "Two screens, one controller. Wayfinder moves apps between the screens, sends the controller where you want it, " +
-            "gives every game its own buttons and puts the Thor's settings a press away — all without leaving your game.\n\n" +
+            "gives every game its own buttons and puts the Thor's settings a press away, all without leaving your game.\n\n" +
             // build 18 (B21, MORE-D30): the buttons show their keys now (Next, ‹ Back) — no typed key line
             "Everything works with the controller."),
     // 1.4: the first question
     TourStep(Icons.Rounded.Tune, "What do you want Wayfinder for?",
-        "Wayfinder does a lot — you can keep it to the screen switcher. Nothing is lost: change it any time in ${Nav.place(HubPage.FEATURES)}.",
+        "Wayfinder does a lot: you can keep it to the screen switcher. Nothing is lost: change it any time in ${Nav.place(HubPage.FEATURES)}.",
         extra = {
             var picked by remember { mutableStateOf(Features.asked) }
             // QA2: the controller starts on the choices (A on "Next" skipped the question); after a pick, on Next. dev build 16
@@ -495,26 +511,27 @@ private fun tourSteps(ctx: Context, withPad: Boolean) = listOfNotNull(
             SetupChoice(focus = choice) { picked = true; TourFocus.toNext?.invoke() }
             // build 18 (B10): the same reading of the parts as the selected card's
             if (picked) Text(when (Features.preset()) {
-                    Features.Preset.EVERYTHING -> "Everything — every part is on."
-                    Features.Preset.JUST_SCREENS -> "Just switching screens — the rest stays off."
-                    else -> "Your own mix — see ${Nav.place(HubPage.FEATURES)}."
+                    Features.Preset.EVERYTHING -> "Everything: every part is on."
+                    Features.Preset.JUST_SCREENS -> "Just switching screens: the rest stays off."
+                    else -> "Your own mix: see ${Nav.place(HubPage.FEATURES)}."
                 }, color = LocalGlass.current.positive, style = MaterialTheme.typography.bodyMedium)
         }),
     TourStep(Icons.Rounded.Shield, ACCESS_STEP,
         "Wayfinder needs more access than most apps. Nothing is collected or sent. What, and why:",
         // the agreement FIRST, where it's always on screen (at the bottom it was cut off and needed "More ↓")
-        extra = { Consent("The next step turns these on — pressing its buttons means you agree."); AccessRows() }),
+        extra = { Consent("The next step turns these on: pressing its buttons means you agree."); AccessRows() }),
     TourStep(Icons.Rounded.Tune, "Quick setup", "A few things make everything work. Anything marked ! needs one press:",
         extra = { Consent("Pressing a button here means you agree to what the last step listed."); SetupChecks(onAllOk = { TourFocus.toNext?.invoke() }) }),
     // build 18 (B21, ps-F7): Home and Back in the names of the controller in hand ("Hold PS: your combos")
     TourStep(Icons.Rounded.Info, "${Say.hold(Say.btn(ThorButton.HOME), cap = true)}: your combos",
         "Everything Wayfinder does with the controller is ${Say.btn(ThorButton.HOME)} or ${Say.btn(ThorButton.BACK)} plus a button. " +
             "No need to learn them: ${Say.hold(Say.btn(ThorButton.HOME))} and they appear on the screen you're using. Let go to hide them. Try it now.",
-        tasks = listOf(Task("${Say.hold(Say.btn(ThorButton.HOME), cap = true)} — the combos appear", { Trigger(ThorButton.HOME, Press.HOLD) }, null, { TourPractice.sawHomeHint })),
+        tasks = listOf(Task("${Say.hold(Say.btn(ThorButton.HOME), cap = true)}: the combos appear", { Trigger(ThorButton.HOME, Press.HOLD) }, null, { TourPractice.sawHomeHint })),
         footer = "After the tour, ${Say.btn(ThorButton.HOME)} pressed alone goes home as usual (here it stays on the tour), and " +
             "${Say.btn(ThorButton.BACK)} goes back."),
-    TourStep(Icons.Rounded.SwapVert, "Move apps between the screens",
-        "The app you're in goes to the other screen — or, with an app on each, they swap. Apps keep their place; nothing restarts. Try it.",
+    // GitHub #153: the two-screen steps only with two screens
+    if (!two) null else TourStep(Icons.Rounded.SwapVert, "Move apps between the screens",
+        "The app you're in goes to the other screen or, with an app on each, they swap. Apps keep their place; nothing restarts. Try it.",
         tasks = listOf(practice(ThorAction.SWAP_OR_SEND, "Move / swap apps")),
         // round 2: the shoulders drawn too, in the hand's names (LB / RB on an Xbox pad — they were typed "L1 / R1")
         combos = listOf(ThorAction.RECENTS to "Recent apps (browse with the D-pad or ${Say.key(ThorButton.L1)} / ${Say.key(ThorButton.R1)}, " +
@@ -522,8 +539,8 @@ private fun tourSteps(ctx: Context, withPad: Boolean) = listOfNotNull(
             ThorAction.CLEAR_BACKGROUND to "Close background apps")),
     // build 18 (B21, FTU-04): a title that's true whatever the controller mode. Round 2: the body too — in Follows touch
     // (the Controller page's first choice) a touch on the other screen takes them there
-    TourStep(Icons.Rounded.SportsEsports, "Send the controller to a screen",
-        "Your buttons work on one screen at a time. Send them to the top or bottom screen — " +
+    if (!two) null else TourStep(Icons.Rounded.SportsEsports, "Send the controller to a screen",
+        "Your buttons work on one screen at a time. Send them to the top or bottom screen: " +
             (if (!AppSettings.focusLockEnabled && !AppSettings.focusSticky) "until you touch the other one"
                 else "they stay there, even if you touch the other one") + ". Try both.",
         tasks = listOf(practice(ThorAction.FOCUS_SWITCH_DOWN, "Controller to the bottom screen"),
@@ -534,7 +551,8 @@ private fun tourSteps(ctx: Context, withPad: Boolean) = listOfNotNull(
     controllerStep(ctx, withPad),
     // 1.4: no quick panel step when the AYN button stays AYN's ("Just switching screens")
     if (!AppSettings.aynButtonOurs) null else TourStep(Icons.Rounded.Dashboard, "The quick panel",
-        "Brightness and volume, performance, fan, 60/120 Hz, temperatures and your shortcuts — one press away, on the bottom screen.",
+        "Brightness and volume, performance, fan, 60/120 Hz, temperatures and your shortcuts: one press away " +
+            (if (two) "on the bottom screen." else "on this screen."),
         extra = {
             var ours by remember { mutableStateOf(AppSettings.aynButtonOurs) }
             if (!ours) FixRow(false, "", "The AYN button opens AYN's own drawer", "Use Wayfinder's") {
@@ -543,16 +561,19 @@ private fun tourSteps(ctx: Context, withPad: Boolean) = listOfNotNull(
         },
         tasks = listOf(Task("Open the quick panel", { ControlsStore.triggerFor(ThorAction.QUICK_MENU) ?: Trigger(ThorButton.AYN, Press.TAP) }, ThorAction.QUICK_MENU,
             { ThorAction.QUICK_MENU in TourPractice.done })),
-        footer = "Pick its shortcuts on the Quick panel page. The AYN button can go back to AYN's drawer on that page too."),
+        // 1.5-beta3 (panel rework, SPEC 10.6): it is arranged on the panel itself now (the old panel's words behind the switch)
+        footer = if (PanelPages.ON) "Arrange it on the panel itself: pages of widgets and shortcuts. " +
+            "The AYN button can go back to AYN's drawer on the Quick panel page."
+            else "Pick its shortcuts on the Quick panel page. The AYN button can go back to AYN's drawer on that page too."),
     TourStep(Icons.Rounded.CheckCircle, "More when you need it",
-        "That's all you need to start. The rest shows up when it's useful — the first time you play a game, Wayfinder tells you how to open its buttons.",
-        combos = listOf(ThorAction.GAME_CONTROLS to "Game controls: the game's own buttons, turbo, macros, gyro",
+        "That's all you need to start. The rest shows up when it's useful: the first time you play a game, Wayfinder tells you how to open its buttons.",
+        combos = listOf(ThorAction.GAME_CONTROLS to "Game controls: the game's own buttons, rapid fire, macros, gyro",
             ThorAction.KEYBOARD to "Keyboard & mouse, on the other screen",
             ThorAction.SCREENSHOT to "Screenshot").filter { Features.allows(it.first) },
         footer = "In Wayfinder: Games (each app's screen, buttons, performance), ${Nav.place(HubPage.PAIRS)}, sleep, speaker tuning, stick lights. " +
             "If a game ever acts strangely, ${Say.emergencyOff(ctx)} to turn Game controls off. " +
             // build 18 (B21): the controller step left out (none connected) — where one goes once paired
-            (if (!withPad) "Another controller: pair it in Bluetooth settings — it shows on ${Nav.place(HubPage.CONTROLLER)}. " else "") +
+            (if (!withPad) "Another controller: pair it in Bluetooth settings. It shows on ${Nav.place(HubPage.CONTROLLER)}. " else "") +
             "Replay this tour from ${Nav.place(HubPage.HELP)}."),
 )
 
@@ -565,7 +586,7 @@ private fun controllerStep(ctx: Context, withPad: Boolean): TourStep? {
     val order = ExtPadsCtl.orderList(ctx)
     val first = order.firstOrNull()?.takeIf { order.indexOf("thor") > 0 }?.let { k -> pads.firstOrNull { it.key == k }?.name }
     return TourStep(Icons.Rounded.VideogameAsset, "Got another controller?",
-        "Pair any Bluetooth or USB controller the usual way — Wayfinder sets it up: the same combos, its own face buttons. " +
+        "Pair any Bluetooth or USB controller the usual way. Wayfinder sets it up: the same combos, its own face buttons. " +
             "By default the Thor is player 1 and a friend's controller is player 2" + (first?.let { " (now: $it is player 1)" } ?: "") + ".",
         extra = { ConnectedPads() },
         footer = "Its page: ${Nav.place(NavPages.CONTROLLER_PAGE, pads.firstOrNull()?.name)} (face buttons, set up its buttons, test it). " +

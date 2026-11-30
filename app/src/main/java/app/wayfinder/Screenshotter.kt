@@ -23,6 +23,27 @@ import java.util.concurrent.Executor
 /** What a screenshot captures. */
 enum class ShotTarget(val label: String) { TOP("Top"), BOTTOM("Bottom"), BOTH("Both") }
 
+/** 1.5-beta3 O-TF1 (retest b3o): one capture at a time. A second Home + R1 about 1 s after the first was dropped with no cue
+ *  (the first still saving). Not queued: a capture right after would catch the first one's flash and pill, a moment later
+ *  than the press. The press is skipped and a pill says so as the capture ends ([ShotWords.SKIPPED]: while it runs the
+ *  cues are put away, a pill posted then would wait till the end). Pure (ShotRulesTest). Main thread. */
+internal class ShotTurn {
+    var busy = false; private set
+    private var skipped = false
+    /** A press: true = it captures now; false = one is on its way, this press is skipped. */
+    fun start(): Boolean { if (busy) { skipped = true; return false }; busy = true; skipped = false; return true }
+    /** A press seen before its capture starts (the quick panel closes first): skipped while one is on its way. */
+    fun skipIfBusy(): Boolean { if (busy) skipped = true; return busy }
+    /** The capture ended: true = a press came meanwhile and was skipped. */
+    fun end(): Boolean { busy = false; return skipped.also { skipped = false } }
+}
+
+/** 1.5-beta3 O-TF1: a press skipped while the last screenshot was saving, said as that one ends (in place of its "saved"
+ *  pill: the flash and the buzz said it). Always shown: it says what didn't happen (D-4, PillGateTest). */
+internal object ShotWords {
+    const val SKIPPED = "Too soon after the last screenshot: try again"
+}
+
 /**
  * Screenshots of either screen or both (stacked like the device: top above
  * bottom), saved to Pictures/Screenshots. Uses the accessibility screenshot API
@@ -35,12 +56,15 @@ class Screenshotter(private val service: AccessibilityService) {
 
     private val main = Handler(Looper.getMainLooper())
     private val mainExec = Executor { main.post(it) }
-    @Volatile private var busy = false
+    private val turn = ShotTurn()   // 1.5-beta3 O-TF1: one at a time, a press meanwhile said in the end pill
 
-    /** [onDone] gets the saved file name, or null on failure. Main thread. */
-    fun capture(topId: Int, bottomId: Int?, target: ShotTarget, onDone: (String?) -> Unit) {
-        if (busy) return
-        busy = true
+    /** 1.5-beta3 O-TF1: a capture is on its way: this press is skipped (said when it ends, [ShotWords.SKIPPED]). Main thread. */
+    fun skipIfBusy(): Boolean = turn.skipIfBusy()
+
+    /** [onDone] gets the saved file name, or null on failure, and whether a press came meanwhile and was skipped (1.5-beta3
+     *  O-TF1: it was dropped with no cue). Returns false when one is on its way (this press skipped). Main thread. */
+    fun capture(topId: Int, bottomId: Int?, target: ShotTarget, onDone: (String?, Boolean) -> Unit): Boolean {
+        if (!turn.start()) return false
         val ids = when (target) {
             ShotTarget.TOP -> listOf(topId)
             ShotTarget.BOTTOM -> listOfNotNull(bottomId ?: topId)
@@ -56,12 +80,13 @@ class Screenshotter(private val service: AccessibilityService) {
                     }
                 } catch (e: Exception) { Log.w(TAG, "save failed: ${e.message}"); null }
                 main.post {
-                    busy = false
+                    val skipped = turn.end()
                     if (result != null) ids.forEach { flash(it) }
-                    onDone(result)
+                    onDone(result, skipped)
                 }
             }.apply { isDaemon = true }.start()
         }
+        return true
     }
 
     private fun grabAll(ids: List<Int>, acc: MutableMap<Int, Bitmap>, done: (Map<Int, Bitmap>) -> Unit) {

@@ -40,10 +40,11 @@ object BackupRules {
 
     enum class Cls { SETTING, MARK, RUNTIME, UNKNOWN }
 
-    /** The global switches of thor_extpads and their type ('b' Boolean, 's' String). */
+    /** The global switches of thor_extpads and their type ('b' Boolean, 's' String). 1.5-beta3 b3zb (T16): "Keep a player's
+     *  place" ([ExtRules.KEEP_AWAY], [KeepPlace.pref]; a value no build knows reads as the default). */
     private val GLOBAL: Map<String, Char> = mapOf(
         "on" to 'b', "thor_named" to 'b', "dock_swap" to 'b', ExtRules.SEAT_NEW to 'b', "combine" to 'b',
-        "ext_first" to 'b', "rank" to 's')
+        "ext_first" to 'b', "rank" to 's', ExtRules.KEEP_AWAY to 's')
     /** Each controller's settings, "<prefix><controller key>", and their type ("gyro_<key>@<app or game>" too). b19 (H7):
      *  "homet_", its Home's "Game + combos" ([ExtRules.homeRole]). */
     private val PER_PAD: Map<String, Char> = mapOf(
@@ -239,4 +240,16 @@ object BackupRules {
 
     /** A backup file that a restore can read ([Backup.MAX_BYTES]): a bigger one isn't saved. */
     fun fits(bytes: ByteArray) = bytes.size <= Backup.MAX_BYTES
+
+    /** 1.5-beta3 (D-3, HUB-143): the keys a full restore never takes from the backup: they stay this Thor's own, as they are
+     *  now (the automatic backups' switch, folder, last time and failure: an older backup's folder may be one whose
+     *  permission was released since, and backups would stop with no word). b3q review (P1): also the gesture bar's
+     *  agreement (`nav_handle_ok`, [GestureHandle.acts]): an older backup without it would leave our overlays hidden with no
+     *  way for the service to turn them off, and one with it would agree again with no popup. */
+    fun keptOnRestore(file: String, key: String): Boolean = file == "thor_settings" && (key.startsWith("auto_backup") || key == "nav_handle_ok")
+
+    /** Pure: what a full restore writes into [file]: the backup's entries ([backup]) without the kept keys, and this Thor's
+     *  kept keys ([now]) as they are. */
+    fun <V> restoredFile(file: String, backup: Map<String, V>, now: Map<String, V>): Map<String, V> =
+        backup.filterKeys { !keptOnRestore(file, it) } + now.filterKeys { keptOnRestore(file, it) }
 }

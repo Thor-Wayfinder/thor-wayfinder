@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,7 +55,9 @@ internal fun PanelPairsDialog(closePanel: () -> Unit, onClose: () -> Unit) {
     GlassSheet(onDismiss = onClose, modifier = Modifier.fillMaxWidth(0.92f), first = first, contentPadding = 0.dp) {
         Column(Modifier.padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // dev build 17 (WP8): Close on the left with the hand's Back button
-            app.wayfinder.ui.ModalHeader("App pairs", onClose, subtitle = "Pick one: both apps open, each on its screen")
+            // GitHub #153: with one screen or on a TV a pair can't open (a press says so, ForegroundAppService.openPair)
+            app.wayfinder.ui.ModalHeader("App pairs", onClose, subtitle = if (ForegroundAppService.hasSecondScreen())
+                "Pick one: both apps open, each on its screen" else ScreenWords.PAIRS)
             Layouts.pairs.forEachIndexed { i, p ->
                 FocusableGlass(
                     onClick = { onClose(); closePanel(); ForegroundAppService.later(350) { ForegroundAppService.openPair(p) } },
@@ -77,7 +79,7 @@ internal fun PanelPairsDialog(closePanel: () -> Unit, onClose: () -> Unit) {
                 focusRequester = if (Layouts.pairs.isEmpty()) first else null,
             ) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    Text(when { nothing -> "Nothing to save — no app on the screens"; saved -> "✓ Saved as a pair"; else -> "+ Save what's on the screens now" },
+                    Text(when { nothing -> "Nothing to save: no app on the screens"; saved -> "✓ Saved as a pair"; else -> "+ Save what's on the screens now" },
                         color = if (nothing) g.textTertiary else g.accent, style = MaterialTheme.typography.bodyLarge)
                     if (!nothing) Text(pairWhere(ctx, top, bottom), color = g.textTertiary,
                         style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -2,6 +2,7 @@ package app.wayfinder
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -30,7 +31,7 @@ import app.wayfinder.ui.PageHeader
 import app.wayfinder.ui.Radii
 import app.wayfinder.ui.SectionHeader
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,12 +67,24 @@ import kotlinx.coroutines.withContext
 /** A launchable app, with its icon pre-rasterised off the main thread. */
 internal class AppEntry(val pkg: String, val label: String, val icon: ImageBitmap?, val isGame: Boolean = false)
 
-internal fun loadApps(ctx: Context): List<AppEntry> {
+/** GitHub #150: the home screen apps (CATEGORY_HOME answerers, [HomeScreenApps.NOT_HOMES] left out). */
+internal fun homeApps(ctx: Context): Set<String> = runCatching {
+    ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_ALL)
+        .mapNotNull { it.activityInfo?.packageName }.filterTo(LinkedHashSet()) { it !in HomeScreenApps.NOT_HOMES }
+}.getOrDefault(emptySet())
+
+/** [homeToo] (the Games grid only, GitHub #150): Android's default home gets a tile too when it has no app-drawer entry, so its
+ *  own settings can be set. The "Open…" picker and app pairs leave it out. */
+internal fun loadApps(ctx: Context, homeToo: Boolean = false): List<AppEntry> {
     val pm = ctx.packageManager
     val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    return pm.queryIntentActivities(launcher, 0)
+    val drawer = pm.queryIntentActivities(launcher, 0)
         .map { it.activityInfo.packageName }
         .distinct()
+    val pkgs = if (!homeToo) drawer else HomeScreenApps.withHome(drawer,
+        runCatching { pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName }.getOrNull(),
+        ctx.packageName, homeApps(ctx))
+    return pkgs
         .filter { it != ctx.packageName }
         .mapNotNull { pkg ->
             runCatching {
@@ -101,7 +114,7 @@ fun AppProfilesScreen(myDisplayId: Int, onOpen: (String) -> Unit, onBack: () -> 
     val g = LocalGlass.current
     val ctx = LocalContext.current
     val apps by produceState<List<AppEntry>?>(null) {
-        value = withContext(Dispatchers.IO) { loadApps(ctx) }
+        value = withContext(Dispatchers.IO) { loadApps(ctx, homeToo = true) }   // GitHub #150: a home-only launcher too
     }
     // Re-read configs whenever the store changes.
     val storeVersion = AppConfigStore.version.intValue
@@ -132,7 +145,9 @@ fun AppProfilesScreen(myDisplayId: Int, onOpen: (String) -> Unit, onBack: () -> 
     var query by remember { mutableStateOf(if (returnTo?.startsWith("app:") == true) queryAtOpen else "") }
     val sections = remember(apps) {
         val all = apps ?: return@remember null
-        val set = AppConfigStore.configured()
+        // D-pass GSL-002 / 009: "set up" as the tile says it (its summary or its games), not "has a saved entry": RetroArch and
+        // GameNative ("Not set up", an empty entry left) sorted before Azahar ("2 games set up", no entry of its own)
+        val set = all.filter { GamesOrder.setUp(AppConfigStore.get(it.pkg).summary(), GameProfiles.forApp(it.pkg).size) }.map { it.pkg }.toSet()
         val onScreens = ForegroundAppService.screenGames().toSet()
         val sort = compareBy<AppEntry>({ it.pkg !in set }, { it.label.lowercase() })
         listOf(
@@ -148,10 +163,14 @@ fun AppProfilesScreen(myDisplayId: Int, onOpen: (String) -> Unit, onBack: () -> 
     val ordered = remember(shown) { shown?.flatMap { it.second } }
 
     GlassScreen(span = if (myDisplayId == 0) AuroraSpan.TOP else AuroraSpan.BOTTOM) {
-        Column(
+        // 1.5-beta3 (GSL-202, CMB-213, HUB-260): on the bottom screen the search field and Import beside the title left it
+        // one letter per line; a narrow page puts them on their own line under the header
+        androidx.compose.foundation.layout.BoxWithConstraints(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 16.dp),
         ) {
+        val stacked = appsHeaderStacked(maxWidth.value)
+        Column(Modifier.fillMaxSize()) {
             // dev build 17 (WP8): the shared page header — 1.4: Home + X opens the running game's own controls (not the
             // emulator's). dev build 16 (theme F): in the names of the controller in hand
             // build 18 (GC5, G07): 20 words at most — a game inside an emulator having its own is Help's to say
@@ -159,15 +178,12 @@ fun AppProfilesScreen(myDisplayId: Int, onOpen: (String) -> Unit, onBack: () -> 
                 subtitle = "Each app's screen, performance, controller and lights." +
                     (Say.combo(ThorAction.GAME_CONTROLS, app.wayfinder.ui.currentLook())?.let { " In a game, $it opens its Game controls." } ?: ""),
                 backModifier = Modifier.focusRequester(backFocus)) {
-                // find an app by name (the Wayfinder keyboard opens on the other screen)
-                val field = RoundedCornerShape(Radii.Row)
-                app.wayfinder.ui.ControllerTextField(query, { query = it.take(30) }, Modifier.width(200.dp).focusProperties { left = backFocus },
-                    textStyle = androidx.compose.ui.text.TextStyle(color = g.textPrimary, fontSize = 16.sp), placeholder = "Find an app…",
-                    surface = Modifier.glassSurface(g, field, raised = false), shape = field,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 11.dp),
-                    gateFocus = searchGate)
-                // build 18 (GC12, gd-D23): a plain button — it was the loudest control on the page
-                GlassButton("Import controls", { picker.launch(ProfileShare.PICK_TYPES) }, kind = ButtonKind.NORMAL)
+                if (!stacked) AppsHeaderTools(query, { query = it }, Modifier.width(APPS_SEARCH_WIDTH_DP.dp), backFocus, searchGate) {
+                    picker.launch(ProfileShare.PICK_TYPES) }
+            }
+            if (stacked) Row(Modifier.fillMaxWidth().padding(top = 12.dp).onFocusChanged { if (it.hasFocus) userFocused = true },
+                verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                AppsHeaderTools(query, { query = it }, Modifier.weight(1f), backFocus, searchGate) { picker.launch(ProfileShare.PICK_TYPES) }
             }
             Box(Modifier.padding(top = 12.dp)) {
                 if (ordered == null) {
@@ -194,7 +210,8 @@ fun AppProfilesScreen(myDisplayId: Int, onOpen: (String) -> Unit, onBack: () -> 
                     // a grid: a one-per-line list wasted most of the Thor's wide screen (2026-09-24)
                     androidx.compose.runtime.CompositionLocalProvider(app.wayfinder.ui.LocalEntryFocus provides entry) {
                     androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                        columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(240.dp),
+                        // b3za (GSL-021): 2 columns on a narrow screen (the bottom one: Adaptive(240) needs 498 dp for 2), else as before
+                        columns = GamesGridCells,
                         // build 18 (GC5, G05): Up out of the grid (its first row) lands on the search field, never on Back
                         modifier = Modifier.focusProperties {
                             exit = { d -> if (d == FocusDirection.Up) searchGate else FocusRequester.Default }
@@ -228,12 +245,40 @@ fun AppProfilesScreen(myDisplayId: Int, onOpen: (String) -> Unit, onBack: () -> 
                 }
             }
         }
+        }
     }
     if (incoming != null || importError != null) ImportDialog(incoming, importError, onUse = { inc ->
-        Overlays.pill(if (!ProfileShare.apply(inc)) "Those controls couldn't be saved" else "Controls imported for ${inc.title}" +
-            if (inc.report.macrosOff > 0) " — macros stay off until you turn them on" else "", CueOrigin.Window(myDisplayId))
+        val applied = ProfileShare.apply(inc)
+        Overlays.pill(if (!applied) "Those controls couldn't be saved" else "Controls imported for ${inc.title}" +
+            if (inc.report.macrosOff > 0) ". Macros stay off until you turn them on" else "", CueOrigin.Window(myDisplayId),
+            done = applied && inc.report.macrosOff == 0)
         incoming = null; importError = null
     }) { incoming = null; importError = null }
+}
+
+/** The search field's width beside the title (a wide page). */
+internal const val APPS_SEARCH_WIDTH_DP = 200
+
+/** 1.5-beta3 (GSL-202): below this page width (dp, inside its margins) the search field and Import go on their own line under
+ *  the header. Back, the title "Games" and Import beside a [APPS_SEARCH_WIDTH_DP] field need about 620 dp; the bottom screen
+ *  (1240 px at 369 dpi) gives about 498, the top one about 792. */
+internal const val APPS_HEADER_INLINE_MIN_DP = 680
+
+internal fun appsHeaderStacked(widthDp: Float): Boolean = widthDp < APPS_HEADER_INLINE_MIN_DP
+
+/** The Games header's tools: find an app by name (the Wayfinder keyboard opens on the other screen) and Import controls. */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.AppsHeaderTools(query: String, onQuery: (String) -> Unit, fieldModifier: Modifier,
+                                                                        backFocus: FocusRequester, searchGate: FocusRequester, onImport: () -> Unit) {
+    val g = LocalGlass.current
+    val field = RoundedCornerShape(Radii.Row)
+    app.wayfinder.ui.ControllerTextField(query, { onQuery(it.take(30)) }, fieldModifier.focusProperties { left = backFocus },
+        textStyle = androidx.compose.ui.text.TextStyle(color = g.textPrimary, fontSize = 16.sp), placeholder = "Find an app…",
+        surface = Modifier.glassSurface(g, field, raised = false), shape = field,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+        gateFocus = searchGate)
+    // build 18 (GC12, gd-D23): a plain button — it was the loudest control on the page
+    GlassButton("Import controls", onImport, kind = ButtonKind.NORMAL)
 }
 
 @Composable
@@ -254,8 +299,7 @@ private fun AppProfileRow(app: AppEntry, cfg: AppConfig, onOpen: () -> Unit) {
                     app.label, color = g.textPrimary, style = MaterialTheme.typography.bodyLarge,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                val summary = listOf(cfg.summary(), GameProfiles.forApp(app.pkg).size.let {
-                    if (it == 0) "" else "$it game${if (it > 1) "s" else ""} set up" }).filter { it.isNotEmpty() }.joinToString(SUMMARY_SEP)
+                val summary = GamesOrder.line(cfg.summary(), GameProfiles.forApp(app.pkg).size)
                 // build 18 (GC12, gd-D24 / T18-11 / FTU-19): nothing of its own = "Not set up" in grey ("Usual" read like a mode);
                 // set up = its summary in the secondary text after an accent dot (accent text means focus and links)
                 if (summary.isEmpty()) Text("Not set up", color = g.textTertiary, style = MaterialTheme.typography.labelMedium, maxLines = 1)
@@ -303,14 +347,14 @@ private fun ImportDialog(inc: ProfileShare.Incoming?, error: String?, onUse: (Pr
         } else {
             val installed = remember(inc) { ProfileShare.installed(ctx, inc.pkg) }
             val replaces = remember(inc) { Profiles.get(inc.key).remap != null }
-            Text(if (inc.game != null) "For ${inc.title} — a game in ${inc.appName}" else "For ${inc.appName}",
+            Text(if (inc.game != null) "For ${inc.title}: a game in ${inc.appName}" else "For ${inc.appName}",
                 color = g.textPrimary, style = MaterialTheme.typography.bodyLarge)
             Text(buildList {
                 add("${inc.remap.changes} change${if (inc.remap.changes == 1) "" else "s"} to the controls")
                 inc.face?.let { add("face buttons: ${it.label}") }
                 if (inc.remap.gyro.isOn) add("gyro")
             }.joinToString(" · "), color = g.textSecondary, style = MaterialTheme.typography.bodyMedium)
-            if (!installed) Text("${inc.appName} isn't installed — the controls wait for it.",
+            if (!installed) Text("${inc.appName} isn't installed: the controls wait for it.",
                 color = g.textSecondary, style = MaterialTheme.typography.bodyMedium)
             if (replaces) Text("This replaces the controls you have for ${inc.title}.",
                 color = g.textPrimary, style = MaterialTheme.typography.bodyMedium)
@@ -319,5 +363,32 @@ private fun ImportDialog(inc: ProfileShare.Incoming?, error: String?, onUse: (Pr
             Caption("Shared files only carry game controls: never Wayfinder's combos or system keys.")
             GlassButton("Use these controls", { onUse(inc) }, kind = ButtonKind.PRIMARY, focusRequester = first)
         }
+    }
+}
+
+/** D-pass GSL-002 / 009 (pure, JVM test): a Games tile's line and its "set up" — the grid's "set up first" reads the same
+ *  ([setUp]), so the order never disagrees with the tiles. */
+object GamesOrder {
+    /** [summary] = its own settings ([AppConfig.summary]), [games] = its games set up; "" = "Not set up". */
+    fun line(summary: String, games: Int): String = listOf(summary, if (games == 0) "" else "$games game${if (games > 1) "s" else ""} set up")
+        .filter { it.isNotEmpty() }.joinToString(SUMMARY_SEP)
+    fun setUp(summary: String, games: Int): Boolean = line(summary, games).isNotEmpty()
+}
+
+/** b3za (GSL-021): the Games grid's columns for a width of [availableDp]: 2 under 600 dp (the bottom screen), else as many
+ *  240 dp cells as fit (Adaptive(240), as before: the top screen unchanged), 10 dp apart ([spacingDp]). Pure (B3zaPassTest). */
+internal object GamesGridRules {
+    const val NARROW_DP = 600f
+    const val MIN_CELL_DP = 240f
+    fun columns(availableDp: Float, spacingDp: Float = 10f): Int =
+        if (availableDp < NARROW_DP) 2 else maxOf(1, ((availableDp + spacingDp) / (MIN_CELL_DP + spacingDp)).toInt())
+}
+
+private object GamesGridCells : androidx.compose.foundation.lazy.grid.GridCells {
+    override fun androidx.compose.ui.unit.Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): List<Int> {
+        val n = GamesGridRules.columns(availableSize.toDp().value, spacing.toDp().value)
+        val room = availableSize - spacing * (n - 1)
+        val each = room / n; val extra = room % n
+        return List(n) { each + if (it < extra) 1 else 0 }
     }
 }

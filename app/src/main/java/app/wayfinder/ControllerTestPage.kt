@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -79,6 +79,10 @@ object PadTest {
      *  controller's screen ([ButtonEngine.Host.testHolds]). Written by the page only. */
     @Volatile var inFront = false
     @Volatile var display = -1
+    /** b3za (Z3-F3, Z4-F1): the screen the page's window is on now (its view's), read when a press asks ([screen]); the
+     *  composition's own number is the one its window was made on. Main thread. */
+    @Volatile var screenNow: (() -> Int?)? = null
+    fun screen(): Int = screenNow?.invoke() ?: display
     var lx by mutableFloatStateOf(0f); var ly by mutableFloatStateOf(0f)
     var rx by mutableFloatStateOf(0f); var ry by mutableFloatStateOf(0f)
     var l2 by mutableFloatStateOf(0f); var r2 by mutableFloatStateOf(0f)
@@ -211,6 +215,9 @@ object PadTest {
 
 /** dev build 16 (theme E): whose readings the Test page shows. Pure (JVM test, PadTestRulesTest). */
 internal object PadTestRules {
+    /** b19 (ps-F17), b3za: the service holds Home, Back and AYN back for the page: in front ([inFront]: resumed, its window
+     *  focused) and on the controller's screen ([ctl]), the page's window's screen now ([screen]). */
+    fun holds(inFront: Boolean, ctl: Int, screen: Int): Boolean = inFront && ctl == screen
     /** [who] takes the page from [selected] only with a deliberate input: a press, a stick / trigger / D-pad past half — a
      *  stick drifting at rest, a release, a key repeat never do. */
     fun next(selected: String, who: String, deliberate: Boolean) = if (who != selected && deliberate) who else selected
@@ -381,6 +388,11 @@ fun ControllerTestPage(myDisplayId: Int, key: String?, onBack: () -> Unit) {
     }
     val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     SideEffect { PadTest.inFront = resumed && focused; PadTest.display = myDisplayId }
+    // b3za (Z3-F3, Z4-F1): opened by a start that moved no finger (a link, a combo), the service could still count the
+    // controller on the other screen: Home went home, AYN opened the quick panel there. In front, it reads the real focus again
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(view) { PadTest.screenNow = { view.display?.displayId }; onDispose { PadTest.screenNow = null } }
+    LaunchedEffect(resumed && focused) { if (resumed && focused) ForegroundAppService.readControllerScreen() }
     // a controller a press picked went away: the Thor (the route's own: [PadTestRules.gone], above)
     LaunchedEffect(pv, sel) { if (isPad && ExtPadsCtl.pads.values.none { it.key == sel && !it.away }) PadTest.show(PadTest.THOR) }
     // its names (dev build 16: the controller tested — the Thor's, or what plays as it docked)
@@ -455,7 +467,7 @@ fun ControllerTestPage(myDisplayId: Int, key: String?, onBack: () -> Unit) {
             ExtPadsCtl.sendDzBase(ctx)
         }
         // build 18 (C8): it says what changed (a hold on the controller shows nothing else)
-        Overlays.pill("Deadzone $sugL / $sugR % for every game", CueOrigin.Window(myDisplayId))
+        Overlays.pill("Deadzone $sugL / $sugR % for every game", CueOrigin.Window(myDisplayId), done = true)
     }
     fun remove() {
         if (PadTest.selected != sel) return
@@ -466,7 +478,7 @@ fun ControllerTestPage(myDisplayId: Int, key: String?, onBack: () -> Unit) {
             ExtPadsCtl.sendDzBase(ctx)
         }
         // a controller without its own deadzone uses the Thor's (the card says "— the Thor's")
-        Overlays.pill(if (isPad) "Deadzone back to the Thor's" else "Deadzone back to the usual", CueOrigin.Window(myDisplayId))
+        Overlays.pill(if (isPad) "Deadzone back to the Thor's" else "Deadzone back to the usual", CueOrigin.Window(myDisplayId), done = true)
     }
     PadTest.onStart = if (canUse) ::use else null
     PadTest.onSelect = if (canRemove) ::remove else null
@@ -503,14 +515,11 @@ fun ControllerTestPage(myDisplayId: Int, key: String?, onBack: () -> Unit) {
             // which one, in a sentence, and how to leave (a hold: the pill says it too)
             app.wayfinder.ui.PageHeader(NavPages.title(HubPage.PADTEST), back, backLabel = "Hold to leave",
                 subtitle = "Testing ${PadTestRules.inSentence(name)}" +
-                    (if (pads.isNotEmpty()) " — a press on another controller tests that one" else ". Move both sticks a little, let go, wait 3 s") +
+                    (if (pads.isNotEmpty()) ": a press on another controller tests that one" else ". Move both sticks a little, let go, wait 3 s") +
                     ". Hold ${Say.keyMenu(ThorButton.B, look)} to leave.")
-            if (pads.isNotEmpty()) {
-                val choices = listOf(PadTest.THOR to (ExtPadsCtl.seatPadHere()?.let { "${it.name} (as the Thor's)" } ?: "The Thor")) +
-                    pads.map { it.key to it.name }
-                app.wayfinder.ui.GlassSegmentedControl(choices.map { it.second }, choices.indexOfFirst { it.first == sel }, Modifier.fillMaxWidth(),
-                    collapse = false) { PadTest.show(choices[it].first) }
-            }
+            // step C review (correctness 2): the chooser is its own scope, out of the one that reads the sticks (it was rebuilt
+            // and redrawn at every stick sample)
+            if (pads.isNotEmpty()) TestChooser(sel)
             // the fix, for every game (a game's own Game controls values still win)
             GlassPanel(Modifier.fillMaxWidth(), radius = app.wayfinder.ui.Radii.Card) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
@@ -518,12 +527,12 @@ fun ControllerTestPage(myDisplayId: Int, key: String?, onBack: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text((if (isPad) "Deadzone for ${testedPad?.name ?: padNameOf(sel)}, every game: "
                             else "Deadzone for every game: ") + "left ${shape.stickL.dead} %, right ${shape.stickR.dead} %" +
-                            (if (isPad && own == null) " — the Thor's" else ""),
+                            (if (isPad && own == null) ": the Thor's" else ""),
                             color = g.textPrimary, style = MaterialTheme.typography.titleSmall)
                         Text(when {
-                            sugL == null || sugR == null -> "Measuring — move both sticks a little, let go, and leave them alone…"
+                            sugL == null || sugR == null -> "Measuring: move both sticks a little, let go, then leave them alone"
                             sugL == 0 && sugR == 0 -> "No drift worth fixing: both sticks rest at the centre."
-                            else -> "Suggested: left $sugL %, right $sugR % — just enough to hide the drift."
+                            else -> "Suggested: left $sugL %, right $sugR % (just enough to hide the drift)."
                         }, color = g.textSecondary, style = MaterialTheme.typography.bodySmall)
                     }
                     // dev build 16 (theme F): Start / Select as the tested controller calls them (Options / Create…). Build 18
@@ -559,6 +568,27 @@ fun ControllerTestPage(myDisplayId: Int, key: String?, onBack: () -> Unit) {
  *  page's scope reads the sticks and triggers (every motion event recomposes it), and the drawing lays out all its labels
  *  on each draw. Stable parameters only ([look] a data class, a Modifier chain), so the page's recompositions skip it; the
  *  lit parts are derived (structural equality), so it redraws only when the set of held parts changes. */
+/** Test it's chooser: the Thor (or the controller playing as it) and each connected controller, each with its mark. Its
+ *  one parameter is a String (stable): the page's recompositions at stick rate skip it; it reads the controllers itself. */
+@Composable
+private fun TestChooser(sel: String) {
+    val ctx = LocalContext.current
+    @Suppress("UNUSED_VARIABLE") val v = ExtPadsCtl.version.intValue
+    val pads = ExtPadsCtl.byPlayer().filter { !it.away }
+    val seated = ExtPadsCtl.seatPadHere()
+    val choices = listOf(PadTest.THOR to (seated?.let { "${it.name} (as the Thor's)" } ?: "The Thor")) +
+        pads.map { it.key to it.name }
+    // 1.5-beta3 step C (V12): each one's mark (its outline, player, battery): two identical controllers tell apart. Step C
+    // review: drawn for the selected tile's fill; the Thor's option shows the controller playing as it beside the Thor
+    app.wayfinder.ui.GlassSegmentedControl(choices.map { it.second }, choices.indexOfFirst { it.first == sel }, Modifier.fillMaxWidth(),
+        collapse = false, pictures = picturesOf(choices.size) { i, picked ->
+            val p = pads.firstOrNull { it.key == choices[i].first }
+            if (p == null) PadMark(PicFamily.THOR, ExtPadsCtl.playerNo(ctx, null), pictureWidth = 32, selected = picked,
+                inside = seated?.let { picFamilyOf(it) })
+            else PadMarkOf(ctx, p, pictureWidth = 32, selected = picked)
+        }) { PadTest.show(choices[it].first) }
+}
+
 @Composable
 private fun TestDrawing(look: PadLook, modifier: Modifier) {
     val art = remember(look) { PadArts.full(look) }
@@ -580,7 +610,7 @@ private fun KeptLine(kept: List<Pair<ThorButton, String>>) {
     val text = buildAnnotatedString {
         for ((t, b) in words) {
             val at = length
-            if (b != null && b in lit) { withStyle(SpanStyle(color = g.onAccent)) { append(t) }; spans += at until length } else append(t)
+            if (b != null && b in lit) { withStyle(SpanStyle(color = g.onAccent)) { append(t) }; spans += at until length } else append(app.wayfinder.ui.tr(t))
         }
     }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -593,6 +623,13 @@ private fun KeptLine(kept: List<Pair<ThorButton, String>>) {
         }
     }, color = g.textTertiary, style = MaterialTheme.typography.bodySmall, onTextLayout = { layout = it })
 }
+
+/** D-pass INP-187: the stick card's "At rest" line wraps to this many lines (the bottom screen's cards are narrow). */
+internal const val STICK_REST_LINES = 3   // b3y (T10, R2 F2): 2 cut "At rest: move it, let go, leave it 3 s…"
+
+/** b3z (Y pass): the stick card's "At rest" line before a reading. It ended in a real "…" ("leave it 3 s…"), which read as
+ *  text cut off. */
+internal const val STICK_REST_WAIT = "At rest: move it, let go, then wait 3 s"
 
 @Composable
 private fun StickCard(name: String, x: Float, y: Float, drift: Float?, shape: StickShape, modifier: Modifier) {
@@ -621,8 +658,12 @@ private fun StickCard(name: String, x: Float, y: Float, drift: Float?, shape: St
                 drawCircle(ring, 11f, Offset(c.x + x.coerceIn(-1f, 1f) * r, c.y + y.coerceIn(-1f, 1f) * r), style = Stroke(3f))   // raw
                 drawCircle(accent, 9f, Offset(c.x + gx.coerceIn(-1f, 1f) * r, c.y + gy.coerceIn(-1f, 1f) * r))   // the game
             }
-            Text(drift?.let { "At rest: ${"%.1f".format(it)} % from centre" } ?: "At rest: move it, let go, leave it 3 s…",
-                color = if ((drift ?: 0f) > 3f) warn else g.textSecondary, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Text(drift?.let { "At rest: ${"%.1f".format(it)} % from centre" } ?: STICK_REST_WAIT,
+                // D-pass INP-187 / CTL-162: two lines at most, centred — on the bottom screen one line kept only "At rest: move
+                // it, let go," (the word wrap dropped the rest, no "…")
+                color = if ((drift ?: 0f) > 3f) warn else g.textSecondary, style = MaterialTheme.typography.labelLarge,
+                maxLines = STICK_REST_LINES, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }

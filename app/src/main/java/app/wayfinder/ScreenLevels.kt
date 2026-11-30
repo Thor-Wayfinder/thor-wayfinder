@@ -97,7 +97,10 @@ object ScreenLevels {
     fun bothPos(levels: Map<Int, Float>): Float = levels.values.map { toSlider(it) }.average().toFloat()
 
     /** One press: ±5 % on the eye's scale (the % the sliders show). */
-    fun step(value: Float, dir: Int): Float = fromSlider(sqrt(value) + dir * 0.05f)
+    fun step(value: Float, dir: Int): Float = fromSlider(sqrt(value) + dir * STEP)
+    /** One step, in %; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    const val STEP_PCT = 5
+    private const val STEP = STEP_PCT / 100f
 
     fun percent(value: Float): Int = (sqrt(value) * 100).roundToInt()
 
@@ -107,6 +110,19 @@ object ScreenLevels {
 
     /** Brightness always lands on 5 % steps (5 … 100 % — never 2 % or 77 %). */
     fun snap(pos: Float): Float = (Math.round(pos * 20f) / 20f).coerceIn(0.05f, 1f)
+
+    /** 1.5-beta3 (bottom_black M7): Wayfinder's lowest level ([snap]'s 5 %, squared). */
+    const val FLOOR = 0.0025f
+    /** [FLOOR] in % (the % the sliders show). */
+    const val FLOOR_PCT = 5
+    /** b3x review (M7): [v] is at or under Wayfinder's lowest, read by its % ([percent]). A float compare with [FLOOR] missed
+     *  Wayfinder's own 5 %: [fromSlider] gives 0.05f * 0.05f = 0.0025000002f, one float step above 0.0025f. */
+    fun atFloor(v: Float): Boolean = percent(v) <= FLOOR_PCT
+    /** A level below anything Wayfinder sets: the screen counts as dark (another app or tool put it there). One value for the
+     *  dark check and the repair (they were two). */
+    const val DARK_BELOW = 0.002f
+    /** "Turn it back on" lifts a level at or under [FLOOR] to this (a low level you can see). */
+    const val REPAIR_LEVEL = 0.09f
 
     /** Forget cached levels (something else may have changed them). */
     fun invalidate() = cache.clear()

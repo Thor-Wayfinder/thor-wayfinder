@@ -602,6 +602,14 @@ static void hx_tap_say(void) {
     for (int i = 0; i < n; i++) hx_sayf("W %d %d", c[i], v[i]);
 }
 
+/** 1.5-beta3 D-10: a stick the combos' hold just started to hold back, said where it is ("J 3 <axis> <value>", both axes:
+ *  fx/wfmap.h [wf_chord_said]), as wfpad's chord_say: the app's gated flicks of this controller start from there. After each
+ *  source change and at a new map ([hx_swap_map]). */
+static void hx_chord_say(void) {
+    int c[4], v[4], n = wf_chord_said(&HX.ws, c, v);
+    for (int i = 0; i < n; i++) hx_sayf("J %d %d %d", EV_ABS, c[i], v[i]);
+}
+
 /** b19 review: the loop wakes until the shift button's lone tap is over (a pad that reports only on change sends nothing
  *  meanwhile): the copy's tap and the "W <shift> 0" alike. [hx_tap_timer]: a tap is set, over or not (wfhid.c's loop wakes
  *  every 15 ms). [hx_tap_over], after the loop's flush: a tap past its end is forgotten (that flush let it go), so the loop
@@ -646,7 +654,9 @@ static void hx_src_key(int printed, int v) {
     int code = HX.ws.xbox ? wf_swap_face(printed) : printed;
     int p;
     /* withheld from the game (its Home — the Thor's — held): to Wayfinder for its combos, as the Thor's copy does */
-    if (wf_event(&HX.ws, EV_KEY, code, v, &p)) hx_sayf("J %d %d %d", EV_KEY, p, v);
+    /* 1.5-beta3 D-10 review: a trigger the combos' hold took is said as the copy's trigger it is (fx/wfmap.h wf_echo_code) */
+    if (wf_event(&HX.ws, EV_KEY, code, v, &p)) hx_sayf("J %d %d %d", EV_KEY, wf_echo_code(&HX.ws, p), v);
+    hx_chord_say();                               /* 1.5-beta3 D-10: a modifier just went down: where the held-back stick is */
     wf_fire_edge(&HX.ws, &HX.wm, p, v);
     /* a button the game's controls give to Wayfinder (a key, an action, a macro): Wayfinder plays it ("W") */
     if (wf_ext_event(&HX.ws, &HX.wm, p, v)) hx_sayf("W %d %d", p, v);
@@ -654,7 +664,8 @@ static void hx_src_key(int printed, int v) {
     if (p >= 0 && p < WF_NK && (HX.watch_key[p] || HX.vsaid_key[p])) { HX.vsaid_key[p] = v != 0; hx_sayf("V %d %d %d", EV_KEY, p, v); }
 }
 static void hx_src_abs(int a, int old, int v) {
-    int p; if (wf_event(&HX.ws, EV_ABS, a, v, &p)) hx_sayf("J %d %d %d", EV_ABS, a, v);
+    int p; if (wf_event(&HX.ws, EV_ABS, a, v, &p)) hx_sayf("J %d %d %d", EV_ABS, wf_echo_code(&HX.ws, a), v);   /* D-10 review */
+    hx_chord_say();                               /* 1.5-beta3 D-10: a D-pad modifier, a stick back at rest under one */
     int dc[4], dv[4], n = wf_dir_ext(&HX.ws, &HX.wm, a, old, v, dc, dv);   /* a D-pad direction that is Wayfinder's */
     for (int j = 0; j < n; j++) hx_sayf("W %d %d", dc[j], dv[j]);
     /* dev build 17 (theme G): a watched control ("w"), raw; its D-pad also while its own AYN is held (AYN + D-pad combos:
@@ -743,6 +754,7 @@ static void hx_swap_map(const wf_map *m) {
     if (s->shift && s->shift != m->shift && s->key[s->shift]) s->ckey[s->shift] = 1;
     if (m->shift && m->shift != s->shift && s->key[m->shift]) { s->shift_used = 1; hx_sayf("J %d %d 1", EV_KEY, m->shift); }
     HX.wm = *m; wf_state_map(s, m); s->shift_tap_until = 0;   /* b18h: with what the copy shows of each key */
+    hx_chord_say();                            /* 1.5-beta3 D-10: a new table while a modifier is held */
     /* the gate follows what is held now (Home keeps it open), with wf_event's bookkeeping when it opens or closes */
     int g = wf_gate(s);
     if (g && !s->gated) {                      /* opens: what is held now is not consumed */

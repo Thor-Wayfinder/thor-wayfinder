@@ -100,6 +100,9 @@ class KeyboardController(private val sink: () -> KeySink?) {
          * stopped at the top key row and it couldn't be reached with the controller.
          */
         const val BAR = -1
+        /** 1.5-beta3 (step K): [focus]'s row for the candidates row, while composing: Up from the top key row
+         *  lights it first (←/→ = the lit candidate, A puts it in), Up again the bar's buttons, Down back to the key it left. */
+        const val CANDS = -2
     }
     /** The top bar shows its move button (another screen is there) — the host says, as it draws the bar. */
     var canMove: () -> Boolean = { false }
@@ -142,6 +145,126 @@ class KeyboardController(private val sink: () -> KeySink?) {
         val list = ids.mapNotNull { layoutById(it) }.ifEmpty { listOf(ALL_LAYOUTS.first()) }
         layouts = list
         layoutIndex = list.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+        // step K: the data of an engine no layout uses any more is let go
+        ImeData.keep(list.mapNotNull { it.engine }.toSet())
+        engineFollowsLayout()
+    }
+
+    // ── 1.5-beta3 (step K): the composing engine ─────────────────────────────────────
+    /** The current layout's engine ([KbLayout.engine]), or null. The buffer lives here, not in the field. */
+    var composer: Composer? = null
+        private set
+    private var composerEngine: String? = null
+    /** What is being composed ([Composer.shown]), "" = nothing: the candidates row shows only then. */
+    var composing by mutableStateOf("")
+        private set
+    /** What it can become ([Composer.candidates]). */
+    var cands by mutableStateOf<List<Cand>>(emptyList())
+        private set
+    /** The lit candidate; -1 = the composing box (what was typed: Japanese before Space converts). */
+    var candIndex by mutableIntStateOf(-1)
+        private set
+    /** The field takes composing ([Composers.composes]: not a password, not numbers): the host says at each field's start.
+     *  Off, the letters go straight in, as on any other layout. */
+    var composeAllowed by mutableStateOf(true)
+    /** The engine in use for this field, or null (none, or the field doesn't compose). */
+    private fun engine(): Composer? = composer?.takeIf { composeAllowed }
+    /** Something is being composed: the candidates row shows, L1 / R1 move its lit candidate. */
+    fun isComposing(): Boolean = composing.isNotEmpty()
+
+    /** The layout changed: its engine (the old one's buffer is sent first, [finishComposing]); the same engine is kept
+     *  with its buffer (a new field's setLayouts). Its data is asked for ([ImeData.want]). */
+    private fun engineFollowsLayout() {
+        val want = layout.engine
+        if (want == null) {
+            if (composer != null) { finishComposing(); composer = null; composerEngine = null; showComposing() }
+            return
+        }
+        if (composer == null || composerEngine != want) {
+            finishComposing(); composer = Composers.of(want); composerEngine = want; showComposing()
+        }
+        ImeData.want(want)
+    }
+
+    /** The buffer changed (or the data came): the strip, the candidates and the lit one follow: the first (Chinese) or
+     *  none (Japanese, until Space converts). A lit candidates row with the buffer gone: back to the key it was left from. */
+    fun showComposing() {
+        val c = composer
+        composing = c?.shown.orEmpty()
+        cands = if (c == null || c.isEmpty) emptyList() else c.candidates()
+        candIndex = if (c == null || c.spaceConverts || cands.isEmpty()) -1 else 0
+        if (composing.isEmpty() && focus?.first == CANDS) focus = 0 to barFrom.coerceIn(0, rows()[0].lastIndex)
+        edits++
+    }
+
+    /** Sends the buffer as typed ([Composer.raw]) and empties it: B, leaving the field, the keys closing, another layout,
+     *  a password field, a key the engine doesn't take. Nothing typed is ever lost. */
+    fun finishComposing() {
+        val c = composer ?: return
+        if (c.isEmpty) return
+        val t = c.raw(); c.clear()
+        sink()?.commit(t)
+        showComposing()
+        afterEdit()
+    }
+
+    /** Review (correctness 1): empties the buffer WITHOUT sending it: another box took the field's place on the same view
+     *  ([ThorKeyboardService.onStartInput]); its letters belong to the box that went, never to the new one. */
+    fun dropComposing() {
+        val c = composer ?: return
+        if (c.isEmpty) return
+        c.clear()
+        showComposing()
+    }
+
+    /** Sends [cand] (the part of the buffer it doesn't use stays composing). */
+    private fun putIn(cand: Cand) {
+        val c = composer ?: return
+        val t = c.pick(cand)
+        sink()?.commit(t)
+        showComposing()
+        afterEdit()
+    }
+
+    /** Touch: a tap on the candidates row's box [i] (-1 = the composing box: what was typed). */
+    fun tapCand(i: Int) { if (i < 0) finishComposing() else cands.getOrNull(i)?.let { putIn(it) } }
+
+    /** L1 / R1 (and ←/→ on a lit candidates row): the lit candidate moves, the row scrolls; it stops at the ends. */
+    fun moveCand(delta: Int) {
+        val c = composer ?: return
+        if (cands.isEmpty()) return
+        candIndex = Composers.step(candIndex, delta, cands.size, fromNone = c.spaceConverts, wrap = false)
+    }
+
+    /** The lit candidate goes in (the composing box lit: what was typed). */
+    fun litIn() = tapCand(candIndex)
+
+    /** A key's text while composing ([press]): true = handled here. The number row's 1 to 9 pick candidates; after a
+     *  conversion (Japanese: Space lit a candidate) the lit one goes in first; a letter the engine takes goes into the
+     *  buffer; anything else sends the buffer as typed first and is then typed as usual (false). */
+    private fun composeKey(c: Composer, text: String): Boolean {
+        if (!c.isEmpty && page == Page.LETTERS && numberRowShown() && text.length == 1) {
+            val i = Composers.digitPick(text[0], cands.size)
+            if (i >= 0) { putIn(cands[i]); return true }
+        }
+        if (c.spaceConverts && candIndex >= 0) cands.getOrNull(candIndex)?.let { putIn(it) }
+        if (c.type(text)) { showComposing(); return true }
+        finishComposing()
+        return false
+    }
+
+    /** Space / Enter / Backspace while composing ([press]): true = handled here. */
+    private fun composeControl(c: Composer, kind: KeyKind): Boolean {
+        if (c.isEmpty) return false
+        when (kind) {
+            // Japanese: Space converts, then lights the next (round to what was typed); Chinese: the lit one goes in
+            KeyKind.SPACE -> if (c.spaceConverts) candIndex = Composers.step(candIndex, 1, cands.size, fromNone = true, wrap = true) else litIn()
+            // Enter / Start: what is lit goes in (Japanese after a conversion), else what was typed; no Enter is sent
+            KeyKind.ENTER -> if (c.spaceConverts && candIndex >= 0) litIn() else finishComposing()
+            KeyKind.BACKSPACE -> { c.backspace(); showComposing() }
+            else -> return false
+        }
+        return true
     }
 
     /** The key grid of the current page. */
@@ -153,9 +276,9 @@ class KeyboardController(private val sink: () -> KeySink?) {
             KeySpec(KeyKind.GLOBE),
             KeySpec(KeyKind.CLIPBOARD),      // 1.3.2 (GitHub #45)
             KeySpec(KeyKind.TO_EMOJI),       // 1.3.2 (GitHub #48)
-            KeySpec(KeyKind.CHAR, if (l.id == "ar") "،" else ","),
+            KeySpec(KeyKind.CHAR, l.comma),                                 // step K: the layout's (Arabic ،, Japanese 、)
             KeySpec(KeyKind.SPACE, weight = 5f),
-            KeySpec(KeyKind.CHAR, "."),
+            KeySpec(KeyKind.CHAR, l.fullStop),
             KeySpec(KeyKind.ENTER, weight = 1.5f),
         )
         return when (page) {
@@ -192,7 +315,7 @@ class KeyboardController(private val sink: () -> KeySink?) {
 
     // ── pressing ─────────────────────────────────────────────────────────
     /** 1.3: Space held and slid — the text cursor moves ([delta] characters). */
-    fun slideCursor(delta: Int) { if (delta != 0) sink()?.moveCursor(delta) }
+    fun slideCursor(delta: Int) { if (delta != 0) { finishComposing(); sink()?.moveCursor(delta) } }   // step K: the buffer first
 
     /** 1.5-beta2 (GitHub #129, review): a held key's next repeat may go (Backspace held, KeyboardUi): only once the field has
      *  had the previous one. The typing goes out on its own thread now, so without this a slow field (Chrome loading a page)
@@ -202,6 +325,11 @@ class KeyboardController(private val sink: () -> KeySink?) {
     fun press(key: KeySpec) {
         val s = sink() ?: return
         if (shiftHeld && key.kind != KeyKind.SHIFT) shiftUsed = true          // Q2: L2's release is a hold's then
+        // step K: a composing layout's keys go to its engine first
+        engine()?.let { c ->
+            if (key.kind == KeyKind.CHAR && composeKey(c, display(key))) { if (shift == Shift.ONCE) shift = Shift.OFF; return }
+            if (composeControl(c, key.kind)) return
+        }
         when (key.kind) {
             KeyKind.CHAR -> {
                 s.commit(display(key))
@@ -244,9 +372,11 @@ class KeyboardController(private val sink: () -> KeySink?) {
     private fun toPage(p: Page) { val n = rows().size; page = p; clampFocus(n) }
 
     fun nextLayout() {
+        finishComposing()                                                   // step K: the buffer goes in as typed first
         val n = rows().size
         if (layouts.size > 1) layoutIndex = (layoutIndex + 1) % layouts.size
         page = Page.LETTERS; clampFocus(n)
+        engineFollowsLayout()
         onLayoutChanged?.invoke(layout.id)
     }
 
@@ -328,6 +458,8 @@ class KeyboardController(private val sink: () -> KeySink?) {
         popup = null
         if (option == null) return
         if (shiftHeld) shiftUsed = true                                     // Q2
+        // step K: an option the engine takes goes into the buffer (Japanese ー); any other sends the buffer first
+        engine()?.let { c -> if (c.type(option)) { showComposing(); return }; finishComposing() }
         sink()?.commit(option)
         if (shift == Shift.ONCE) shift = Shift.OFF
         afterEdit()
@@ -349,11 +481,18 @@ class KeyboardController(private val sink: () -> KeySink?) {
         val (r0, c0) = focus ?: run { focus = defaultFocus(grid); return }
         if (r0 == BAR) {
             // b18n (N3-ui 1): on the top bar — ←/→ along its buttons (wrapping, as a key row), Down back to the key it left
+            // (step K: Down to the candidates row while composing)
             val bar = barKeys()
-            if (dy > 0) focus = 0 to barFrom.coerceIn(0, grid[0].lastIndex)
+            if (dy > 0) focus = if (isComposing()) CANDS to 0 else 0 to barFrom.coerceIn(0, grid[0].lastIndex)
             else if (dx != 0) focus = BAR to ((c0 + dx) % bar.size + bar.size) % bar.size
+        } else if (r0 == CANDS) {
+            // step K: ←/→ = the lit candidate, Up = the bar's buttons, Down = the key it was left from
+            if (dy < 0) focus = BAR to 0
+            else if (dy > 0) focus = 0 to barFrom.coerceIn(0, grid[0].lastIndex)
+            else if (dx != 0) moveCand(dx)
         } else if (dy < 0 && r0 == 0) {
-            barFrom = c0; focus = BAR to 0                                  // b18n (N3-ui 1): Up from the top key row: the bar
+            // b18n (N3-ui 1): Up from the top key row: the bar; step K: the candidates row first while composing
+            barFrom = c0; focus = if (isComposing()) CANDS to 0 else BAR to 0
         } else if (dy != 0) {
             val r1 = (r0 + dy).coerceIn(0, grid.lastIndex)
             if (r1 != r0) focus = r1 to nearestColumn(grid[r0], c0, grid[r1])
@@ -387,9 +526,14 @@ class KeyboardController(private val sink: () -> KeySink?) {
         popup?.let { (_, opts) -> choosePopup(opts[popupIndex]); return }
         val a = armed; armed = null
         // the focus when A went down (#61); the bar's buttons are on every page
-        val at = a?.takeIf { it.first == page || it.second.first == BAR }?.second
+        val at = a?.takeIf { it.first == page || it.second.first == BAR || it.second.first == CANDS }?.second
         // b18n (N3-ui 1): a lit bar button does what its tap does
         (at ?: focus)?.takeIf { it.first == BAR }?.let { f -> barKeys().getOrNull(f.second)?.let { pressBar(it) }; return }
+        // step K: on the lit candidates row, A puts the lit candidate in (the composing box lit: what was typed)
+        if ((at ?: focus)?.first == CANDS) {
+            if (isComposing()) litIn() else focus = 0 to barFrom.coerceIn(0, rows()[0].lastIndex)
+            return
+        }
         val k = at?.let { rows().getOrNull(it.first)?.getOrNull(it.second) }
             ?: focusedKey() ?: run { focus = defaultFocus(rows()); return }
         val caps = armedCaps; armedCaps = false
@@ -422,6 +566,7 @@ class KeyboardController(private val sink: () -> KeySink?) {
     private fun clampFocus(fromRows: Int = rows().size) {
         val f = focus ?: return
         if (f.first == BAR) { focus = BAR to f.second.coerceIn(0, barKeys().lastIndex); return }   // b18n: the bar stays lit
+        if (f.first == CANDS) { if (!isComposing()) focus = 0 to barFrom.coerceIn(0, rows()[0].lastIndex); return }   // step K
         val grid = rows()
         val r = (f.first + grid.size - fromRows).coerceIn(0, grid.lastIndex)
         focus = r to f.second.coerceIn(0, grid[r].lastIndex)
@@ -477,11 +622,31 @@ internal object KeyboardRules {
     fun keysOnOther(moved: Boolean?, placementOther: Boolean, fieldOnTop: Boolean, otherScreen: Boolean): Boolean =
         otherScreen && (moved ?: (placementOther && fieldOnTop))
 
-    /** 1.5-beta2 (GitHub #144): the screen the keys can go to besides the field's ([other]: the first other display), none
-     *  while the Thor is [docked] on a TV or monitor. Docked, the TV shows the top screen and the bottom one is dark (AYN's
-     *  black cover, or Wayfinder's dock blank) or is the TV itself: "Bottom screen" put the keys where nobody could see or
-     *  touch them. So docked, the keys open on the field's screen (the one the TV shows) and "Move" isn't offered. */
-    fun keysOtherScreen(docked: Boolean, other: Int?): Int? = if (docked) null else other
+    /** 1.5-beta2 (GitHub #144): docked, the TV shows the top screen and the bottom one is dark (AYN's black cover, or
+     *  Wayfinder's dock blank): "Bottom screen" put the keys where nobody could see or touch them. GitHub #153: the screen the
+     *  keys can go to from a field on [field] is the other one of the device's two screens, the top [top] and the bottom
+     *  [second] ([app.wayfinder.ScreenState.second]): from the field's own screen, so a field on the bottom gets the top. None
+     *  with one screen or docked with the bottom dark ([layout] not TWO), and none for a field on any other display: never a
+     *  private or virtual one (a recording's), never a TV. A dock that leaves both screens lit keeps its two (decision Q1). */
+    fun otherScreen(field: Int, layout: app.wayfinder.ScreenLayout, top: Int, second: Int?): Int? = when {
+        layout != app.wayfinder.ScreenLayout.TWO || second == null || second == top -> null
+        field == top -> second
+        field == second -> top
+        else -> null
+    }
+
+    /** GitHub #153: the part of the field's own screen (a TV) the keys take as an overlay, as the keyboard window's height. */
+    const val FIELD_KEYS_PART = 0.5f
+
+    /** GitHub #153: the screen the keys open on as an overlay (no keyboard window there: the bottom screen's path), null = in the
+     *  keyboard window on the field's own screen. A field on a TV ([layout] DOCKED, [field] one of [tvs]): on the TV itself, as
+     *  the bottom screen's keys are (Android would put the keyboard window on the device's own screen, out of sight). Else the
+     *  other screen [other] when the keys go there ([wantOther], [keysOnOther]). */
+    fun keysScreen(field: Int, layout: app.wayfinder.ScreenLayout, tvs: List<Int>, other: Int?, wantOther: Boolean): Int? = when {
+        layout == app.wayfinder.ScreenLayout.DOCKED && field in tvs -> field
+        wantOther -> other
+        else -> null
+    }
 
     /** 1.5-beta2 (Q2): a hold of a controller button on the keys (ms) — A's accents ([ThorKeyboardService]), L2's Shift
      *  (here and on Keyboard & mouse, [app.wayfinder.deck.DeckState.shiftLet]). */
@@ -563,7 +728,7 @@ internal object KeyboardWords {
      * legend say it.
      */
     fun strip(screen: String, dpadKeys: Boolean, enter: EnterAction, look: app.wayfinder.PadLook): String =
-        "⌨  Typing on the $screen · ${pickWith(dpadKeys)}: pick a key · " +
+        "Typing on the $screen · ${pickWith(dpadKeys)}: pick a key · " +                // b3zb: no emoji tag (rule 16)
             "${app.wayfinder.Say.key(app.wayfinder.ThorButton.START)} ${enterWord(enter)} · " +
             "${app.wayfinder.Say.keyMenu(app.wayfinder.ThorButton.B, look)} close"
 }

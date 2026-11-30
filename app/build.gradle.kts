@@ -26,8 +26,8 @@ android {
         // getWindowsOnAllDisplays(), both API 30 — the app cannot function below that.
         minSdk = 30
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.5-beta2"
+        versionCode = 11
+        versionName = "1.5-beta3"
 
     }
 

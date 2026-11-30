@@ -102,6 +102,32 @@ object PerfProfiles {
             .onFailure { Log.w(TAG, "can't watch the fan: $it") }
     }
 
+    /** 1.5-beta3 dfix (PNL-151): the fan each performance level had when the quick panel's Performance tile left it. */
+    private val fanByPerf = FanByPerf(FanByPerf.KEEP_MS)
+
+    /** 1.5-beta3 dfix (PNL-151): the quick panel's Performance tile moved [from] → [to] with the fan on [fanBefore]. AYN's own
+     *  link then sets the fan for the new level (Smart at Medium and High, Quiet at Standard): a round trip Standard → Medium →
+     *  High → Standard left the owner's Smart fan on Quiet, and only a Custom fan was put back ([keepCustomFan]). Each level gets
+     *  back the fan it had when the tile left it, once AYN has reacted; a level not left by the tile yet keeps AYN's. */
+    fun keepFanAcross(ctx: Context, from: Int, fanBefore: Int, to: Int) {
+        val now = SystemClock.uptimeMillis()
+        if (fanBefore >= 0) fanByPerf.left(from, fanBefore, now)
+        val want = fanByPerf.fanFor(to, now) ?: return
+        if (Tuners.ownsFanAndHz(ctx)) return   // Pulse drives the fan: never written by us (D-13)
+        val cr = ctx.applicationContext.contentResolver
+        worker.execute {
+            Thread.sleep(FanByPerf.AYN_REACTS_MS)
+            repeat(FanByPerf.TRIES) {
+                if (Settings.System.getInt(cr, "performance_mode", -1) != to) return@execute   // moved on meanwhile
+                if (Settings.System.getInt(cr, "fan_mode", -1) == want) return@execute
+                markOwn(want)
+                PServiceBridge.exec("settings put system fan_mode $want")
+                Log.i(TAG, "performance $from → $to: the fan this level had ($want) again")
+                Thread.sleep(FanByPerf.RETRY_MS)
+            }
+        }
+    }
+
     /** Something else changed the mode behind our back (the lid heat guard): apply again next time. */
     fun forget() { active = Triple(-1, -1, -1) }
 
@@ -178,5 +204,25 @@ object PerfProfiles {
     fun restoreIfLeftOver(ctx: Context) {
         val p = prefs(ctx)
         if (p.contains("base_perf") || p.contains("base_fan") || p.contains("base_peak")) { forget(); apply(ctx, null, null, null) }
+    }
+}
+
+/** 1.5-beta3 dfix (PNL-151): the fan ([FanMode] value) each performance level had when the quick panel's tile left it, for a
+ *  while ([keepMs]): the tile's round trip gives each level its fan back, whatever AYN's link set meanwhile. Pure
+ *  (DfixOverlaysTest). */
+internal class FanByPerf(private val keepMs: Long) {
+    private val at = HashMap<Int, Pair<Int, Long>>()
+    /** The tile left level [perf] at [now] with the fan on [fan]. */
+    @Synchronized fun left(perf: Int, fan: Int, now: Long) { at[perf] = fan to now }
+    /** The fan level [perf] had, if the tile left it less than [keepMs] ago; null: AYN's choice stays. */
+    @Synchronized fun fanFor(perf: Int, now: Long): Int? = at[perf]?.takeIf { now - it.second in 0..keepMs }?.first
+
+    companion object {
+        /** A round trip of the tile (three presses, maybe a look at the game between them) fits well within this. */
+        const val KEEP_MS = 5 * 60_000L
+        /** AYN's link sets its fan this long after the level changes (PerfProfiles.apply waits 1.2 s for the same). */
+        const val AYN_REACTS_MS = 1500L
+        const val TRIES = 3
+        const val RETRY_MS = 700L
     }
 }

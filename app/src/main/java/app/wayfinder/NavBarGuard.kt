@@ -13,10 +13,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * app hides itself can still read "visible"), and each rewrite shows the bar for a moment. Now: the top screen's bar
  * only, still there a second later, and after two rewrites that change nothing it stops until the next boot.
  * A switch too (Screens → "Keep the navigation bar hidden").
+ *
+ * 1.5-beta3: the same switch hides the gesture bar too ([GestureHandle], checked from [poke]).
  */
 object NavBarGuard {
-    private const val EVERY_MS = 8_000L
-    private const val MAX_USELESS = 2
+    internal const val EVERY_MS = 8_000L   // 1.5-beta3 step H0: a named constant, so the help text reads it (never typed)
+    internal const val MAX_USELESS = 2   // 1.5-beta3 step H1: internal, the help text reads it
     @Volatile private var last = 0L
     /** 1.4: AYN's "hide the navigation bar" (global hide_nav_bar = 1), as last read; null = not read yet. */
     @Volatile var navHidden: Boolean? = null
@@ -42,6 +44,7 @@ object NavBarGuard {
             "f&&/mViewVisibility=/{print; f=0}' | grep -c 'mViewVisibility=0x0 '")?.trim()?.toIntOrNull() ?: 0) > 0
 
     fun poke() {
+        GestureHandle.poke()   // 1.5-beta3 (2026-11-27): the gesture bar too, on its own clock, before the guard's stops
         val now = SystemClock.uptimeMillis()
         if (!AppSettings.navGuard || useless >= MAX_USELESS) return
         if (now - last < EVERY_MS || !PServiceBridge.cachedAvailable() || !busy.compareAndSet(false, true)) return

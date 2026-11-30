@@ -12,7 +12,8 @@ import app.wayfinder.keyboard.WeightedRows
  */
 internal object DeckNav {
     /** A cell the controller can light: its [id] (what the deck runs: [InputDeckOverlay.runCell]) and its width. */
-    data class Cell(val id: String, val weight: Float = 1f)
+    /** b3zc (O-Y2-4): [careful], a key a stray A must not meet by chance ([DeckKey.careful]). */
+    data class Cell(val id: String, val weight: Float = 1f, val careful: Boolean = false)
     /** Where the light is: cell [col] of row [row]. */
     data class Lit(val row: Int, val col: Int)
 
@@ -24,6 +25,8 @@ internal object DeckNav {
     /** b2 (switch): the footer's "Use the controller here" switch (it replaced "Give the controller to the game": the deck
      *  opens on the screen the controller isn't on, so the game has it already; A on it gives it back, as B does). */
     const val USE = "use"
+    /** b3za (Z5-S3): the Guide tab's "Retry" while its page could not load (its body: the light lands on it). */
+    const val RETRY = "guide:retry"
     const val TP_MODE = "tp:mode"
     const val TP_LEFT = "tp:left"
     const val TP_MIDDLE = "tp:middle"
@@ -64,6 +67,8 @@ internal object DeckNav {
         val clips: Int = 0,
         val pcKeys: Boolean = false,
         val footer: Boolean = true,
+        /** b3za (Z5-S3): the Guide's page could not load: its Retry is the body. */
+        val retry: Boolean = false,
     )
 
     /** The rows the controller walks, top to bottom ([Shown]); a row with no cell is left out. */
@@ -71,7 +76,7 @@ internal object DeckNav {
         val out = ArrayList<List<Cell>>()
         out += s.pads.map { Cell(tab(it)) } + Cell(tab(PAD_GUIDE)) + listOfNotNull(Cell(GYRO).takeIf { s.gyro }) + Cell(CLOSE)
         s.keys?.forEachIndexed { r, row ->
-            val cells = row.withIndex().filter { it.value.label.isNotEmpty() }.map { (c, k) -> Cell(key(r, c), k.weight) }
+            val cells = row.withIndex().filter { it.value.label.isNotEmpty() }.map { (c, k) -> Cell(key(r, c), k.weight, k.careful) }
             if (cells.isNotEmpty()) out += cells
         }
         s.trackpad?.let { t ->
@@ -84,6 +89,7 @@ internal object DeckNav {
             )
         }
         if (s.makeOwn) out += listOf(Cell(MAKE))
+        if (s.retry) out += listOf(Cell(RETRY))
         if (s.clips > 0) out += (0 until s.clips).map { Cell(clip(it)) }
         if (s.footer) out += listOfNotNull(Cell(SIMPLE).takeIf { s.pcKeys }, Cell(CLIPBOARD), Cell(USE))
         return out
@@ -127,6 +133,21 @@ internal object DeckNav {
         }
         if (dx != 0) return Lit(r, (c + dx).mod(rows[r].size))
         return Lit(r, c)
+    }
+
+    /** b3za (Z5-S2): the light after a pad change ([now]): the cell that pad had lit ([saved], L1 / R1 back to it), else the
+     *  same cell as before ([lit]), else [keep]'s nearest. */
+    fun onTab(now: List<List<Cell>>, saved: String?, lit: String?, old: List<List<Cell>>, at: Lit): Lit =
+        find(now, saved) ?: notCareful(now, find(now, lit) ?: keep(old, at, now))
+
+    /** b3zc (O-Y2-4): a light that a tab change (not the user) put on a [Cell.careful] key (the Emulator's Load state, where
+     *  one stray A loads a state over the game) moves to the nearest other key of its row, right first; a row of them only:
+     *  [first]. The user's own light ([onTab]'s saved one) stays where it was. */
+    fun notCareful(rows: List<List<Cell>>, at: Lit): Lit {
+        val row = rows.getOrNull(at.row) ?: return at
+        if (row.getOrNull(at.col)?.careful != true) return at
+        for (d in 1..row.size) for (c in listOf(at.col + d, at.col - d)) if (row.getOrNull(c)?.careful == false) return Lit(at.row, c)
+        return first(rows).let { f -> if (rows.getOrNull(f.row)?.getOrNull(f.col)?.careful == true) Lit(0, 0) else f }
     }
 
     /** After the rows changed ([old] → [new]: a pad changed, the clipboard row opened, a mode): the same cell if it is still

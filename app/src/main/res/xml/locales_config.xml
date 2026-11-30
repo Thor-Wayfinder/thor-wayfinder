@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 1.5-beta3 step K (F28): the languages Wayfinder ships (Android 13's per-app language: Settings > Apps > Wayfinder >
+     Language lists these). English, then one line per assets/lang/<tag>.po (LangSinkTest keeps the two lists the same). -->
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android">
+    <locale android:name="en" />
+</locale-config>

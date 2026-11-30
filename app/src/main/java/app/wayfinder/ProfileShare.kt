@@ -63,7 +63,7 @@ object ProfileShare {
         fun lines(): List<String> = buildList {
             if (actions > 0) add("$actions Wayfinder action${s(actions)} removed (shared files carry game controls only)")
             if (keys > 0) add("$keys system key${s(keys)} removed (only regular keyboard keys are allowed)")
-            if (macrosOff > 0) add("$macrosOff macro${s(macrosOff)} kept but OFF — check the steps, then turn ${if (macrosOff == 1) "it" else "them"} on")
+            if (macrosOff > 0) add("$macrosOff macro${s(macrosOff)} kept but OFF: check the steps, then turn ${if (macrosOff == 1) "it" else "them"} on")
             if (emptied > 0) add("$emptied button${s(emptied)} left unmapped (nothing safe remained)")
         }
         private fun s(n: Int) = if (n == 1) "" else "s"
@@ -142,12 +142,15 @@ object ProfileShare {
 
     /** Read a picked file, at most [max] bytes (null: too big / unreadable). */
     fun readBytes(ctx: Context, uri: Uri, max: Int): ByteArray? = runCatching {
-        ctx.contentResolver.openInputStream(uri)?.use { s ->
-            val out = java.io.ByteArrayOutputStream(); val chunk = ByteArray(8192)
-            while (out.size() <= max) { val n = s.read(chunk); if (n < 0) break; out.write(chunk, 0, n) }
-            if (out.size() > max) null else out.toByteArray()
-        }
+        ctx.contentResolver.openInputStream(uri)?.use { s -> readCapped(s, max) }
     }.getOrNull()
+
+    /** [readBytes]' cap on any stream (1.5-beta3 gate G1: ProfileShareFilterTest, BackupParseTest): null when over [max]. */
+    internal fun readCapped(s: java.io.InputStream, max: Int): ByteArray? {
+        val out = java.io.ByteArrayOutputStream(); val chunk = ByteArray(8192)
+        while (out.size() <= max) { val n = s.read(chunk); if (n < 0) break; out.write(chunk, 0, n) }
+        return if (out.size() > max) null else out.toByteArray()
+    }
 
     // ── import ─────────────────────────────────────────────────────────────
 
@@ -160,7 +163,7 @@ object ProfileShare {
     fun parse(ctx: Context, text: String): Pair<Incoming?, String?> {
         val o = runCatching { JSONObject(text) }.getOrNull() ?: return null to "That isn't a Wayfinder controls file."
         if (o.optString("format") != FORMAT) return null to "That isn't a Wayfinder controls file."
-        if (o.optInt("version", 0) > VERSION) return null to "This file was made by a newer Wayfinder — update Wayfinder first."
+        if (o.optInt("version", 0) > VERSION) return null to "This file was made by a newer Wayfinder: update Wayfinder first."
         val pkg = o.optString("app").takeIf { it.length <= 200 && PKG.matches(it) } ?: return null to "The file doesn't say which app it's for."
         val game = o.optString("game").takeIf { it.isNotEmpty() }?.let { g -> g.takeIf { GAME.matches(it) } ?: return null to "The game in the file isn't valid." }
         val appName = runCatching { label(ctx, pkg) }.getOrNull()?.takeIf { it != pkg }
@@ -222,7 +225,7 @@ object ProfileShare {
         }
         val anyMod = (r.buttons.values + r.alt.values + r.chords.map { it.target } + r.shifted.values).any { hasMod(it) }
         fun keep(t: RemapTarget): RemapTarget? = when (t) {
-            is RemapTarget.Button, is RemapTarget.Buttons, is RemapTarget.Mouse, RemapTarget.None -> t
+            is RemapTarget.Button, is RemapTarget.Buttons, is RemapTarget.Mouse, is RemapTarget.Touch, RemapTarget.None -> t
             is RemapTarget.Action -> { rep.actions++; null }
             is RemapTarget.Key ->
                 if (t.code !in SAFE_KEYS || ((anyMod || t.meta and CTRL_ALT != 0) && t.code in SHORTCUT_KEYS)) { rep.keys++; null }

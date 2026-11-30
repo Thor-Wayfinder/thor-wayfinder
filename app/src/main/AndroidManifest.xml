@@ -24,6 +24,12 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- 1.4: after a restart, check Wayfinder's service came back (Android can stop it while the Thor starts) -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 1.5-beta3 (F20, GitHub D#119): screen recording with the game's sound, only when Screens › Screenshots › Sound is
+         Game sound. RECORD_AUDIO is the permission Android asks for other apps' sound (playback capture); the microphone is
+         never recorded. A screen capture needs a foreground service of type mediaProjection. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <application
         android:allowBackup="false"
@@ -31,6 +37,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.Wayfinder">
 
@@ -62,6 +69,21 @@
             android:noHistory="true"
             android:exported="false" />
 
+
+        <!-- 1.5-beta3 (F20): Android's own question before each recording with sound (see-through, never in Recents; not
+             noHistory: the question covers it and its answer comes back to it). -->
+        <activity
+            android:name=".RecordConsentActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:exported="false" />
+
+        <!-- 1.5-beta3 (F20): the recording with sound while it runs (its notification has Stop). -->
+        <service
+            android:name=".RecordService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <!-- Sending a controls file / a backup to another app (share menu): read-only, one folder,
              only to the app the user picks (grantUriPermissions, not exported). -->

@@ -37,10 +37,12 @@ import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Icon
+import app.wayfinder.ui.Text
+import app.wayfinder.ui.UserText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,6 +57,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,7 +67,9 @@ import app.wayfinder.ThorButton
 import app.wayfinder.ui.ButtonGlyph
 import app.wayfinder.ui.LocalGlass
 import app.wayfinder.ui.ScreenIcon
-import app.wayfinder.ui.glassLight
+import app.wayfinder.ui.accentFill
+import app.wayfinder.ui.glassBevel
+import app.wayfinder.ui.keyRing
 import app.wayfinder.ui.Radii
 import app.wayfinder.ui.fillChip
 import app.wayfinder.ui.fillSubtle
@@ -72,6 +78,7 @@ import app.wayfinder.ui.keyFill
 import app.wayfinder.ui.pressVeil
 import app.wayfinder.ui.surfaceOverlay
 import app.wayfinder.ui.surfaceSolid
+import app.wayfinder.ui.boardWords
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -111,9 +118,18 @@ fun ThorKeyboardPanel(
             .padding(top = 6.dp),
     ) {
         Box(Modifier.padding(horizontal = BOARD_SIDE)) { TopBar(kb, overlay, preview, onHide, moveLabel, onMove) }
+        // 1.5-beta3 (step K): on the other screen the top bar keeps the preview (what is being composed drawn at
+        // the cursor, underlined), so a composing layout's candidates get a row of their own under it, there while the
+        // layout is in use (the keys don't jump when typing starts). In the keyboard window the top bar shows them
+        if (overlay && kb.layout.engine != null && kb.composeAllowed)
+            Box(Modifier.padding(horizontal = BOARD_SIDE).padding(top = rowGap).fillMaxWidth().height(CAND_ROW_BIG)) {
+                if (kb.isComposing()) CandidateRow(kb, big = true, Modifier.fillMaxSize())
+            }
         if (kb.helpOpen) {
-            KeyboardControlsLegend(Modifier.fillMaxWidth().weight(1f)
-                .padding(start = BOARD_SIDE, end = BOARD_SIDE, top = rowGap, bottom = BOARD_BOTTOM), big = overlay)
+            // review fix (step L): on a plate while the keys are see-through (boardWords: its words are on the board)
+            // step K: one more line while composing
+            KeyboardControlsLegend(composing = kb.isComposing(), spaceConverts = kb.composer?.spaceConverts == true, modifier = Modifier.fillMaxWidth().weight(1f)
+                .padding(start = BOARD_SIDE, end = BOARD_SIDE, top = rowGap, bottom = BOARD_BOTTOM).boardWords(g), big = overlay)
         } else androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             KeyRows(kb, overlay, maxWidth.value, maxHeight.value)
         }
@@ -187,9 +203,9 @@ private fun TopBar(kb: KeyboardController, overlay: Boolean, preview: Preview, o
                             .pointerInput(opt) { detectTapGestures { kb.choosePopup(opt) } }
                             .padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center,
-                    ) { Text(ClipHistory.preview(opt), color = if (sel) g.onAccent else g.textPrimary, fontSize = if (overlay) 20.sp else 16.sp, maxLines = 1) }
+                    ) { UserText(ClipHistory.preview(opt), color = if (sel) g.onAccent else g.textPrimary, fontSize = if (overlay) 20.sp else 16.sp, maxLines = 1) }
                 }
-                Box(Modifier.size(if (overlay) 56.dp else 40.dp).pointerInput(Unit) { detectTapGestures { kb.choosePopup(null) } },
+                Box(Modifier.size(if (overlay) 56.dp else 40.dp).boardWords(g, pad = false).pointerInput(Unit) { detectTapGestures { kb.choosePopup(null) } },
                     contentAlignment = Alignment.Center) { Text("×", color = g.textSecondary, fontSize = 18.sp) }
             }
         } else if (popup != null) {
@@ -221,20 +237,23 @@ private fun TopBar(kb: KeyboardController, overlay: Boolean, preview: Preview, o
                             .background(if (sel) g.accent else g.fillChip)
                             .pointerInput(opt) { detectTapGestures { kb.choosePopup(opt) } },
                         contentAlignment = Alignment.Center,
-                    ) { Text(opt, color = if (sel) g.onAccent else g.textPrimary, fontSize = if (overlay) 26.sp else 20.sp) }
+                    ) { UserText(opt, color = if (sel) g.onAccent else g.textPrimary, fontSize = if (overlay) 26.sp else 20.sp) }
                 }
-                Box(Modifier.size(box).pointerInput(Unit) { detectTapGestures { kb.choosePopup(null) } },
+                Box(Modifier.size(box).boardWords(g, pad = false).pointerInput(Unit) { detectTapGestures { kb.choosePopup(null) } },
                     contentAlignment = Alignment.Center) { Text("×", color = g.textSecondary, fontSize = 18.sp) }
             }
         } else if (overlay) {
-            // What you're typing on the other screen, right here.
+            // What you're typing on the other screen, right here. b3za (seeth rule): see-through keys keep the typed text on a
+            // solid backing (the board's colour, full alpha), as the labels and the ring: the page behind showed through it
             Box(
                 Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(Radii.Control))
-                    .background(g.fillWell)
+                    .background(previewBacking(g))
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.CenterStart,
-            ) { PreviewLine(preview) }
-        } else Spacer(Modifier.weight(1f))
+            ) { PreviewLine(preview, kb.composing) }
+        // step K: in the keyboard window, the candidates (first box: what is being composed) while composing
+        } else if (kb.isComposing()) CandidateRow(kb, big = false, Modifier.weight(1f).fillMaxHeight())
+        else Spacer(Modifier.weight(1f))
         // build 18 (KB2): the legend's key says what it opens ("?" read as a question); the move button says what it does,
         // with the screen it sends the keys to (ScreenIcon — "▲ Top screen" read as PlayStation's △ and as a status)
         // b18n (N3-ui 1): the controller lights them too (Up from the top key row, KeyboardController.BAR) — A presses the lit one
@@ -253,25 +272,103 @@ private fun TopBar(kb: KeyboardController, overlay: Boolean, preview: Preview, o
  * end and the cursor in sight — the start is cut instead of the cursor.
  */
 @Composable
-private fun PreviewLine(preview: Preview) {
+private fun PreviewLine(preview: Preview, composing: String = "") {
     val g = LocalGlass.current
-    if (preview.before.isEmpty() && preview.after.isEmpty()) {
+    if (preview.before.isEmpty() && preview.after.isEmpty() && composing.isEmpty()) {
         Text(KeyboardWords.TYPE_HERE, color = g.textTertiary, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         return
     }
-    val shownBefore = if (preview.before.length > 34) "…" + preview.before.takeLast(34) else preview.before
     val shownAfter = if (preview.after.length > 24) preview.after.take(24) + "…" else preview.after
+    // b3za (KBD-072): a "…" is drawn before the text when it is wider than its room (measured, not counted: a 34-letter rule
+    // put the "…" inside the part clipped away, about 16 letters fit), so a cut start always shows
+    var boxW by remember { mutableIntStateOf(0) }
+    var textW by remember { mutableIntStateOf(0) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        // the text before the cursor ends at the cursor: wider than its room, it is cut on the left
-        Box(Modifier.weight(1f, fill = false).clipToBounds(), contentAlignment = Alignment.CenterEnd) {
-            Text(shownBefore, Modifier.wrapContentWidth(Alignment.End, unbounded = true),
+        if (PreviewRules.cut(textW, boxW)) UserText("…", color = g.textSecondary, fontSize = 22.sp, maxLines = 1, softWrap = false)
+        // the text before the cursor ends at the cursor: wider than its room, it is cut on the left. Step K: what is being
+        // composed (not in the field yet) is drawn at the cursor, underlined, as phones draw it in the field
+        Box(Modifier.weight(1f, fill = false).clipToBounds().onSizeChanged { boxW = it.width }, contentAlignment = Alignment.CenterEnd) {
+            UserText(composedLine(preview.before, composing, g.accent),
+                Modifier.wrapContentWidth(Alignment.End, unbounded = true).onSizeChanged { textW = it.width },
                 color = g.textPrimary, fontSize = 22.sp, maxLines = 1, softWrap = false)
         }
         Text("▏", color = g.accent, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text(shownAfter, Modifier.widthIn(max = 160.dp), color = g.textSecondary, fontSize = 22.sp, maxLines = 1,
+        UserText(shownAfter, Modifier.widthIn(max = 160.dp), color = g.textSecondary, fontSize = 22.sp, maxLines = 1,
             softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
+
+/** b3za (seeth rule): the overlay's preview well: its usual fill, or with see-through keys the board's colour, opaque. */
+internal fun previewBacking(g: app.wayfinder.ui.GlassColors): Color =
+    if (g.surfaces.clear > 0f) g.surfaces.surfaceSolid.copy(alpha = 1f) else g.fillWell
+
+/** b3za (KBD-072): the preview's text before the cursor, measured: wider ([textW]) than its box ([boxW]) = cut on the left. */
+internal object PreviewRules {
+    fun cut(textW: Int, boxW: Int): Boolean = boxW > 0 && textW > boxW
+}
+
+/** Step K: the text before the cursor, then what is being composed, underlined (in [mark]'s colour). */
+private fun composedLine(before: String, composing: String, mark: Color): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        append(before)
+        if (composing.isNotEmpty()) {
+            pushStyle(androidx.compose.ui.text.SpanStyle(color = mark, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))
+            append(composing)
+            pop()
+        }
+    }
+
+/** 1.5-beta3 (step K): the candidates row while composing, as the long-press options row draws its boxes
+ *  (the lit one in the accent and scrolled into sight, a tap puts one in). First box: what is being composed (put in as
+ *  typed); then what it can become. With the number row on, 1 to 9 on the first nine (its keys pick them). The
+ *  controller's ring is on the lit box while the row itself is lit (Up from the top key row, [KeyboardController.CANDS]). */
+@Composable
+private fun CandidateRow(kb: KeyboardController, big: Boolean, modifier: Modifier) {
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    val cands = kb.cands
+    val lit = kb.candIndex
+    val ringed = kb.focus?.first == KeyboardController.CANDS
+    val numbers = kb.numberRowShown()
+    androidx.compose.runtime.LaunchedEffect(lit, cands) {
+        val item = lit + 1                                             // item 0 is the composing box
+        val info = state.layoutInfo
+        val v = info.visibleItemsInfo.firstOrNull { it.index == item }
+        val whole = v != null && v.offset >= info.viewportStartOffset && v.offset + v.size <= info.viewportEndOffset
+        if (!whole) state.animateScrollToItem(item)
+    }
+    androidx.compose.foundation.lazy.LazyRow(modifier, state = state, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        item { CandBox(kb, -1, kb.composing, lit == -1, ringed && lit == -1, big, null, typed = true) }
+        items(cands.size) { i ->
+            CandBox(kb, i, cands[i].text, lit == i, ringed && lit == i, big, if (numbers && i < 9) "${i + 1}" else null, typed = false)
+        }
+    }
+}
+
+/** One box of [CandidateRow]: [i] = its candidate (-1 = the composing box, [typed]: drawn underlined). A function of its own:
+ *  one more lambda level in the row risks the Compose compiler's StackOverflow (see [KeyboardControlsLegend]). */
+@Composable
+private fun CandBox(kb: KeyboardController, i: Int, text: String, lit: Boolean, ring: Boolean, big: Boolean, number: String?, typed: Boolean) {
+    val g = LocalGlass.current
+    val shape = RoundedCornerShape(Radii.KeyCap)
+    Box(
+        Modifier.height(if (big) CAND_ROW_BIG else 34.dp).widthIn(min = if (big) 52.dp else 36.dp).clip(shape)
+            .background(if (lit) g.accent else g.fillChip)
+            .keyRing(g, shape, ring)
+            .pointerInput(i, text) { detectTapGestures { kb.tapCand(i) } }
+            .semantics { contentDescription = text }
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        UserText(text, color = if (lit) g.onAccent else g.textPrimary, fontSize = if (big) 24.sp else 18.sp, maxLines = 1,
+            textDecoration = if (typed) androidx.compose.ui.text.style.TextDecoration.Underline else null)
+        if (number != null) Text(number, color = if (lit) g.onAccent else g.textTertiary, fontSize = if (big) 12.sp else 9.sp,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp))
+    }
+}
+
+/** Step K: the height of the candidates row on the other screen (and of its boxes). */
+private val CAND_ROW_BIG = 52.dp
 
 /** A top-bar button: a badge (the controller's button for it), an icon or — [screenTop] set — the two screens with the
  *  one it sends the keys to filled (ui.ScreenIcon), and its words. b18n (N3-ui 1): [lit] = the controller's highlight is on
@@ -285,7 +382,7 @@ private fun BarButton(icon: ImageVector?, label: String?, onClick: () -> Unit, b
     Row(
         Modifier.fillMaxHeight().clip(shape)
             .background(g.fillSubtle)
-            .then(if (lit) Modifier.border(2.5.dp, Brush.linearGradient(listOf(g.accent, g.accent2)), shape) else Modifier)
+            .keyRing(g, shape, lit, rim = false)
             .pointerInput(Unit) { detectTapGestures { click() } }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -310,7 +407,7 @@ private fun KeyCap(kb: KeyboardController, key: KeySpec, row: Int, col: Int, foc
         (key.kind == KeyKind.SHIFT && kb.shiftOn())                       // 1.5-beta2 (Q2): L2 held too
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     val shape = RoundedCornerShape(if (big) Radii.Control else Radii.KeyCap)
-    val fill = if (accentKey) Brush.verticalGradient(listOf(g.accent, g.accent2)) else g.keyFill(functional)
+    val fill = if (accentKey) g.accentFill(vertical = true) else g.keyFill(functional)
     val tap: () -> Unit = {
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         kb.press(key)
@@ -405,20 +502,15 @@ private fun KeyCap(kb: KeyboardController, key: KeySpec, row: Int, col: Int, foc
             .clip(shape)
             .background(fill, shape)
             .then(if (pressed) Modifier.background(g.pressVeil, shape) else Modifier)
-            .glassLight(shape, g.dark)
-            .border(
-                if (focused) 2.5.dp else 1.dp,
-                if (focused) Brush.linearGradient(listOf(g.accent, g.accent2))
-                else Brush.linearGradient(0f to g.rimTop.copy(alpha = 0.7f), 0.5f to Color.Transparent, 1f to g.rimBottom),
-                shape,
-            ),
+            .glassBevel(g, shape)
+            .keyRing(g, shape, focused),
         contentAlignment = Alignment.Center,
     ) {
         val fg = if (accentKey) g.onAccent else g.textPrimary
         val size = if (big) 30.sp else 22.sp
         when (key.kind) {
             KeyKind.CHAR -> {
-                Text(kb.display(key), color = fg, fontSize = size)
+                UserText(kb.display(key), color = fg, fontSize = size)
                 // The hint: the top row's digit by position, else the language's first accent — a long-press offers it first.
                 kb.hint(key, row, col)?.let { hint ->
                     Text(hint, color = g.textTertiary, fontSize = if (big) 13.sp else 10.sp,
@@ -487,7 +579,7 @@ private fun padButtonFor(kind: KeyKind): ThorButton? = when (kind) {
  *  Kotlin compiler's type inference explode — builds hung for minutes.) */
 private class LegendItem(val buttons: List<ThorButton>, val text: String)
 
-private val LEGEND: List<LegendItem> get() = listOf(
+private fun legend(composing: Boolean, spaceConverts: Boolean): List<LegendItem> = listOf(
     LegendItem(listOf(ThorButton.L3), if (KeyboardSettings.dpadKeys) "Left stick: move the text cursor · click it: this help"
         else "Left stick: pick a key · click it: this help"),
     LegendItem(listOf(ThorButton.A), "Type the key · hold for accents"),
@@ -500,7 +592,14 @@ private val LEGEND: List<LegendItem> get() = listOf(
     LegendItem(listOf(ThorButton.L1, ThorButton.R1), "Jump a word left / right"),
     LegendItem(listOf(ThorButton.START), "Enter"),
     LegendItem(listOf(ThorButton.SELECT), "Next language"),
-)
+) + (if (!composing) emptyList() else listOf(composingLine(spaceConverts)))
+
+/** 1.5-beta3 (step K): the legend's line while composing. Japanese: Y converts and steps, Start puts the lit
+ *  one in; Chinese: Y puts the lit one in. */
+private fun composingLine(spaceConverts: Boolean): LegendItem =
+    if (spaceConverts) LegendItem(listOf(ThorButton.L1, ThorButton.R1),
+        "Choose a word (${app.wayfinder.Say.menu(ThorButton.Y)} too) · ${app.wayfinder.Say.menu(ThorButton.START)}: put it in")
+    else LegendItem(listOf(ThorButton.L1, ThorButton.R1), "Choose a word · ${app.wayfinder.Say.menu(ThorButton.Y)}: put it in")
 
 /**
  * Every controller control of the keyboard, with the real button glyphs. Shared with
@@ -508,10 +607,11 @@ private val LEGEND: List<LegendItem> get() = listOf(
  * Compose compiler's target inference into a StackOverflow (builds "hung" for minutes).
  */
 @Composable
-fun KeyboardControlsLegend(modifier: Modifier = Modifier, big: Boolean = true) {
+fun KeyboardControlsLegend(modifier: Modifier = Modifier, big: Boolean = true, composing: Boolean = false, spaceConverts: Boolean = false) {
+    val items = legend(composing, spaceConverts)                       // step K: one more line while composing
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        LegendColumn(LEGEND.subList(0, 6), big, Modifier.weight(1f).fillMaxHeight())
-        LegendColumn(LEGEND.subList(6, LEGEND.size), big, Modifier.weight(1f).fillMaxHeight())
+        LegendColumn(items.subList(0, 6), big, Modifier.weight(1f).fillMaxHeight())
+        LegendColumn(items.subList(6, items.size), big, Modifier.weight(1f).fillMaxHeight())
     }
 }
 

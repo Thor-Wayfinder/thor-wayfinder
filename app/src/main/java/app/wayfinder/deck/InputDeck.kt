@@ -7,6 +7,8 @@ import android.os.Build
 import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.WindowManager
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -46,10 +49,10 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.ScreenRotation
-import androidx.compose.material3.Icon
+import app.wayfinder.ui.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -92,7 +95,12 @@ import app.wayfinder.keyboard.ComposeOwner
 import app.wayfinder.ui.DISABLED_ALPHA
 import app.wayfinder.ui.LocalGlass
 import app.wayfinder.ui.ThorGlassTheme
-import app.wayfinder.ui.glassLight
+import app.wayfinder.ui.accentFill
+import app.wayfinder.ui.glassBevel
+import app.wayfinder.ui.glassRim
+import app.wayfinder.ui.litRing
+import app.wayfinder.ui.appBoard
+import app.wayfinder.ui.boardWords
 import app.wayfinder.ui.Radii
 import app.wayfinder.ui.fillChip
 import app.wayfinder.ui.fillSubtle
@@ -146,6 +154,10 @@ class DeckState(pkg: String?, appLabel: String?, initialPad: String, val guideOn
     /** Modifiers baked into a custom combo key, pressed for real around it (PC games watch them). */
     private fun comboMods(k: DeckKey) = Modifier.values().filter { k.meta and it.metaOn != 0 && !isDown(it) }
 
+    /** 1.5-beta3 dfix3 review: a combo's own modifiers take its base key's way ([KeysDevice.comboModsOnDevice]), so a base
+     *  key Wayfinder Keys lacks (Q, the numpad) never reaches the app before its modifier (the device path is the slower one). */
+    private fun comboModsOnDevice(k: DeckKey) = KeysDevice.comboModsOnDevice(k.code)
+
     /** Keys held down right now (a finger on them): released if the deck closes mid-press —
      *  the character kept walking forever (review 2026-09-25). */
     private val held = LinkedHashSet<DeckKey>()
@@ -153,7 +165,7 @@ class DeckState(pkg: String?, appLabel: String?, initialPad: String, val guideOn
     fun keyDown(k: DeckKey) {
         held += k
         val m = meta() or k.meta
-        comboMods(k).forEach { VirtualInput.key(it.keyCode, true, m) }
+        comboMods(k).forEach { VirtualInput.key(it.keyCode, true, m, onDevice = comboModsOnDevice(k)) }
         VirtualInput.key(k.code, true, m)
     }
 
@@ -161,7 +173,7 @@ class DeckState(pkg: String?, appLabel: String?, initialPad: String, val guideOn
         if (!held.remove(k)) return          // already released (the deck closed meanwhile)
         val m = meta() or k.meta
         VirtualInput.key(k.code, false, m)
-        comboMods(k).reversed().forEach { VirtualInput.key(it.keyCode, false, meta()) }
+        comboMods(k).reversed().forEach { VirtualInput.key(it.keyCode, false, meta(), onDevice = comboModsOnDevice(k)) }
         // One-shot modifiers end with the key they modified. 1.5-beta2 (Q2): a Shift L2 still holds stays down (it comes up
         // with L2, [shiftLet])
         Modifier.values().filter { latch(it) == Latch.ONCE }.forEach { m ->
@@ -219,10 +231,23 @@ class DeckState(pkg: String?, appLabel: String?, initialPad: String, val guideOn
     var clipOpen by mutableStateOf(false)
     var gyroOn by mutableStateOf(!app.wayfinder.GyroEngine.pausedByUser)
 
+    /** 1.5-beta3 b3zb (T14): how many times L1 / R1 stepped a tab. Each step shows the tabs' names again for a moment
+     *  ([DeckTabNames]); the deck's opening shows them too (a new state starts at 0). */
+    var namesAsked by mutableStateOf(0)
+        private set
+    fun showNames() { namesAsked++ }
+
     /** A pad's tab (or the Guide's) picked — by a finger or the controller. */
     fun choosePad(id: String) {
         if (padId == PAD_TRACKPAD && id != PAD_TRACKPAD) VirtualInput.releaseMouse()
         padId = id; DeckSettings.choose(padKey, id)   // b2 (review F3): a launcher's own too
+    }
+
+    /** 1.5-beta3 (F14): the open pad was hidden on the Keyboard page while the deck is up: [id] opens instead, NOT
+     *  remembered (the app keeps its own pad for when it shows again). */
+    fun leaveHidden(id: String) {
+        if (padId == PAD_TRACKPAD && id != PAD_TRACKPAD) VirtualInput.releaseMouse()
+        padId = id
     }
 
     /** b19 (H1a): key [k] pressed — a finger on it or the controller's A, one path: a modifier latches (twice = locked), a
@@ -293,6 +318,22 @@ class InputDeckOverlay(private val service: AccessibilityService) {
     private var wm: WindowManager? = null
     private var owner: ComposeOwner? = null
     private var state: DeckState? = null
+    private var lp: WindowManager.LayoutParams? = null
+    private val mainH = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Review fix (step L): "How the keys look" changed while the deck is open: the system blur behind it follows ([blur]: the
+     *  look wants it; Glass yes, Plain and Black keys no, the Guide window the app's Style). The same view is added again with
+     *  the new flag: its state stays ([DeckState] lives here), its composition is made again on attach. Not updateViewLayout():
+     *  an in-place update re-laid the keyboard overlay out at the other screen's width ([app.wayfinder.keyboard.KeyboardOverlay.setSecure]). */
+    private fun reblur(blur: Boolean) {
+        val v = view ?: return; val w = wm ?: return; val p = lp ?: return
+        if (beside || Build.VERSION.SDK_INT < 31) return
+        val want = blur && w.isCrossWindowBlurEnabled
+        if (((p.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0) == want) return
+        if (want) { p.flags = p.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND; p.blurBehindRadius = MainActivity.BLUR_RADIUS_PX }
+        else p.flags = p.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+        runCatching { w.removeViewImmediate(v); w.addView(v, p) }.onFailure { Log.w("ThorDeck", "deck blur: ${it.message}"); hide() }
+    }
     /** b19 (H1a): what a cell runs with the controller ([runCell]): the deck's context and its Make button's job. b2 (switch):
      *  the Give button and its job are gone (the switch is [DeckHold.toggle]). */
     private var ctx: android.content.Context? = null
@@ -325,7 +366,11 @@ class InputDeckOverlay(private val service: AccessibilityService) {
 
     /** [guideOnly]: just the Guide & notes (1.3, GitHub #12); [beside]: a panel on the game's own screen
      *  (single-screen devices, or the other screen covered by a dual-screen game). b2 (review): [padKey] the app its pad is
-     *  remembered for ([DeckState.padKey]), [ownFront] a Wayfinder window in front there ([DeckState.ownInFront]). */
+     *  remembered for ([DeckState.padKey]), [ownFront] a Wayfinder window in front there ([DeckState.ownInFront]).
+     *  1.5-beta3 (token pass): [dark] is no longer read: the deck asks light or dark in its composition
+     *  (GlassTokens.isDark, the same rule the caller used), so Light / Dark chosen while it is open reaches it; the parameter
+     *  stays so its callers are unchanged. */
+    @Suppress("UNUSED_PARAMETER")
     fun show(displayId: Int, gameDisplay: Int, pkg: String?, appLabel: String?, dark: Boolean, onOpenHub: () -> Unit,
              guideOnly: Boolean = false, beside: Boolean = false, padKey: String? = pkg, ownFront: Boolean = false): Boolean {
         hide()
@@ -334,6 +379,8 @@ class InputDeckOverlay(private val service: AccessibilityService) {
         val wm = ctx.getSystemService(WindowManager::class.java)
         DeckSettings.init(ctx)
         VirtualInput.targetDisplay = gameDisplay
+        // 1.5-beta3 (KBD-147): the deck's keyboard device, made the first time (kept after); the Guide alone sends no key
+        if (!guideOnly) VirtualInput.keysReady()
         TouchPointer.hide()
         val st = DeckState(pkg, appLabel, if (guideOnly) PAD_GUIDE else DeckSettings.padFor(ctx, padKey), guideOnly, padKey)
             .also { it.ownInFront = ownFront }
@@ -341,11 +388,17 @@ class InputDeckOverlay(private val service: AccessibilityService) {
         val v = ComposeView(ctx).apply {
             owner.attach(this)
             setContent {
-                ThorGlassTheme(dark = dark) { app.wayfinder.ui.CappedFontScale {
+                // 1.5-beta3 (step L): the keys' own look, this window only; the Guide window keeps the app's
+                ThorGlassTheme(dark = app.wayfinder.ui.GlassTokens.isDark(service)) { app.wayfinder.ui.KeyboardLook(enabled = !guideOnly) { app.wayfinder.ui.CappedFontScale {
+                    // review fix (step L): the system blur follows "How the keys look" while it is open ([reblur])
+                    androidx.compose.runtime.LaunchedEffect(Unit) {
+                        androidx.compose.runtime.snapshotFlow { app.wayfinder.ui.KeyLooks.blurs(service, guideOnly) }
+                            .collect { blur -> mainH.post { reblur(blur) } }
+                    }
                     // b2 (switch): the footer's switch turns the hold on and off ([DeckHold.toggle])
                     DeckPanel(st, UiModifier.fillMaxSize(), onClose = { hide() }, onOpenHub = onOpenHub,
                         onUse = { DeckHold.toggle(this@InputDeckOverlay) }, ownPkg = service.packageName)
-                }}
+                }}}
             }
         }
         // b18g (GitHub #49): the screen's own width (currentWindowMetrics read the process configuration, any screen's)
@@ -358,7 +411,9 @@ class InputDeckOverlay(private val service: AccessibilityService) {
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            if (!beside && Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled) {
+            // 1.5-beta3 (step L): no system blur behind Plain or Black keys (the Guide window keeps the app's: Glass, or Plain)
+            if (!beside && Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled &&
+                (if (guideOnly) !app.wayfinder.AppSettings.plainLook else app.wayfinder.ui.KeyLooks.blurs(service))) {
                 flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
                 blurBehindRadius = MainActivity.BLUR_RADIUS_PX
             }
@@ -368,7 +423,7 @@ class InputDeckOverlay(private val service: AccessibilityService) {
         }
         return try {
             wm.addView(v, lp)
-            view = v; this.wm = wm; this.owner = owner; state = st; this.displayId = displayId
+            view = v; this.wm = wm; this.owner = owner; state = st; this.displayId = displayId; this.lp = lp
             this.ctx = ctx; openHub = onOpenHub
             this.gameDisplay = gameDisplay; this.beside = beside; this.guideOnly = guideOnly
             InputDeck.live = this; InputDeck.set(true, pkg)
@@ -391,7 +446,7 @@ class InputDeckOverlay(private val service: AccessibilityService) {
         val v = view ?: return
         runCatching { wm?.removeViewImmediate(v) }
         owner?.destroy()
-        view = null; wm = null; owner = null; state = null; displayId = null; gameDisplay = null; ctx = null
+        view = null; wm = null; owner = null; state = null; displayId = null; gameDisplay = null; ctx = null; lp = null
         if (InputDeck.live === this) InputDeck.set(false, null)
     }
 
@@ -414,7 +469,7 @@ class InputDeckOverlay(private val service: AccessibilityService) {
         val touch = DeckSettings.touchMode && deckService != null
         val clips = app.wayfinder.keyboard.ClipHistory
         return DeckNav.rows(DeckNav.Shown(
-            pads = if (st.guideOnly) emptyList() else (BUILT_IN_PADS + DeckSettings.customPad()).map { it.id },
+            pads = if (st.guideOnly) emptyList() else DeckShown.shownPads(DeckSettings.hiddenPads),   // 1.5-beta3 (F14): the shown ones
             gyro = !st.guideOnly && app.wayfinder.GyroEngine.configuredForCurrent != null,
             keys = pad.rows.takeIf { !guide && !pad.isTrackpad && it.isNotEmpty() },
             trackpad = if (guide || !pad.isTrackpad) null else when {
@@ -426,6 +481,7 @@ class InputDeckOverlay(private val service: AccessibilityService) {
             clips = if (st.clipOpen && !st.guideOnly && clips.listening) clips.items.size else 0,
             pcKeys = st.padId == PAD_PC,
             footer = !st.guideOnly,
+            retry = guide && GuideRetry.shown,   // b3za (Z5-S3)
         ))
     }
 
@@ -451,6 +507,7 @@ class InputDeckOverlay(private val service: AccessibilityService) {
             DeckNav.CLOSE -> hide()
             DeckNav.GYRO -> { st.gyroOn = !st.gyroOn; app.wayfinder.GyroEngine.setPausedByUser(!st.gyroOn) }
             DeckNav.MAKE -> openHub()
+            DeckNav.RETRY -> GuideRetry.run?.invoke()   // b3za (Z5-S3)
             DeckNav.SIMPLE -> DeckSettings.chooseSimpleKeys(!DeckSettings.simpleKeys)
             DeckNav.CLIPBOARD -> st.clipOpen = !st.clipOpen
             DeckNav.USE -> DeckHold.toggle(this)   // b2 (switch): A on it while held = off, the controller back to the game
@@ -461,13 +518,12 @@ class InputDeckOverlay(private val service: AccessibilityService) {
         }
     }
 
-    /** L1 / R1: the previous / next tab (the pads, then the Guide), round the strip. */
+    /** L1 / R1: the previous / next tab (the pads, then the Guide), round the strip. 1.5-beta3 (F14): the shown pads only. */
     internal fun stepTab(dir: Int) {
         val st = state ?: return
         if (st.guideOnly) return
-        val ids = (BUILT_IN_PADS + DeckSettings.customPad()).map { it.id } + PAD_GUIDE
-        val i = ids.indexOf(st.padId).coerceAtLeast(0)
-        st.choosePad(ids[(i + dir).mod(ids.size)])
+        st.choosePad(DeckShown.step(st.padId, dir, DeckSettings.hiddenPads))
+        st.showNames()   // 1.5-beta3 b3zb (T14): the names show again for a moment
     }
 
     /** The key a job's button presses on the pad drawn ([DeckHoldRules.jobKey]); null = none there. */
@@ -499,13 +555,11 @@ class InputDeckOverlay(private val service: AccessibilityService) {
     }
 }
 
-/** The trackpad's mode tab: Mouse → Touch → Direct → Mouse (1.4, GitHub #65). */
+/** The trackpad's mode tab: Mouse → Touch → Direct → Mouse (1.4, GitHub #65). 1.5-beta3 (F14): the shown modes only
+ *  ([DeckShown.next]: with nothing hidden, the same cycle and the same stored values). Review fix: with one mode shown the
+ *  greyed tab writes nothing ([DeckShown.tabPress]): the stored mode comes back as it was. */
 private fun nextTouchMode() {
-    when {
-        !DeckSettings.touchMode -> { DeckSettings.chooseTouchMode(true); DeckSettings.chooseDirect(false) }
-        !DeckSettings.directTouch -> DeckSettings.chooseDirect(true)
-        else -> { DeckSettings.chooseTouchMode(false); DeckSettings.chooseDirect(false) }
-    }
+    DeckShown.tabPress(DeckShown.modeOf(DeckSettings.touchMode, DeckSettings.directTouch), DeckSettings.hiddenModes)?.let { DeckSettings.chooseMode(it) }
 }
 
 /** One step of Pointer speed ([faster] or slower); false at 10 / 1 (nothing changes). */
@@ -522,7 +576,7 @@ private fun stepSpeed(faster: Boolean): Boolean {
  *  b19 fix (H1a, F1): the lit cell also comes into view ([inView]): the header's tabs scroll, and the light went onto tabs
  *  off the screen (Media, Video, My pad, Guide while the held header's words took their room). */
 private fun UiModifier.litRim(lit: Boolean, color: Color, shape: Shape): UiModifier =
-    inView(lit).then(if (lit) UiModifier.border(2.5.dp, color, shape) else UiModifier)
+    inView(lit).then(if (lit) UiModifier.litRing(color, shape) else UiModifier)   // 1.5-beta3 (step L): ui's ring (see-through edge)
 
 /** b19 fix (H1a, F1): the cell comes into view each time [on] turns true. In a strip that scrolls (the header's tabs, the
  *  clipboard row) the strip scrolls to it; anywhere else nothing moves. After a frame, so a cell is measured as drawn. */
@@ -548,7 +602,8 @@ private fun isLit(id: String): Boolean = DeckHold.held && DeckHold.lit == id
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-private fun padIcon(id: String): ImageVector = when (id) {
+/** A pad's icon (its tab; 1.5-beta3, F14: its tile on Keyboard › Which pads show). */
+internal fun padIcon(id: String): ImageVector = when (id) {
     PAD_PC -> Icons.Rounded.Keyboard
     PAD_TRACKPAD -> Icons.Rounded.Mouse
     PAD_NUMPAD -> Icons.Rounded.Dialpad
@@ -562,12 +617,30 @@ private fun padIcon(id: String): ImageVector = when (id) {
 fun DeckPanel(st: DeckState, modifier: UiModifier, onClose: () -> Unit, onOpenHub: () -> Unit,
               onUse: () -> Unit = {}, ownPkg: String? = null) {
     val g = LocalGlass.current
-    val pads = BUILT_IN_PADS + DeckSettings.customPad()
+    // 1.5-beta3 (F14, GitHub #65): the shown pads only (Keyboard › Which pads show; all by default)
+    val pads = (BUILT_IN_PADS + DeckSettings.customPad()).filter { DeckShown.shows(it.id, DeckSettings.hiddenPads) }
+    // F14: a pad hidden while the deck is up leaves it: the last pad used, or the first shown (not remembered for the app)
+    androidx.compose.runtime.LaunchedEffect(DeckSettings.hiddenPads) {
+        DeckShown.away(st.padId, DeckSettings.lastPad, DeckSettings.hiddenPads)?.let { st.leaveHidden(it) }
+    }
     // b19 (H1a): the controller's look (the Thor's, or one playing as it: what the hold drives) and whether it holds it
     val look = app.wayfinder.ButtonNames.lookOfSrc(0)
     val held = DeckHold.held
+    // 1.5-beta3 b3zb (T14, the owner: both when the deck opens and with the controller): the tabs' names under their icons for
+    // DeckTabNames.PEEK_MS when the deck opens and after each L1 / R1 step, then the icons alone (the lit tab keeps its name)
+    var peeking by remember { mutableStateOf(true) }
+    androidx.compose.runtime.LaunchedEffect(st.namesAsked) {
+        peeking = true
+        kotlinx.coroutines.delay(DeckTabNames.PEEK_MS)
+        peeking = false
+    }
+    // b3zc W15: the deck's width: on a narrow one (the bottom screen) the header's hint has a line of its own under the tabs
+    // (beside them it covered their names). b3ze W15: "Sending to" shares that line ([SendingTo])
+    var deckWidthPx by remember { mutableStateOf(0) }
+    val narrow = DeckStripRules.hintOwnLine(with(androidx.compose.ui.platform.LocalDensity.current) { deckWidthPx.toDp().value })
+    val combo = app.wayfinder.Say.combo(app.wayfinder.ThorAction.KEYBOARD)?.takeIf { !st.guideOnly }
     Column(
-        modifier.background(g.surfaceOverlay).padding(8.dp),
+        modifier.background(g.surfaceOverlay).onSizeChanged { deckWidthPx = it.width }.padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Header: pad tabs · focus the game · close.
@@ -598,15 +671,19 @@ fun DeckPanel(st: DeckState, modifier: UiModifier, onClose: () -> Unit, onOpenHu
             Row(UiModifier.weight(1f).onSizeChanged { stripWidth = it.width }.horizontalScroll(strip),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!st.guideOnly) pads.forEach { p ->
-                    // Only the open pad spells its name — all seven tabs fit the screen.
+                    // Only the open pad spells its name beside its icon: all seven tabs fit the screen. 1.5-beta3 b3zb (T14): the
+                    // others name themselves under their icons for a moment, and while the light is on them ([DeckTabNames])
                     Tab(if (st.padId == p.id) p.name else null, padIcon(p.id), selected = st.padId == p.id, lit = isLit(DeckNav.tab(p.id)),
+                        name = p.name, under = DeckTabNames.under(st.padId == p.id, isLit(DeckNav.tab(p.id)), peeking),
                         placed = { spans[DeckNav.tab(p.id)] = it }) {
                         st.choosePad(p.id)
                     }
                 }
                 // 1.2: the game's Guide & notes, right here (shows even over a dual-screen game)
                 Tab(if (st.padId == PAD_GUIDE) "Guide" else null, Icons.Rounded.MenuBook, selected = st.padId == PAD_GUIDE,
-                    lit = isLit(DeckNav.tab(PAD_GUIDE)), placed = { spans[DeckNav.tab(PAD_GUIDE)] = it }) { st.choosePad(PAD_GUIDE) }
+                    lit = isLit(DeckNav.tab(PAD_GUIDE)), name = DeckTabNames.GUIDE,
+                    under = DeckTabNames.under(st.padId == PAD_GUIDE, isLit(DeckNav.tab(PAD_GUIDE)), peeking),
+                    placed = { spans[DeckNav.tab(PAD_GUIDE)] = it }) { st.choosePad(PAD_GUIDE) }
             }
             // the game's gyro (Buttons for <app> → Gyro): off / on for this game, from here
             if (!st.guideOnly && app.wayfinder.GyroEngine.configuredForCurrent != null) {
@@ -616,23 +693,34 @@ fun DeckPanel(st: DeckState, modifier: UiModifier, onClose: () -> Unit, onOpenHu
             }
             // build 18 (E5, pF03 minimum): the header says which combo closes it (in the hand's names). b19 (H1a): while it
             // holds the controller, first which button gives it back (in the names of the controller it holds)
-            val combo = app.wayfinder.Say.combo(app.wayfinder.ThorAction.KEYBOARD)?.takeIf { !st.guideOnly }
-            if (held) Text(app.wayfinder.DeckWords.heldHeader(app.wayfinder.Say.menu(app.wayfinder.ThorButton.B, look), combo),
-                color = g.textSecondary, fontSize = 13.sp, maxLines = 1)
-            else combo?.let { Text("$it closes", color = g.textTertiary, fontSize = 13.sp, maxLines = 1) }
+            // review fix (step L): words on the board get a plate while the keys are see-through (boardWords)
+            if (!narrow) DeckHint(held, combo, look)
             Tab(null, Icons.Rounded.Close, selected = false, lit = isLit(DeckNav.CLOSE), onClick = onClose)
         }
+        // b3zc W15: narrow, the hint on its own line under the tab strip. b3ze W15: "Sending to" beside it, the same in every
+        // state (beside the footer's chips it was cut as soon as "Simpler keys" was wider, and its shrink never came back)
+        if (narrow) Row(UiModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DeckHint(held, combo, look)
+            if (DeckStripRules.sendingOnHintLine(narrow, st.guideOnly)) SendingTo(st.appLabel, UiModifier.weight(1f, fill = false))
+        }
         val pad = shownPad(st.padId)
+        // b3ze W15: the keys' height and the footer's, for the proof line below (the footer once took the keys' whole height)
+        var bodyH by remember { mutableStateOf(0) }
+        var footH by remember { mutableStateOf(0) }
+        val bodySize = UiModifier.onSizeChanged { bodyH = it.height }
+        val footSize = UiModifier.onSizeChanged { footH = it.height }
         when {
-            st.padId == PAD_GUIDE -> DeckGuidePane(st.pkg, st.appLabel, onClose, UiModifier.fillMaxWidth().weight(1f))
-            pad.isTrackpad -> Trackpad(UiModifier.fillMaxWidth().weight(1f), service = deckService)
-            pad.id == PAD_CUSTOM && pad.rows.isEmpty() -> Box(UiModifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            // 1.5-beta3 (step L): the Guide tab is a reading surface: the app's colours, not the keys'
+            // review fix: on the app's own board (appBoard), not the keys' (black, the user's key colour, see-through)
+            st.padId == PAD_GUIDE -> { val gm = UiModifier.fillMaxWidth().weight(1f).appBoard(g); app.wayfinder.ui.AppLook { DeckGuidePane(st.pkg, st.appLabel, onClose, gm.then(bodySize)) } }
+            pad.isTrackpad -> Trackpad(UiModifier.fillMaxWidth().weight(1f).then(bodySize), service = deckService)
+            pad.id == PAD_CUSTOM && pad.rows.isEmpty() -> Box(UiModifier.fillMaxWidth().weight(1f).then(bodySize), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Your own buttons: text snippets and key combos", color = g.textSecondary, fontSize = 18.sp)
+                    Text("Your own buttons: text snippets and key combos", color = g.textSecondary, fontSize = 18.sp, modifier = UiModifier.boardWords(g))
                     Box(UiModifier.height(56.dp)) { Tab("Make them in ${app.wayfinder.Nav.place(app.wayfinder.HubPage.KEYBOARD, inWayfinder = true)}", Icons.Rounded.Star, selected = true, lit = isLit(DeckNav.MAKE), onClick = onOpenHub) }
                 }
             }
-            else -> PadGrid(st, pad, UiModifier.fillMaxWidth().weight(1f), badges = if (held) badgesOf(pad, look) else emptyMap())
+            else -> PadGrid(st, pad, UiModifier.fillMaxWidth().weight(1f).then(bodySize), badges = if (held) badgesOf(pad, look) else emptyMap())
         }
         // 1.3.2 (GitHub #45): the last copied texts — tap one to type it into the game's screen
         val deckCtx = androidx.compose.ui.platform.LocalContext.current
@@ -643,10 +731,13 @@ fun DeckPanel(st: DeckState, modifier: UiModifier, onClose: () -> Unit, onOpenHu
         // "Sending to" takes what the chips leave, on at most two lines (a long name ends in "…"). b2 (review): the mockup's
         // layout: Sending to and the deck's chips from the left, the switch alone at the right end ("Sending to" takes only
         // what it needs: weight, not filled; the chips sat against the switch)
-        if (!st.guideOnly) Row(Modifier_fillWidthHeight(40), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // b3ze W15: the footer is always 40 dp: a heightIn without a max (b3zc) let its fillMaxHeight chips take the keys'
+        // height (the keys area left empty, "Use the controller here" a tall blue block when on)
+        if (!st.guideOnly) Row(Modifier_fillWidthHeight(DeckStripRules.FOOTER_DP).then(footSize),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(UiModifier.weight(1f).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Sending to: ${st.appLabel ?: "the other screen"}", color = g.textTertiary, fontSize = 13.sp, lineHeight = 15.sp,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = UiModifier.weight(1f, fill = false))
+                // b3ze W15: here only on a wide deck (the top screen, a TV); narrow, on the hint line above
+                if (!DeckStripRules.sendingOnHintLine(narrow, st.guideOnly)) SendingTo(st.appLabel, UiModifier.weight(1f, fill = false))
                 // 1.3 (GitHub #26): the PC keys, full or simple (bigger keys) — here, not in the tab strip (it pushed
                 // the last pads off the edge)
                 if (st.padId == PAD_PC) Tab(if (DeckSettings.simpleKeys) "All keys" else "Simpler keys", Icons.Rounded.Keyboard, selected = false,
@@ -663,11 +754,52 @@ fun DeckPanel(st: DeckState, modifier: UiModifier, onClose: () -> Unit, onOpenHu
             Tab(app.wayfinder.DeckWords.USE, Icons.Rounded.Gamepad, selected = held, lit = isLit(DeckNav.USE), dim = why != null,
                 switch = held, onClick = onUse)
         }
+        // b3ze W15: the proof line (release builds too): the footer 40 dp, the keys never 0, where "Sending to" is
+        androidx.compose.runtime.LaunchedEffect(narrow, st.padId, DeckSettings.simpleKeys, held, bodyH, footH) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (bodyH > 0 || footH > 0) Log.w("ThorDeck", "b3ze W15: narrow=$narrow pad=${st.padId} simple=${DeckSettings.simpleKeys} held=$held body=${bodyH}px footer=${footH}px sending=${if (DeckStripRules.sendingOnHintLine(narrow, st.guideOnly)) "hint line" else "footer"} 13sp")
+        }
     }
 }
 
 @Suppress("FunctionName")
 private fun Modifier_fillWidthHeight(h: Int) = UiModifier.fillMaxWidth().height(h.dp)
+
+/** b3ze W15: "Sending to: <app>", one fixed size (13 sp, 2 lines at most, a very long name ends in "…"): on the hint line
+ *  under the tabs on a narrow deck, in the footer on a wide one ([DeckStripRules.sendingOnHintLine]). No size state left to
+ *  shrink and never grow back (b3zd). */
+@Composable
+private fun SendingTo(label: String?, modifier: UiModifier) {
+    val g = LocalGlass.current
+    Text("Sending to: ${label ?: "the other screen"}", color = g.textTertiary, fontSize = DeckStripRules.SENDING_SP.sp, lineHeight = 15.sp,
+        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = modifier.boardWords(g))
+}
+
+/** build 18 (E5, pF03 minimum): the header's hint, which combo closes the deck (in the hand's names); b19 (H1a): while it
+ *  holds the controller, first which button gives it back. b3zc W15: beside the tabs, or on its own line ([DeckStripRules]). */
+@Composable
+private fun DeckHint(held: Boolean, combo: String?, look: app.wayfinder.PadLook) {
+    val g = LocalGlass.current
+    if (held) Text(app.wayfinder.DeckWords.heldHeader(app.wayfinder.Say.menu(app.wayfinder.ThorButton.B, look), combo),
+        color = g.textSecondary, fontSize = 13.sp, maxLines = 1, modifier = UiModifier.boardWords(g))
+    else combo?.let { Text("$it closes", color = g.textTertiary, fontSize = 13.sp, maxLines = 1, modifier = UiModifier.boardWords(g)) }
+}
+
+/** b3zc W15: where the deck's header hint goes. Under [NARROW_DP] wide (the bottom screen, 538 dp) it has a line of its own
+ *  under the tab strip ("B back to the game · Home + Y closes" covered the tabs' names); wider (the top screen, a TV), beside
+ *  the tabs as before. 0 = not measured yet: beside. b3ze W15: under [NARROW_DP] the hint and "Sending to" share the line
+ *  under the tab strip; the footer is always [FOOTER_DP] high. Pure. */
+internal object DeckStripRules {
+    const val NARROW_DP = 700f
+    fun hintOwnLine(widthDp: Float): Boolean = widthDp > 0f && widthDp < NARROW_DP
+
+    /** b3ze W15: the footer's one height, every width (b3zc's "at least 40 dp" had no max: the footer took the keys' height). */
+    const val FOOTER_DP = 40
+    /** b3ze W15: "Sending to"'s one size (b3zd shrank it beside "Simpler keys" and it never grew back). */
+    const val SENDING_SP = 13f
+    /** b3ze W15: "Sending to" on the hint line under the tabs ([narrow]) or in the footer (wide); the Guide-only deck has neither. */
+    fun sendingOnHintLine(narrow: Boolean, guideOnly: Boolean): Boolean = narrow && !guideOnly
+}
 
 /** 1.3.2 (GitHub #45): the deck's clipboard row — kept by Wayfinder Keyboard (the only one allowed to read it). */
 @Composable
@@ -679,8 +811,9 @@ private fun ClipRow(onPick: (String) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
             !clips.listening -> Text("The clipboard list needs Wayfinder Keyboard as your keyboard (${app.wayfinder.Nav.place(app.wayfinder.HubPage.KEYBOARD, inWayfinder = true)}).",
-                color = g.textTertiary, fontSize = 14.sp)
-            clips.items.isEmpty() -> Text("Nothing copied yet — copy some text and it shows here.", color = g.textTertiary, fontSize = 14.sp)
+                color = g.textTertiary, fontSize = 14.sp, modifier = UiModifier.boardWords(g))
+            clips.items.isEmpty() -> Text("Nothing copied yet: copy some text and it shows here.", color = g.textTertiary, fontSize = 14.sp,
+                modifier = UiModifier.boardWords(g))
             else -> clips.items.toList().forEachIndexed { i, t ->
                 Box(UiModifier.fillMaxHeight().clip(RoundedCornerShape(Radii.Chip))
                     .background(g.fillChip)
@@ -702,15 +835,20 @@ private fun LaunchedEffectRead() = androidx.compose.runtime.LaunchedEffect(Unit)
  *  b19 fix (H1a, F1 review): [placed] hears its pixels along its row each time it is placed (the header strip's tabs: where
  *  the strip scrolls to, [DeckNav.stripScroll]).
  *  b2 (switch): [switch] non-null = an on/off switch drawn at its right end (the footer's "Use the controller here"): a
- *  screen reader hears a switch with its words and its state, and a double tap does what a tap does. */
+ *  screen reader hears a switch with its words and its state, and a double tap does what a tap does.
+ *  1.5-beta3 b3zb (T14): [name] = a tab drawn without [label] (an icon alone) says it under its icon while [under]
+ *  ([DeckTabNames]), fading in and out. It is drawn over the tab, not in its layout: the tab keeps its size (nothing in the
+ *  strip moves), a name wider than the tab overhangs into the gap beside it. A screen reader hears it as the icon's name. */
 @Composable
-private fun Tab(label: String?, icon: ImageVector, selected: Boolean, lit: Boolean = false, dim: Boolean = false,
+private fun Tab(label: String?, icon: ImageVector, selected: Boolean, lit: Boolean = false, dim: Boolean = false, name: String? = null, under: Boolean = false,
                 placed: ((IntRange) -> Unit)? = null, switch: Boolean? = null, onClick: () -> Unit) {
     val g = LocalGlass.current
+    val named by animateFloatAsState(if (under && label == null) 1f else 0f, tween(DeckTabNames.FADE_MS), label = "tabName")
+    Box(UiModifier.placedAt(placed).fillMaxHeight()) {
     Row(
-        UiModifier.placedAt(placed).fillMaxHeight().clip(RoundedCornerShape(Radii.Control))
+        UiModifier.fillMaxHeight().clip(RoundedCornerShape(Radii.Control))
             .background(
-                if (selected) Brush.linearGradient(listOf(g.accent, g.accent2))
+                if (selected) g.accentFill()
                 else Brush.linearGradient(listOf(g.fillSubtle, g.fillSubtle))
             )
             .litRim(lit, g.focusRing, RoundedCornerShape(Radii.Control))
@@ -719,7 +857,7 @@ private fun Tab(label: String?, icon: ImageVector, selected: Boolean, lit: Boole
             // (the background above) was gone until a hold on/off. The pill stays full and its content greys, as before
             .graphicsLayer { alpha = if (dim) DISABLED_ALPHA else 1f; clip = true }
             .then(if (switch == null) UiModifier else UiModifier.clearAndSetSemantics {
-                role = Role.Switch; toggleableState = ToggleableState(switch); label?.let { contentDescription = it }
+                role = Role.Switch; toggleableState = ToggleableState(switch); label?.let { contentDescription = app.wayfinder.ui.tr(it) }
                 this.onClick(null) { onClick(); true }   // b2 (review): no label, so "double-tap to toggle" (on, it said "double-tap to Use the controller here")
             })
             .pointerInput(onClick) { detectTapGestures { onClick() } }
@@ -727,7 +865,7 @@ private fun Tab(label: String?, icon: ImageVector, selected: Boolean, lit: Boole
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(icon, label, tint = if (selected) g.onAccent else g.textSecondary, modifier = UiModifier.size(22.dp))
+        Icon(icon, label ?: name, tint = if (selected) g.onAccent else g.textSecondary, modifier = UiModifier.size(22.dp))
         if (label != null) Text(label, color = if (selected) g.onAccent else g.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         // on: the selected look's own colours (a light track, an accent knob); off: GlassSwitchRow's. Not a control of its
         // own: the tab takes the tap (ComponentRulesTest: no Switch without the glass colours). Drawn at 3/4 of Material's
@@ -736,6 +874,12 @@ private fun Tab(label: String?, icon: ImageVector, selected: Boolean, lit: Boole
             colors = SwitchDefaults.colors(checkedThumbColor = g.accent, checkedTrackColor = g.onAccent,
                 checkedBorderColor = Color.Transparent, uncheckedThumbColor = g.textTertiary,
                 uncheckedTrackColor = g.textTertiary.copy(alpha = 0.18f), uncheckedBorderColor = g.textTertiary.copy(alpha = 0.35f)))
+    }
+    // T14: the name under the icon, in the tab's lower part (the icon stays centred), on a plate while the keys are see-through
+    if (name != null && named > 0f) Box(UiModifier.matchParentSize().graphicsLayer { alpha = named }, contentAlignment = Alignment.BottomCenter) {
+        Text(name, color = g.textPrimary, fontSize = 10.sp, lineHeight = 11.sp, maxLines = 1, softWrap = false,
+            modifier = UiModifier.wrapContentWidth(unbounded = true).padding(bottom = 2.dp).boardWords(g, pad = false).clearAndSetSemantics { })
+    }
     }
 }
 
@@ -810,13 +954,13 @@ private fun DeckKeyCap(st: DeckState, k: DeckKey, modifier: UiModifier, lit: Boo
         UiModifier.fillMaxSize().padding(face).clip(shape)
             .background(
                 when {
-                    latched -> Brush.linearGradient(listOf(g.accent, g.accent2))
+                    latched -> g.accentFill()
                     pressed -> g.keyPressed
                     else -> g.keyFill(functional = false)
                 }, shape,
             )
-            .glassLight(shape, g.dark)
-            .border(1.dp, Brush.linearGradient(0f to g.rimTop.copy(alpha = 0.7f), 0.5f to Color.Transparent, 1f to g.rimBottom), shape)
+            .glassBevel(g, shape)
+            .glassRim(g, shape, clearAt = 0.5f, topAlpha = 0.7f)
             .litRim(lit, g.focusRing, shape),
         contentAlignment = Alignment.Center,
     ) {
@@ -931,8 +1075,8 @@ private fun Trackpad(modifier: UiModifier, service: AccessibilityService?) {
             Box(
                 UiModifier.weight(1f).fillMaxHeight().clip(shape)
                     .background(g.fillWell, shape)
-                    .glassLight(shape, g.dark)
-                    .border(1.dp, Brush.linearGradient(0f to g.rimTop, 0.5f to Color.Transparent, 1f to g.rimBottom), shape)
+                    .glassBevel(g, shape)
+                    .glassRim(g, shape, clearAt = 0.5f)
                     .pointerInput(touch, DeckSettings.directTouch) {
                         if (touch && DeckSettings.directTouch) { directGestures(this); return@pointerInput }
                         if (touch) { touchGestures(this, view); return@pointerInput }
@@ -985,7 +1129,7 @@ private fun Trackpad(modifier: UiModifier, service: AccessibilityService?) {
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(if (touch && DeckSettings.directTouch) "Direct · this pad is the game's screen — touch, drag and swipe with one finger"
+                Text(if (touch && DeckSettings.directTouch) "Direct · this pad is the game's screen: touch, drag and swipe with one finger"
                     else if (touch) "Touch · move = the pointer · tap = a finger tap there · hold + move = drag · 2 fingers = swipe"
                     else "Trackpad · tap = click · 2 fingers: tap = right click, drag = scroll · hold + move = drag",
                     color = g.textTertiary, fontSize = 14.sp)
@@ -995,7 +1139,7 @@ private fun Trackpad(modifier: UiModifier, service: AccessibilityService?) {
         Row(UiModifier.fillMaxWidth().height(64.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             // 1.3 (GitHub #36): a mouse, or finger touches (for games that ignore a mouse)
             Tab(if (direct) "Direct" else if (touch) "Touch" else "Mouse", if (direct) Icons.Rounded.Swipe else if (touch) Icons.Rounded.TouchApp else Icons.Rounded.Mouse, selected = touch,
-                lit = isLit(DeckNav.TP_MODE)) { nextTouchMode() }
+                lit = isLit(DeckNav.TP_MODE), dim = DeckShown.oneMode(DeckSettings.hiddenModes)) { nextTouchMode() }   // F14: one mode shown
             if (!touch) {
                 MouseButton("Left", 0, UiModifier.weight(1f).fillMaxHeight(), lit = isLit(DeckNav.TP_LEFT))
                 MouseButton("Middle", 2, UiModifier.weight(0.6f).fillMaxHeight(), lit = isLit(DeckNav.TP_MIDDLE))
@@ -1006,8 +1150,8 @@ private fun Trackpad(modifier: UiModifier, service: AccessibilityService?) {
                 if (direct) Tab(if (DeckSettings.directPointer) "Pointer" else "No pointer",
                     if (DeckSettings.directPointer) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                     selected = DeckSettings.directPointer, lit = isLit(DeckNav.TP_POINTER)) { DeckSettings.chooseDirectPointer(!DeckSettings.directPointer) }
-                Text(if (direct) "Where you touch here = where the finger lands there — for swipes (menus, pages, Shorts)"
-                    else "Touches go where the pointer is, on the game's screen — for games a mouse doesn't work in",
+                Text(if (direct) "Where you touch here = where the finger lands there, for swipes (menus, pages, Shorts)"
+                    else "Touches go where the pointer is, on the game's screen, for games a mouse doesn't work in",
                     color = g.textTertiary, fontSize = 13.sp, modifier = UiModifier.weight(1f).align(Alignment.CenterVertically))
             }
         }
@@ -1044,9 +1188,9 @@ private fun SpeedStep(faster: Boolean, can: Boolean, modifier: UiModifier, lit: 
     Box(
         modifier.clip(shape)
             .then(if (pressed) UiModifier.background(g.keyPressed, shape) else UiModifier.background(g.fillChip, shape))
-            .glassLight(shape, g.dark)
+            .glassBevel(g, shape)
             .litRim(lit, g.focusRing, shape)
-            .clearAndSetSemantics { contentDescription = if (faster) app.wayfinder.Say.FASTER else app.wayfinder.Say.SLOWER }
+            .clearAndSetSemantics { contentDescription = app.wayfinder.ui.tr(if (faster) app.wayfinder.Say.FASTER else app.wayfinder.Say.SLOWER) }
             .pointerInput(faster) {
                 detectTapGestures(onPress = { pressed = true; tryAwaitRelease(); pressed = false }) {
                     if (stepSpeed(faster)) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -1080,8 +1224,8 @@ private fun AynMouseLink(modifier: UiModifier) {
     val shape = RoundedCornerShape(Radii.Control)
     Box(
         modifier.clip(shape)
-            .background(if (on) Brush.linearGradient(listOf(g.accent, g.accent2)) else Brush.linearGradient(listOf(g.fillChip, g.fillChip)), shape)
-            .glassLight(shape, g.dark)
+            .background(if (on) g.accentFill() else Brush.linearGradient(listOf(g.fillChip, g.fillChip)), shape)
+            .glassBevel(g, shape)
             .pointerInput(Unit) {
                 detectTapGestures {
                     val want = !on
@@ -1112,7 +1256,7 @@ private fun MouseButton(name: String, button: Int, modifier: UiModifier, lit: Bo
     Box(
         modifier.clip(shape)
             .then(if (pressed) UiModifier.background(g.keyPressed, shape) else UiModifier.background(g.fillChip, shape))
-            .glassLight(shape, g.dark)
+            .glassBevel(g, shape)
             .litRim(lit, g.focusRing, shape)
             .pointerInput(button) {
                 awaitEachGesture {

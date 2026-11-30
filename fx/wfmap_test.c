@@ -61,7 +61,11 @@ static void resync(int old, int drop, int add) {
     for (int i = 0; i < S.nk; i++) held[S.keys[i]] = S.key[wf_in(&S, S.keys[i])];
     if (drop) held[drop] = 0;
     if (add) held[add] = 1;
-    W = S; wf_state_rest(&S); wf_state_map(&S, &M);
+    // 1.5-beta3 D-10 review: the axes as the pad has them, set before the map and the replay (wfpad's init_state)
+    int axes[WF_NA]; memcpy(axes, S.abs, sizeof axes);
+    W = S; wf_state_rest(&S);
+    for (int i = 0; i < S.na; i++) S.abs[S.axes[i]] = axes[S.axes[i]];
+    wf_state_map(&S, &M);
     wf_replay(&S, held, old ? &W : NULL);
 }
 /** b18n — random presses / releases over Home, Back, A, B, X, Select and L1 (the shift button in 2 runs of 3), on S and on a
@@ -230,6 +234,8 @@ int main(int argc, char **argv) {
 
     // ── 1.3: bg=1 — Back goes to the game (RetroArch's Back hotkeys) ─────
     { wf_map mb; CHECK(wf_parse(&mb, &S, "bg=1") == 0 && mb.back_free == 1, "bg=1 parses"); }
+    { wf_map mb; CHECK(wf_parse(&mb, &S, "dl=2") == 0 && mb.dpad_ls == 2 && wf_parse(&mb, &S, "dl=3") != 0 && wf_parse(&mb, &S, "dl=-1") != 0,
+            "D#132 dl=2 parses, dl=3 and dl=-1 refused"); }
     { wf_map mb; CHECK(wf_parse(&mb, &S, "k0x220=0x130 k0x221=0xfffe k0x222=65535 k0x223=0x220 apl=1 apr=0") == 0 &&
           mb.keymap[WF_HAT_UP] == WF_A && mb.keymap[WF_HAT_DOWN] == WF_EXT && mb.keymap[WF_HAT_LEFT] == WF_NONE &&
           mb.keymap[WF_HAT_RIGHT] == WF_HAT_UP && mb.app_stick[0] == 1 && mb.app_stick[1] == 0, "D-pad sources + apl parse"); }
@@ -974,6 +980,15 @@ int main(int argc, char **argv) {
     // D-pad and left stick (dl=1): the merged stick drives the D-pad, the D-pad the game's left stick
     pad(0); M.merge_sticks = 1; M.dpad_ls = 1; ab(WF_RX, 32767); frame();
     CHECK(O.abs[WF_HX] == 1 && O.abs[WF_LX] == 0 && O.abs[WF_RX] == 0, "#96 dl=1 ms=1: the right stick drives the D-pad (%d %d)", O.abs[WF_HX], O.abs[WF_LX]);
+    // 1.5-beta3 (GitHub D#132, dl=2): the D-pad also moves the left stick; the stick stays the stick; the D-pad rests
+    pad(0); M.dpad_ls = 2; ab(WF_LX, 9000); frame();
+    CHECK(O.abs[WF_LX] == 9000 && O.abs[WF_HX] == 0, "D#132 dl=2: the left stick alone is the left stick (%d %d)", O.abs[WF_LX], O.abs[WF_HX]);
+    ab(WF_HX, -1); frame();
+    CHECK(O.abs[WF_LX] == -32767 && O.abs[WF_LY] == 0 && O.abs[WF_HX] == 0, "D#132 dl=2: the D-pad wins while held, as a whole, and rests (%d %d %d)", O.abs[WF_LX], O.abs[WF_LY], O.abs[WF_HX]);
+    ab(WF_HX, 0); ab(WF_HY, 1); frame();
+    CHECK(O.abs[WF_LY] == 32767 && O.abs[WF_LX] == 0 && O.abs[WF_HY] == 0, "D#132 dl=2: down = full down, x at rest (%d %d)", O.abs[WF_LY], O.abs[WF_LX]);
+    ab(WF_HY, 0); frame();
+    CHECK(O.abs[WF_LX] == 9000, "D#132 dl=2: let go, the stick again (%d)", O.abs[WF_LX]);
     // the gyro is added after: on the right stick it is the game's right stick alone; on the left, added to the merged one
     pad(0); M.merge_sticks = 1; S.gyro_stick = 2; S.gyro_x = 12000; S.gyro_y = 0; ab(WF_RX, 5000); frame();
     CHECK(O.abs[WF_LX] == 5000 && O.abs[WF_RX] == 12000, "#96 gyro on the right stick: the game's right stick is the gyro (%d %d)", O.abs[WF_LX], O.abs[WF_RX]);
@@ -1105,6 +1120,314 @@ int main(int argc, char **argv) {
         CHECK(wf_hold_arg("1") == 1 && wf_hold_arg("0") == 0, "H1a h 1 / h 0");
         CHECK(wf_hold_arg("2") < 0 && wf_hold_arg("x") < 0 && wf_hold_arg("") < 0 && wf_hold_arg("10") < 0 &&
               wf_hold_arg("1 ") < 0 && wf_hold_arg(NULL) < 0, "H1a anything else is refused (2, x, nothing, 10, a trailing space)");
+    }
+
+    // ── 1.5-beta3 step M (F5): the AYN button held holds the controller with the same hold ("h 1" at its press, "h 0" at its
+    //    release, a few hundred ms: never over 500 ms here). A flick, the D-pad and a trigger under it are Wayfinder's alone;
+    //    the stick the hand pushed before it comes back; a flick let go before the release is the game's at once after ──────
+    {   int c[2], v[2];
+        // walking (left stick held) when AYN goes down: the walk is let go for the game, and comes back at AYN's release
+        pad(0); ab(WF_LY, -20000); frame(); S.now_ms = 0;
+        wf_hold(&S, 1, 0, c, v); frame();
+        CHECK(O.abs[WF_LY] == 0, "F5 AYN held: the stick held before it is let go for the game (%d)", O.abs[WF_LY]);
+        // a flick of the right stick under AYN: echoed both ways (Wayfinder's gated flicks), never the game's
+        CHECK(ab(WF_RX, 30000), "F5 a flick under AYN is echoed (out)");
+        frame(); CHECK(O.abs[WF_RX] == 0, "F5 ...the game's right stick stays centred");
+        CHECK(ab(WF_RX, 0), "F5 ...and echoed back to rest");
+        // the D-pad and a trigger under AYN: echoed, centred / released for the game
+        CHECK(ab(WF_HX, 1), "F5 the D-pad under AYN is echoed");
+        frame(); CHECK(O.abs[WF_HX] == 0, "F5 ...the game's D-pad stays centred");
+        CHECK(ab(WF_HX, 0), "F5 ...its release echoed too");
+        CHECK(key(WF_R2, 1) && ab(WF_GAS, 255), "F5 R2 under AYN: the key and its pull are echoed");
+        frame(); CHECK(!O.key[WF_R2] && O.abs[WF_GAS] == 0, "F5 ...the game gets no R2 and no pull");
+        CHECK(key(WF_R2, 0) && ab(WF_GAS, 0), "F5 ...let go under AYN: echoed");
+        // AYN let go 300 ms after its press: the walk is the game's again, the flicked stick (at rest) free at once
+        CHECK(wf_hold(&S, 0, 300, c, v) == 0 && !S.app_hold && !S.gated, "F5 AYN let go (300 ms): the hold ends, nothing said");
+        frame(); CHECK(O.abs[WF_LY] == -20000, "F5 ...the stick held through it is the game's again (%d)", O.abs[WF_LY]);
+        CHECK(!ab(WF_RX, 30000), "F5 ...the right stick, back at rest under AYN, is the game's at once (no echo)");
+        frame(); CHECK(O.abs[WF_RX] == 30000, "F5 ...and the game sees it (%d)", O.abs[WF_RX]);
+        // a stick still pushed as AYN is let go stays withheld until it rests (as under Home): the flick's tail never moves the game
+        pad(0); wf_hold(&S, 1, 0, c, v); ab(WF_RY, -30000); wf_hold(&S, 0, 200, c, v); frame();
+        CHECK(O.abs[WF_RY] == 0 && ab(WF_RY, -25000), "F5 a stick still pushed at AYN's release: withheld, still echoed");
+        ab(WF_RY, 0); ab(WF_RY, -30000); frame();
+        CHECK(O.abs[WF_RY] == -30000, "F5 ...back at rest, then pushed: the game's (%d)", O.abs[WF_RY]);
+        // Home pressed and let go under AYN: still Android's (the copy shows it), the hold stays until AYN's release
+        pad(0); wf_hold(&S, 1, 0, c, v); key(WF_HOME, 1); frame();
+        CHECK(O.key[WF_HOME] && S.gated, "F5 Home under AYN still reaches Android");
+        key(WF_HOME, 0); CHECK(S.gated && S.app_hold, "F5 ...let go: AYN's hold stays");
+        wf_hold(&S, 0, 400, c, v); CHECK(!S.gated, "F5 ...AYN let go: closed");
+    }
+
+    // ── 1.5-beta3 D-10: a combo's game-button modifier (L1 + R2, R3 + a flick) holds back only what the key filter can't hide
+    //    (L2 / R2 key and pull, a flicked stick) while it is held; the modifier and the rest reach the game. Like the gate: in
+    //    use as it went down = the game's; pushed under it = consumed until rest, even after the modifier's release ─────────
+    {   int c[4], v[4]; unsigned char said[WF_NK];
+        #define MAPTO(spec) (wf_parse(&M, &S, spec) == 0 ? (wf_state_map(&S, &M), 1) : 0)
+        // the token
+        pad(0);
+        CHECK(MAPTO("cm0x136=2") && M.chord[0x136] == WF_CH_R2, "D10 parse cm0x136=2 (L1: R2)");
+        CHECK(MAPTO("cm0x220=4") && M.chord[WF_HAT_UP] == WF_CH_LS, "D10 parse a D-pad direction as modifier");
+        CHECK(MAPTO("L=x k0x130=0x131 cm0x136=3 cm311=8 sw=1") && M.chord[0x136] == 3 && M.chord[0x137] == 8 && M.layout == 'x', "D10 parse in a full line");
+        CHECK(wf_parse(&M, &S, "cm0x66=2") != 0 && wf_parse(&M, &S, "cm0x9e=2") != 0, "D10 Home / Back refused (their gate)");
+        CHECK(wf_parse(&M, &S, "cm0x136=16") != 0 && wf_parse(&M, &S, "cm0x136=-1") != 0 && wf_parse(&M, &S, "cm=2") != 0 &&
+              wf_parse(&M, &S, "cmx=2") != 0 && wf_parse(&M, &S, "cm0x2ff=2") != 0 && wf_parse(&M, &S, "cm0x136=x") != 0,
+              "D10 a bad unit, no code, not the pad's: refused");
+        CHECK(M.chord[0x136] == 3, "D10 ...a refused line leaves the map as it was");
+        // L1 then R2: the modifier and everything else reach the game, R2's key and pull are Wayfinder's alone
+        pad(0); MAPTO("cm0x136=2");
+        CHECK(!key(0x136, 1), "D10 L1 pressed: not echoed (the game's)");
+        frame(); CHECK(O.key[0x136] && S.chord_st[1] == 2, "D10 ...the game has L1, R2 is held back");
+        CHECK(key(WF_R2, 1) && ab(WF_GAS, 20000), "D10 R2 under L1: key and pull echoed");
+        frame(); CHECK(!O.key[WF_R2] && O.abs[WF_GAS] == 0 && O.key[0x136], "D10 ...the game gets no R2, no pull, still L1");
+        CHECK(!key(WF_A, 1) && !key(WF_L2, 1) && !ab(WF_BRAKE, 20000) && !ab(WF_LX, 30000) && !ab(WF_RY, -30000),
+              "D10 A, L2 and its pull, both sticks under L1: the game's (not in its combos)");
+        frame(); CHECK(O.key[WF_A] && O.key[WF_L2] && O.abs[WF_BRAKE] == 20000 && O.abs[WF_LX] == 30000 && O.abs[WF_RY] == -30000,
+              "D10 ...and the game sees them");
+        key(WF_A, 0); key(WF_L2, 0); ab(WF_BRAKE, 0); ab(WF_LX, 0); ab(WF_RY, 0);
+        // L1 let go first: R2 (pushed under it) stays consumed until it rests
+        CHECK(!key(0x136, 0), "D10 L1 let go: not echoed");
+        frame(); CHECK(!O.key[0x136] && !O.key[WF_R2] && O.abs[WF_GAS] == 0, "D10 ...R2 still held back (consumed)");
+        CHECK(ab(WF_GAS, 25000) && key(WF_R2, 0), "D10 ...its pull and its release still echoed");
+        CHECK(ab(WF_GAS, 0), "D10 ...its return to rest echoed (the flick / pull ends at Wayfinder)");
+        CHECK(!key(WF_R2, 1) && !ab(WF_GAS, 30000), "D10 R2 alone after: the game's");
+        frame(); CHECK(O.key[WF_R2] && O.abs[WF_GAS] == 30000, "D10 ...the game has R2 and its pull (%d)", O.abs[WF_GAS]);
+        // R2 held before L1: stays the game's; once it rests under L1, the next pull is the combo's
+        pad(0); MAPTO("cm0x136=2");
+        key(WF_R2, 1); ab(WF_GAS, 30000);
+        CHECK(!key(0x136, 1) && S.chord_st[1] == 1, "D10 R2 held, then L1: R2 is not taken");
+        frame(); CHECK(O.key[WF_R2] && O.abs[WF_GAS] == 30000 && O.key[0x136], "D10 ...the game keeps R2 and its pull");
+        CHECK(!ab(WF_GAS, 32000) && !key(WF_R2, 0) && !ab(WF_GAS, 0), "D10 ...its moves and its release stay the game's (no echo)");
+        frame(); CHECK(!O.key[WF_R2] && O.abs[WF_GAS] == 0 && S.chord_st[1] == 2, "D10 ...back at rest under L1: held back now");
+        CHECK(key(WF_R2, 1), "D10 ...the next pull under L1 is the combo's (echoed)");
+        frame(); CHECK(!O.key[WF_R2], "D10 ...and not the game's");
+        key(WF_R2, 0); key(0x136, 0);
+        // a pull in use (past 10 %) before L1, its key not clicked yet: the click is the game's too
+        pad(0); MAPTO("cm0x136=2"); ab(WF_GAS, 10000); key(0x136, 1);
+        CHECK(!key(WF_R2, 1), "D10 a pull begun before L1, clicked under it: the game's");
+        frame(); CHECK(O.key[WF_R2] && O.abs[WF_GAS] == 10000, "D10 ...the game has both");
+        // a flick combo (R3 + right stick): that stick held back (both axes), the other stick and R2 free
+        pad(0); MAPTO("cm0x13e=8");
+        key(0x13e, 1);
+        int n = wf_chord_said(&S, c, v);
+        CHECK(n == 2 && c[0] == WF_RX && c[1] == WF_RY && v[0] == 0 && v[1] == 0, "D10 R3 down: says where the right stick is (%d)", n);
+        CHECK(wf_chord_said(&S, c, v) == 0, "D10 ...once");
+        CHECK(ab(WF_RX, 30000), "D10 a flick under R3: echoed");
+        frame(); CHECK(O.abs[WF_RX] == 0 && O.abs[WF_RY] == 0 && O.key[0x13e], "D10 ...the game's right stick stays centred, R3 is the game's");
+        CHECK(ab(WF_RX, 0), "D10 ...and its return echoed");
+        CHECK(!ab(WF_LX, 30000) && !key(WF_R2, 1), "D10 the left stick and R2 under R3: the game's");
+        frame(); CHECK(O.abs[WF_LX] == 30000 && O.key[WF_R2], "D10 ...the game sees them");
+        ab(WF_LX, 0); key(WF_R2, 0);
+        CHECK(ab(WF_RY, -5000), "D10 a small push under R3 (< 25 %%): echoed");
+        frame(); CHECK(O.abs[WF_RY] == 0, "D10 ...held back too (%d)", O.abs[WF_RY]);
+        key(0x13e, 0); frame();
+        CHECK(O.abs[WF_RY] == -5000, "D10 ...R3 let go: never consumed (under 25 %%), the game's at once (%d)", O.abs[WF_RY]);
+        ab(WF_RY, 0);
+        // pushed under R3, R3 let go first: withheld until it rests
+        key(0x13e, 1); ab(WF_RY, -30000); key(0x13e, 0); frame();
+        CHECK(O.abs[WF_RY] == 0 && ab(WF_RY, -25000), "D10 a stick still pushed at R3's release: withheld, echoed");
+        CHECK(ab(WF_RY, 0) && !ab(WF_RY, -30000), "D10 ...its rest echoed, then the game's");
+        frame(); CHECK(O.abs[WF_RY] == -30000, "D10 ...the game sees it (%d)", O.abs[WF_RY]);
+        ab(WF_RY, 0);
+        // a stick pushed before R3: the game's until it rests, then held back (and said where it is)
+        wf_chord_said(&S, c, v); ab(WF_RX, 30000); key(0x13e, 1);
+        CHECK(S.chord_st[3] == 1 && wf_chord_said(&S, c, v) == 0, "D10 a stick pushed before R3: not taken, nothing said");
+        frame(); CHECK(O.abs[WF_RX] == 30000, "D10 ...the game keeps it");
+        CHECK(!ab(WF_RX, 0), "D10 ...its return to rest is the game's");
+        CHECK(S.chord_st[3] == 2 && wf_chord_said(&S, c, v) == 2, "D10 ...then held back, said where it is");
+        CHECK(ab(WF_RX, -30000), "D10 ...the next flick is the combo's");
+        ab(WF_RX, 0); key(0x13e, 0);
+        // a D-pad direction as modifier (↑ + R2)
+        pad(0); MAPTO("cm0x220=2");
+        ab(WF_HY, -1);
+        CHECK(key(WF_R2, 1), "D10 D-pad up + R2: R2 echoed");
+        frame(); CHECK(!O.key[WF_R2] && O.abs[WF_HY] == -1, "D10 ...the game has the D-pad, not R2");
+        // b18g: Back with only a held-back R2 (and the D-pad, never a game button) is no game hotkey: it gates
+        key(WF_BACK, 1); CHECK(!S.back_hot && S.gated, "D10 ...Back then gates (a held-back R2 is no game button held)");
+        key(WF_BACK, 0); key(WF_R2, 0); ab(WF_HY, 0);
+        CHECK(!key(WF_R2, 1), "D10 ...D-pad let go: R2 is the game's");
+        // what the profile makes of a source: a modifier's job (a remap), a remapped trigger, a toggle, nothing, turbo
+        pad(0); MAPTO("k0x137=0x136 cm0x136=2"); key(0x137, 1);
+        CHECK(key(WF_R2, 1), "D10 R1 sent to the game as L1: holds L1's R2 back (the copy shows L1)");
+        pad(0); MAPTO("k0x136=0x130 cm0x136=2"); key(0x136, 1);
+        CHECK(!key(WF_R2, 1), "D10 L1 sent as A: no L1 for the combos, R2 the game's");
+        pad(0); MAPTO("k0x139=0x130 cm0x136=2"); key(0x136, 1);
+        CHECK(!key(WF_R2, 1), "D10 R2 sent as A: not held back (its pull follows A: dropped)");
+        frame(); CHECK(O.key[WF_A], "D10 ...the game gets its A");
+        // review: a toggle L1 holds by its latch (the copy shows L1 latched, the combos fire from it)
+        pad(0); MAPTO("f0x136=2 cm0x136=2"); key(0x136, 1);
+        CHECK(!key(WF_R2, 1), "D10 a toggle L1 pressed, its latch not on yet: no hold");
+        key(WF_R2, 0); key(0x136, 0); key(0x136, 1); wf_fire_edge(&S, &M, 0x136, 1);
+        CHECK(S.latch[0x136] && S.chord_st[1] == 2, "D10 a toggle L1 latched: R2 held back");
+        key(0x136, 0); wf_fire_edge(&S, &M, 0x136, 0);
+        CHECK(key(WF_R2, 1) && ab(WF_GAS, 30000), "D10 ...let go, still latched: R2 and its pull echoed");
+        frame(); CHECK(O.key[0x136] && !O.key[WF_R2] && O.abs[WF_GAS] == 0, "D10 ...the game has the latched L1, no R2, no pull");
+        key(WF_R2, 0); ab(WF_GAS, 0);
+        key(0x136, 1); wf_fire_edge(&S, &M, 0x136, 1);
+        CHECK(!S.latch[0x136] && S.chord_st[1] == 0 && !key(WF_R2, 1), "D10 ...pressed again, unlatched: R2 the game's");
+        key(WF_R2, 0); key(0x136, 0);
+        pad(0); MAPTO("k0x136=65535 cm0x136=2"); key(0x136, 1);
+        CHECK(!key(WF_R2, 1), "D10 L1 sent to nothing: no hold");
+        pad(0); MAPTO("f0x136=1 cm0x136=2"); key(0x136, 1);
+        CHECK(key(WF_R2, 1), "D10 a turbo L1: holds (the hand holds it)");
+        // a turbo / toggle R2 under the hold: no pulses, no latch, nothing said held
+        pad(0); MAPTO("f0x139=1 cm0x136=2"); key(0x136, 1); key(WF_R2, 1); wf_fire_edge(&S, &M, WF_R2, 1);
+        memset(said, 0, sizeof said);
+        CHECK(!wf_turbo_active(&S, &M) && wf_turbo_held(&S, &M, said, c, v, 4) == 0, "D10 a turbo R2 under L1: no turbo, not said held");
+        frame(); CHECK(!O.key[WF_R2], "D10 ...nothing for the game");
+        pad(0); MAPTO("f0x139=2 cm0x136=2"); key(0x136, 1); key(WF_R2, 1); wf_fire_edge(&S, &M, WF_R2, 1);
+        CHECK(!S.latch[WF_R2], "D10 a toggle R2 under L1: its latch untouched");
+        key(WF_R2, 0); key(0x136, 0); frame(); CHECK(!O.key[WF_R2], "D10 ...nothing latched for the game");
+        // review: swapped triggers. The copy's R2 is the physical L2: that one is held back, said as R2; the physical R2 (the
+        // copy's L2) is the game's
+        pad(0); MAPTO("k0x138=0x139 k0x139=0x138 cm0x136=2"); key(0x136, 1);
+        { int p; CHECK(wf_event(&S, EV_KEY, WF_L2, 1, &p) && wf_echo_code(&S, p) == WF_R2, "D10 swapped triggers: the physical L2 (the copy's R2) held back, said as R2"); }
+        CHECK(ab(WF_BRAKE, 30000), "D10 ...its pull echoed");
+        frame(); CHECK(!O.key[WF_R2] && O.abs[WF_GAS] == 0 && O.key[0x136], "D10 ...the game gets no R2 and no pull, still L1");
+        CHECK(!key(WF_R2, 1) && !ab(WF_GAS, 20000), "D10 ...the physical R2 (the copy's L2): the game's");
+        frame(); CHECK(O.key[WF_L2] && O.abs[WF_BRAKE] == 20000, "D10 ...the game sees its L2 and pull (%d)", O.abs[WF_BRAKE]);
+        key(0x136, 0);
+        { int p; CHECK(wf_event(&S, EV_KEY, WF_L2, 0, &p) && wf_echo_code(&S, p) == WF_R2, "D10 ...L1 let go, its release still said as R2"); }
+        { int p; CHECK(wf_event(&S, EV_ABS, WF_BRAKE, 0, &p) && wf_echo_code(&S, p) == WF_GAS, "D10 ...its pull said as R2's (GAS)"); }
+        { int p; CHECK(!wf_event(&S, EV_ABS, WF_GAS, 0, &p) && wf_echo_code(&S, p) == WF_GAS, "D10 ...the physical R2's pull: the game's, its own code"); }
+        // L2 sent as R2, R2 kept: both are the copy's R2, both held back
+        pad(0); MAPTO("k0x138=0x139 cm0x136=2"); key(0x136, 1);
+        CHECK(key(WF_L2, 1) && key(WF_R2, 1), "D10 L2 sent as R2, R2 kept: both held back under L1");
+        { int p; wf_event(&S, EV_KEY, WF_A, 1, &p); CHECK(wf_echo_code(&S, p) == WF_A, "D10 ...a press not held back: its own code"); }
+        // a D-pad direction as modifier while the D-pad is the left stick's (dl=1 / dl=2): the copy never shows it, no hold
+        for (int dl = 1; dl <= 2; dl++) {
+            char spec[40]; snprintf(spec, sizeof spec, "dl=%d cm0x220=2", dl);
+            pad(0); MAPTO(spec); ab(WF_HY, -1);
+            CHECK(S.chord_st[1] == 0 && !key(WF_R2, 1) && !ab(WF_GAS, 30000), "D10 dl=%d, D-pad up + R2: R2 the game's", dl);
+            frame(); CHECK(O.key[WF_R2] && O.abs[WF_GAS] == 30000, "D10 ...dl=%d: the game has R2 and its pull", dl);
+        }
+        pad(0); MAPTO("dl=2 k0x220=0x136 cm0x136=2"); ab(WF_HY, -1);
+        CHECK(key(WF_R2, 1), "D10 dl=2, D-pad up sent as L1: holds (the copy shows L1)");
+        pad(0); MAPTO("dl=2 k0x130=0x220 cm0x220=2"); key(WF_A, 1);
+        CHECK(key(WF_R2, 1), "D10 dl=2, A sent as D-pad up: holds (the copy's D-pad shows it)");
+        frame(); CHECK(O.abs[WF_HY] == -1, "D10 ...the copy's D-pad up (%d)", O.abs[WF_HY]);
+        // the shift button (`sh`): its gate holds everything; as a modifier it holds nothing of its own
+        pad(0); MAPTO("sh=0x136 cm0x136=2"); key(0x136, 1);
+        CHECK(S.gated && !S.chord_st[1] && key(WF_R2, 1), "D10 L1 the shift button: its gate (R2 echoed), no hold of its own");
+        pad(0); MAPTO("sh=0x13a cm0x136=2"); key(0x136, 1); key(0x13a, 1);
+        CHECK(key(WF_R2, 1), "D10 L1 held, the shift held: R2 echoed");
+        key(0x13a, 0); key(0x136, 0); frame();
+        CHECK(!O.key[WF_R2] && key(WF_R2, 0), "D10 ...both let go: R2 still withheld until its release (echoed)");
+        // Home's gate under L1: R2 pressed under both, Home let go, L1 let go: withheld until its own release
+        pad(0); MAPTO("cm0x136=2"); key(0x136, 1); key(WF_HOME, 1);
+        CHECK(key(WF_R2, 1), "D10 L1 + Home + R2: echoed");
+        key(WF_HOME, 0); frame(); CHECK(!O.key[WF_R2] && O.key[0x136], "D10 ...Home let go: R2 withheld, L1 (held before Home) back for the game");
+        key(0x136, 0); CHECK(key(WF_R2, 0) && !key(WF_R2, 1), "D10 ...R2's release echoed, its next press the game's");
+        // Keyboard & mouse's / AYN's hold (app_hold) with L1 held: R2 pushed under it stays withheld after it
+        pad(0); MAPTO("cm0x136=2"); key(0x136, 1); S.now_ms = 0;
+        { int hc[2], hv[2]; wf_hold(&S, 1, 0, hc, hv); CHECK(key(WF_R2, 1), "D10 L1 held, the app's hold, R2: echoed");
+          wf_hold(&S, 0, 200, hc, hv); }
+        frame(); CHECK(!O.key[WF_R2] && O.key[0x136], "D10 ...the hold given back: L1 the game's again, R2 still withheld");
+        key(WF_R2, 0); key(0x136, 0);
+        // the table replaced while held
+        pad(0); MAPTO("cm0x136=2"); key(0x136, 1); key(WF_R2, 1);
+        CHECK(MAPTO("") && S.chord_st[1] == 0, "D10 the combo removed while L1 and R2 are held: no hold");
+        frame(); CHECK(!O.key[WF_R2], "D10 ...R2 (pushed under it) stays consumed");
+        CHECK(key(WF_R2, 0) && !key(WF_R2, 1), "D10 ...until it is let go: the next R2 is the game's, L1 still held");
+        key(WF_R2, 0);
+        CHECK(MAPTO("cm0x136=2") && S.chord_st[1] == 2 && key(WF_R2, 1), "D10 the combo back while L1 is held: R2 held back at once");
+        key(WF_R2, 0); key(0x136, 0);
+        pad(0); MAPTO(""); key(0x136, 1); key(WF_R2, 1);
+        CHECK(MAPTO("cm0x136=2") && S.chord_st[1] == 1 && !key(WF_R2, 0), "D10 the combo added while R2 is held: R2 stays the game's");
+        // a state made again (a resync) keeps what the hold consumed: L1 then R2, and Select (after R2 in code order) then R2
+        pad(0); MAPTO("cm0x136=2"); key(0x136, 1); key(WF_R2, 1); resync(1, 0, 0); frame();
+        CHECK(!O.key[WF_R2] && O.key[0x136], "D10 a resync under L1: R2 still withheld, L1 the game's");
+        CHECK(key(WF_R2, 0), "D10 ...its release echoed");
+        pad(0); MAPTO("cm0x13a=2"); key(0x13a, 1); key(WF_R2, 1); resync(1, 0, 0); frame();
+        CHECK(!O.key[WF_R2] && O.key[0x13a], "D10 a resync under Select (R2 replayed before it): still withheld");
+        // the state at rest: nothing held back, the table kept
+        wf_state_rest(&S);
+        CHECK(!S.chord_st[1] && !S.chord_used[1] && S.chord_src[0x13a] == WF_CH_R2, "D10 at rest: nothing held back, the table kept");
+        // review: a fed pad's resync (resync_from_x / merge_resync): the map with the HAT at rest, then the axes, then the replay
+        pad(0); MAPTO("cm0x220=2"); ab(WF_HY, -1);
+        { unsigned char held[WF_NK] = {0}; W = S; wf_state_rest(&S); wf_state_map(&S, &M); S.abs[WF_HY] = -1;
+          wf_replay(&S, held, &W); }
+        CHECK(S.chord_st[1] == 2 && key(WF_R2, 1), "D10 a fed pad's resync, D-pad up held: R2 held back");
+        frame(); CHECK(!O.key[WF_R2], "D10 ...not the game's");
+        // review: R2 held lightly before L1 (its key, its pull under 10 %), then a resync: still the game's
+        pad(0); MAPTO("cm0x136=2"); key(WF_R2, 1); ab(WF_GAS, 2000); key(0x136, 1);
+        CHECK(S.chord_st[1] == 1, "D10 R2 held lightly, then L1: the game's");
+        resync(1, 0, 0); frame();
+        CHECK(S.chord_st[1] == 1 && !S.chord_used[1] && O.key[WF_R2] && O.abs[WF_GAS] == 2000, "D10 ...a resync: still the game's (st %d used %d)", S.chord_st[1], S.chord_used[1]);
+        CHECK(!key(WF_R2, 0), "D10 ...its release the game's (no stray J line)");
+        key(0x136, 0); ab(WF_GAS, 0);
+        // the copy written event by event (the uinput copy, wfhid's pad): L1 and R2 together in one report, L1 first
+        pad(0); MAPTO("cm0x136=2"); frame();
+        key(0x136, 1); key(WF_R2, 1); ab(WF_GAS, 32767); step();
+        int sawL1 = 0, sawR2 = 0;
+        for (int i = 0; i < NE; i++) { if (is_ev(&E[i], EV_KEY, 0x136, 1)) sawL1 = 1; if (E[i].type == EV_KEY && E[i].code == WF_R2) sawR2 = 1;
+                                       if (E[i].type == EV_ABS && E[i].code == WF_GAS) sawR2 = 1; }
+        CHECK(sawL1 && !sawR2, "D10 one report: L1 written, nothing of R2");
+        #undef MAPTO
+    }
+
+    // ── 1.5-beta3 O-TRA2 (retest b3o): X and Home in ONE report, X's line first. wfpad's engine_event: wf_event, then
+    //    wf_take_fresh (its "J" lines); each copy write clears what is fresh (emit: wf_fresh_sent). The old code: X not
+    //    echoed, the copy never showed it, so X was lost for the game AND Home went home (no Home + X) ──
+    {
+        int ft[WF_NK + WF_NA], fc[WF_NK + WF_NA], fv[WF_NK + WF_NA], fn;
+        #define TAKE() (fn = wf_take_fresh(&S, &M, ft, fc, fv, WF_NK + WF_NA))
+        #define SENT() do { step(); wf_fresh_sent(&S); } while (0)
+        // (a) X then Home in one report
+        pad(0); frame();
+        CHECK(key(WF_X, 1) == 0 && TAKE() == 0, "OTRA2 X's line first: not echoed, nothing taken yet");
+        key(WF_HOME, 1); TAKE();
+        CHECK(fn == 1 && ft[0] == EV_KEY && fc[0] == WF_X && fv[0] == 1, "OTRA2 ...Home's line: X said as pressed under Home (%d)", fn);
+        SENT();
+        CHECK(NE == 2 && is_ev(&E[0], EV_KEY, WF_HOME, 1) && is_syn(&E[1]) && S.ckey[WF_X],
+              "OTRA2 ...the copy: Home alone, X withheld, as Home first (%d)", NE);
+        CHECK(key(WF_X, 0) == 1, "OTRA2 ...X let go under Home: echoed (its press was)");
+        key(WF_HOME, 0); SENT();
+        CHECK(NE == 2 && is_ev(&E[0], EV_KEY, WF_HOME, 0) && !O.key[WF_X] && !S.ckey[WF_X], "OTRA2 ...Home's release alone, nothing stuck (%d)", NE);
+        // the same with Home's line first: the same copy and the same consumed X (the order in the report no longer matters)
+        { wf_out xfirst; unsigned char ck; pad(0); frame(); key(WF_X, 1); key(WF_HOME, 1); TAKE(); frame(); xfirst = O; ck = S.ckey[WF_X];
+          pad(0); frame(); key(WF_HOME, 1); TAKE(); CHECK(fn == 0, "OTRA2 Home first: nothing to take");
+          CHECK(key(WF_X, 1) == 1, "OTRA2 ...X under Home: echoed as before"); frame();
+          CHECK(!memcmp(&xfirst, &O, sizeof O) && ck == S.ckey[WF_X] && ck, "OTRA2 ...X first and Home first: the same copy, X consumed both ways"); }
+        // (b) X in an earlier report (the copy showed it: CMB-025): unchanged, the game has X, Home's gate lets it go (b18l)
+        pad(0); frame(); key(WF_X, 1); SENT(); CHECK(O.key[WF_X], "OTRA2 X in its own report: on the copy");
+        key(WF_HOME, 1); TAKE(); CHECK(fn == 0 && !S.ckey[WF_X], "OTRA2 ...then Home: nothing taken, not consumed");
+        SENT(); CHECK(NE == 4 && is_ev(&E[0], EV_KEY, WF_HOME, 1) && is_ev(&E[2], EV_KEY, WF_X, 0), "OTRA2 ...Home, then X let go (b18l) (%d)", NE);
+        CHECK(key(WF_X, 0) == 0, "OTRA2 ...its release under Home: not echoed (b18l review)");
+        key(WF_HOME, 0); SENT();
+        // (c) a press and its release in one report before Home: nothing fresh is left
+        pad(0); frame(); key(WF_X, 1); key(WF_X, 0); key(WF_HOME, 1); TAKE(); CHECK(fn == 0, "OTRA2 X pressed and let go before Home: nothing taken");
+        // (d) R2 (its key and its pull) then Home in one report: both said, nothing for the game
+        pad(0); frame(); key(WF_R2, 1); ab(WF_GAS, 30000); key(WF_HOME, 1); TAKE();
+        CHECK(fn == 2 && ft[0] == EV_KEY && fc[0] == WF_R2 && ft[1] == EV_ABS && fc[1] == WF_GAS && fv[1] == 30000,
+              "OTRA2 R2 then Home: its key and its pull said (%d)", fn);
+        SENT(); CHECK(NE == 2 && !O.key[WF_R2] && O.abs[WF_GAS] == 0, "OTRA2 ...the copy: Home alone (%d)", NE);
+        CHECK(ab(WF_GAS, 0) == 1 && key(WF_R2, 0) == 1, "OTRA2 ...let go under Home: echoed");
+        key(WF_HOME, 0); SENT(); CHECK(!O.key[WF_R2] && O.abs[WF_GAS] == 0, "OTRA2 ...nothing given back");
+        // (e) the D-pad then Home: the direction said
+        pad(0); frame(); ab(WF_HY, -1); key(WF_HOME, 1); TAKE();
+        CHECK(fn == 1 && ft[0] == EV_ABS && fc[0] == WF_HY && fv[0] == -1 && S.cabs[WF_HY], "OTRA2 D-pad up then Home: said (%d)", fn);
+        // (f) a toggle X (Stays on): its press flipped the latch with no gate; taken, it flips back (Home first never flips it)
+        pad(0); M.fire[WF_X] = 2; wf_state_map(&S, &M); frame();
+        key(WF_X, 1); wf_fire_edge(&S, &M, WF_X, 1); CHECK(S.latch[WF_X], "OTRA2 toggle X: latched by its press");
+        key(WF_HOME, 1); TAKE(); CHECK(fn == 1 && !S.latch[WF_X], "OTRA2 ...then Home in its report: taken, the latch back");
+        key(WF_X, 0); key(WF_HOME, 0); SENT(); CHECK(!O.key[WF_X], "OTRA2 ...after Home: not latched on the copy");
+        // (g) X played by Wayfinder (a keyboard key): its "X" line went, never taken
+        pad(0); M.keymap[WF_X] = WF_EXT; frame(); key(WF_X, 1); key(WF_HOME, 1); TAKE();
+        CHECK(fn == 0 && !S.ckey[WF_X], "OTRA2 a keyboard-key X then Home: not taken (Wayfinder played it)");
+        // (h) the shift button (L1): X then L1 in one report = shifted X, and L1's release is no lone tap
+        pad(0); M.shift = 0x136; wf_state_map(&S, &M); frame(); S.now_ms = 5000;
+        key(WF_X, 1); key(0x136, 1); TAKE();
+        CHECK(fn == 1 && fc[0] == WF_X && S.ckey[WF_X], "OTRA2 X then the shift button: X taken under it (%d)", fn);
+        key(WF_X, 0); key(0x136, 0); CHECK(S.shift_tap_until == 0, "OTRA2 ...its release: no lone tap for the game");
+        // (i) Back: X then Back in one report goes with the game (B4: a game button held, no gate): X kept, nothing taken
+        pad(0); frame(); key(WF_X, 1); key(WF_BACK, 1); TAKE();
+        CHECK(fn == 0 && !S.gated && S.back_hot, "OTRA2 X then Back: no gate, nothing taken (B4)");
+        SENT(); CHECK(O.key[WF_X] && O.key[WF_BACK], "OTRA2 ...the game gets X and Back");
+        key(WF_BACK, 0); key(WF_X, 0); SENT();
+        // (j) a state made again has nothing fresh
+        pad(0); frame(); key(WF_X, 1); wf_state_rest(&S); CHECK(!S.kfresh[WF_X], "OTRA2 a state made again: nothing fresh");
+        #undef TAKE
+        #undef SENT
     }
 
     printf("%s: %d checks, %d failed\n", fails ? "FAILED" : "OK", checks, fails);

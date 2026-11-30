@@ -92,6 +92,9 @@ object InputMonitor {
     /** Frames presented in the last second by the watched app (see [FpsSampler]): its busiest layer's, then the kept surface's
      *  (b18j, D1: the game's own surface while Game controls watches it; the busiest's when nothing is kept). */
     @Volatile var fpsListener: ((top: Int, bottom: Int, keptTop: Int, keptBottom: Int) -> Unit)? = null
+    /** 1.5-beta3 (step P): a slot's frame gaps of the last look (slot 0 top / 1 bottom, its layer's tag, tenths of a ms → count),
+     *  sent just before that look's `F` line, only for a slot whose detail was asked ([FpsWire]). */
+    @Volatile var gapsListener: ((slot: Int, tag: String, gaps: Map<Int, Int>) -> Unit)? = null
     /** Input layer: (type, code, value) of pad events the GAME did not get because Home or Back
      *  was held — Wayfinder's shortcuts read them here. Keys come as PRINTED buttons. */
     /** (type, code, value, source): source 0 = the Thor, n = an external controller (ExtPads, its hidraw number + 1). */
@@ -197,6 +200,8 @@ object InputMonitor {
                     if (t != null && c != null && v != null) gatedListener?.invoke(t, c, v, src)
                     continue
                 }
+                // 1.5-beta3 (step P): H <slot> <tag> <gaps>, the frame gaps before a look's F line (a bad line is dropped)
+                if (p[0] == "H") { FpsWire.parseH(p)?.let { (slot, tag, gaps) -> gapsListener?.invoke(slot, tag, gaps) }; continue }
                 // F <top> [<bottom>] [<kept top> <kept bottom>]  (-1 = not watched). b18j (D1): the kept counts follow one surface
                 // (FpsSampler); a helper that sends none (an older one) gives the busiest layer's, as before
                 if (p[0] == "F" && p.size in 2..5) {

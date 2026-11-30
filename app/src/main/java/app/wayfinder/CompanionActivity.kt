@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,6 +69,7 @@ class CompanionActivity : ComponentActivity() {
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         AppSettings.init(this)
         pkg.value = intent?.getStringExtra(EXTRA_PKG).orEmpty()
+        takes = intent?.getBooleanExtra(EXTRA_TAKES, false) == true   // dfix (GSL-040)
         setContent {
             val dark = when (AppSettings.themeMode) {
                 ThemeMode.DARK, ThemeMode.BLACK -> true
@@ -85,20 +86,59 @@ class CompanionActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra(EXTRA_PKG)?.let { pkg.value = it }
+        takes = intent.getBooleanExtra(EXTRA_TAKES, false)
+    }
+
+    /** 1.5-beta3 dfix (GSL-040): opened by the user ("Open it now", [EXTRA_TAKES]): the controller comes here while it is in
+     *  front, as for the Hub, and goes back when it is left. Opened from the bottom Hub, the Hub's stop gave it back to the lock
+     *  (the top launcher) and AYN's lock came back on: the Guide couldn't be driven nor typed in. Opened beside a game on its
+     *  own, it never takes it (the game keeps it). Main thread. */
+    private var takes = false
+
+    override fun onResume() {
+        super.onResume()
+        @Suppress("DEPRECATION") val d = window?.peekDecorView()?.display?.displayId ?: windowManager.defaultDisplay.displayId
+        if (takes) ForegroundAppService.hubShown(d, System.identityHashCode(this))
     }
 
     /** b18p (GitHub #108): out of sight (closed, another app over it) — what the guide's sites set is written to disk. */
     override fun onStop() {
         super.onStop()
         GuideCache.keepCookies()
+        // dfix (GSL-040): token-guarded, a no-op unless this window holds the controller (a Hub shown since took it over)
+        ForegroundAppService.hubHidden(System.identityHashCode(this))
+        // the Hub left open on the other screen is the Hub again for the service (its mark: the counter off over it)
+        if (takes) MainActivity.announceHub()
     }
 
     companion object {
         const val EXTRA_PKG = "pkg"
+        /** 1.5-beta3 dfix (GSL-040): a boolean extra, true = asked by the user: it takes the controller ([takes]). */
+        const val EXTRA_TAKES = "takes"
 
         fun intent(ctx: Context, pkg: String): Intent = Intent(ctx, CompanionActivity::class.java)
             .putExtra(EXTRA_PKG, pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
     }
+}
+
+/** dfix2 (F5, R23b / R23c): where the controller is after a Guide opens. Starting an activity on a screen makes it Android's
+ *  focused one. Pure (Dfix2LockFocusTest). */
+internal object GuideRules {
+    /** The hand-back waits this long after the start, so the focus read sees the Guide's screen in front. */
+    const val SETTLE_MS = 150L
+
+    /** The controller goes back to its screen [controller] after a Guide opened on [guideOn]. Not for a Guide that takes it
+     *  ([takes]: "Open it now"), nor on the Guide's own screen. Not while AYN's top lock is armed ([aynTopLock]) with the
+     *  controller on top: it routes the buttons to the top whatever Android's focus (the game kept the D-pad in R23b / R23c),
+     *  and the focus probe there would take the game's window focus for a moment (#102 d), as [ForegroundAppService]
+     *  HomeSteps.handBack says. Only where the real focus can be read ([canRead]): else a blind probe on the game. With no lock
+     *  ("Follows your touch") the Guide beside a game took the buttons from it.
+     *  dfix2 review: only for the Guide that opens by itself as the game arrives ([auto]): the hand-back's probe takes the
+     *  game's window focus for a moment, which a Wine game reads as an alt-tab (#102 d). Harmless while the game is just
+     *  coming up; a "Full page" asked mid-game never probes the game's screen, and there the Guide keeps the buttons until a
+     *  touch on the game, as before this round. */
+    fun handBack(takes: Boolean, auto: Boolean, guideOn: Int, controller: Int, aynTopLock: Boolean, canRead: Boolean): Boolean =
+        !takes && auto && canRead && controller != guideOn && !(aynTopLock && controller == android.view.Display.DEFAULT_DISPLAY)
 }
 
 /** Per-game pinned page + notes (prefs "thor_companion"). The key is the app — or, inside an
@@ -214,8 +254,10 @@ private fun GuidePage(pkg: String, game: String, pinned: String?, onWeb: (WebVie
             verticalArrangement = Arrangement.spacedBy(12.dp, androidx.compose.ui.Alignment.CenterVertically),
             horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
             Text("The guide page couldn't load", color = g.textPrimary, style = MaterialTheme.typography.titleMedium)
-            Text("Check the Thor's Wi-Fi — some networks need you to sign in on a login page first. A pinned page opens offline once it has loaded here.",
-                color = g.textSecondary, style = MaterialTheme.typography.bodyMedium)
+            // b3y (T27): airplane mode says so (it asked to check the Wi-Fi); read when the failure shows
+            val c = androidx.compose.ui.platform.LocalContext.current
+            val airplane = remember(failed) { GuideWords.airplaneOn(c) }
+            Text(GuideWords.couldNotLoad(airplane, offline = true), color = g.textSecondary, style = MaterialTheme.typography.bodyMedium)
             BarButton("Retry") { failed = false; webRef?.reload() }
         }
     }
@@ -233,7 +275,8 @@ private fun NotesPage(pkg: String) {
             // the D-pad passes over it; A (or a tap) starts typing (QA2) — dev build 16 (theme F): named as the hand's confirm
             app.wayfinder.ui.ControllerTextField(text, { text = it; CompanionStore.saveNotes(ctx, pkg, it) }, Modifier.fillMaxSize(),
                 textStyle = TextStyle(color = g.textPrimary, fontSize = 17.sp), singleLine = false,
-                placeholder = "Notes for this game — quests, codes, where you left off… (${Say.menu(ThorButton.A)} to write)",
+                // b3y (T27): no game detected (RetroArch's menu): the app's notes
+                placeholder = GuideWords.notesPlaceholder(GameProfiles.isGame(pkg), Say.menu(ThorButton.A)),
                 // b19 (device pass d3): notes are sentences, so the keyboard starts each one with a capital (the search boxes
                 // stay as they are)
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(

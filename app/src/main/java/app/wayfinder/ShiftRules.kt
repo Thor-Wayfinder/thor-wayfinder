@@ -13,19 +13,19 @@ internal object ShiftRules {
 
     /** The shift's page: its line under "How it fires". [was]: a way it fires that its page doesn't offer (set before it
      *  became the shift button, or by an import): the line asks for one it offers. */
-    fun firesLine(was: Fire?): String = "It's the shift button: only a tap counts, ${Fire.NORMAL.label} or ${Fire.DOUBLE.label}." +
-        (was?.takeIf { it !in fires(true) }?.let { " Pick one (it was set to ${it.label.lowercase()})." } ?: "")
+    fun firesLine(was: Fire?): String = "It's the Shift button: only a tap counts, ${Fire.NORMAL.label} or ${Fire.DOUBLE.label}." +
+        (was?.takeIf { it !in fires(true) }?.let { " Pick one (it was set to ${it.word})." } ?: "")
 
     /** A press for a new chord's two buttons: never the shift button (its chord could never fire: holding it opens its
      *  gate, and the other button under it plays its Shift layer). b19 kept such a chord unplayed ([PadRemap.liveChords]). */
     fun refusedInChord(b: ThorButton, shift: ThorButton?): Boolean = shift != null && b == shift
 
     /** Why ([name]: the shift button's). */
-    fun refusedLine(name: String) = "$name is the shift button: holding it gives the others their second job, so it can't be in a chord."
+    fun refusedLine(name: String) = "$name is the Shift button: holding it gives the others their second job, so it can't be in a chord."
 
     /** A chord in the list with the shift button (made before it became the shift): not played, its row says so. */
     fun chordOff(c: Chord, shift: ThorButton?): Boolean = shift != null && c.has(shift)
-    fun chordOffWords(name: String) = "off while $name is the shift button"
+    fun chordOffWords(name: String) = "off while $name is the Shift button"
 
     /**
      * Game settings' Shift button line, its last sentence: [name] pressed alone. Its own job ([own]: [PadRemap.byApp], keys,
@@ -36,8 +36,9 @@ internal object ShiftRules {
     fun alone(name: String, own: Boolean, job: String?, asButton: String?, nothing: Boolean): String = when {
         own -> "$name alone does " + (job ?: "its own job") + " as you let go."
         nothing -> "$name alone does nothing."
-        asButton != null -> "$name alone reaches the game late, as $asButton."
-        else -> "$name alone reaches the game late."
+        // b3zb (gc_words 1.8): "a little late", and a quick press says how
+        asButton != null -> "$name alone reaches the game a little late, as $asButton."
+        else -> "A quick $name still reaches the game, a little late."
     }
 
     /** 1.5-beta2 (Q11, review): Game settings' whole Shift button line while [shift] is set: the held part, then [alone] from
@@ -45,7 +46,9 @@ internal object ShiftRules {
     fun caption(shift: ThorButton, remap: PadRemap, look: PadLook): String {
         val name = shift.spoken(look)
         val t = remap.buttons[shift]
-        return "Hold $name: buttons do only their “With $name held” job. " +
+        // 1.5-beta3 step G review fix: the slot's own name now ("Select held: …", ButtonPanelRules.slotWords)
+        // b3zb (gc_words 1.8): "only" stays (nothing else reaches the game while it is held); no quotation marks; b3zc: "its" (with "Keys Ctrl + Shift + S" the line was 21 words)
+        return "While you hold $name, only its held jobs work. " +
             alone(name, own = remap.byApp(shift), job = t?.short(look), asButton = (t as? RemapTarget.Button)?.b?.spoken(look),
                 nothing = t == RemapTarget.None)
     }

@@ -22,9 +22,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
+import app.wayfinder.ui.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import app.wayfinder.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -107,6 +107,12 @@ object QuickPanelWindow {
         // one-latch adapter skipped tiles with two controllers; and R3 / Start must not "click" a tile here either
         private val nav = app.wayfinder.ui.PadNav({ getChildAt(0) }, { dispatchKeyEvent(it) })
         private val padFallback = app.wayfinder.ui.PadFallbackFilter()
+        /** The touch going on began outside the sheet (its moves and up are swallowed as its down was). */
+        private var downOutside = false
+        /** The shoulder / Start press going on was taken by the paged panel: its repeats and its release are eaten too. */
+        private var shoulderTaken = false
+        private var startTaken = false
+        private var selectTaken = false
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
             if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_BUTTON_B || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
                 if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) back()
@@ -114,6 +120,32 @@ object QuickPanelWindow {
             }
             // dev build 14 (critic 2): a connected controller's MODE (its Home is the game's) — unhandled, Android makes it Home
             if (event.keyCode == KeyEvent.KEYCODE_BUTTON_MODE) return true
+            // 1.5-beta3 (SPEC 2.4): L1 / R1 change the page (carry a lifted widget in Arrange), before the fallback filter
+            if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L1 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R1) {
+                val dir = if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L1) -1 else 1
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    shoulderTaken = PanelKeys.shoulder?.invoke(dir) == true
+                    if (shoulderTaken) return true
+                } else if (shoulderTaken) { if (event.action == KeyEvent.ACTION_UP) shoulderTaken = false; return true }
+            }
+            // 1.5-beta3 (SPEC 10.4): Start = the guide's next step while it runs; else dropped below as before (never a click)
+            if (event.keyCode == KeyEvent.KEYCODE_BUTTON_START) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    startTaken = PanelKeys.start?.invoke() == true
+                    if (startTaken) return true
+                } else if (startTaken) { if (event.action == KeyEvent.ACTION_UP) startTaken = false; return true }
+            }
+            // b3w (device pass V, C3): A with a widget lifted drops it, wherever the focus is (after an L1 / R1 carry it could
+            // be nowhere: A gave it to the first cell and dropped nothing). On its release, never a cancelled one (ReleaseGate)
+            if (PanelKeys.isSelect(event.keyCode)) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    selectTaken = PanelKeys.drop?.invoke(false) == true
+                    if (selectTaken) return true
+                } else if (selectTaken) {
+                    if (event.action == KeyEvent.ACTION_UP) { selectTaken = false; if (!event.isCanceled) PanelKeys.drop?.invoke(true) }
+                    return true
+                }
+            }
             if (padFallback.shouldDrop(event)) return true   // R3/L3/Start must not "click"
             nav.focusForKey(event)   // b19 fix: the panel's view has the focus before a key reaches it (ui.PadNav.focusForKey)
             return super.dispatchKeyEvent(event)
@@ -124,8 +156,14 @@ object QuickPanelWindow {
         override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
             // build 18 (E2); device pass (P2-3): at the touch's own time — the service's focus-probe tap is no finger
             if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) app.wayfinder.ui.InputMode.noteTouch(ev.eventTime)
+            // 1.5-beta3 review fix (step P): only a touch that BEGAN outside is the scrim's (it closes the panel). A drag begun
+            // in the sheet (Arrange's) and let go beside it still gets its move and its up: the card was left lifted
             val out = ev.x < 0 || ev.y < 0 || ev.x > width || ev.y > height
-            if (out) { if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) outside(); return true }
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                downOutside = out
+                if (out) { outside(); return true }
+            }
+            if (downOutside) return true
             return super.dispatchTouchEvent(ev)
         }
     }
@@ -145,7 +183,8 @@ object QuickPanelWindow {
         // what performance / fan / Hz were before any change here: the user's usual ones for
         // "Keep for <game>" (unless an override already recorded them)
         PanelShortcuts.startPanel(ForegroundAppService.panelApp())
-        PanelCards.load(ctx)
+        // 1.5-beta3 (SPEC 2.1): the pages (they load the cards too)
+        if (PanelPages.ON) PanelPages.load(ctx) else PanelCards.load(ctx)
         val cr = ctx.contentResolver
         startPerf = runCatching { Settings.System.getInt(cr, "performance_mode") }.getOrDefault(0)
         startFan = runCatching { Settings.System.getInt(cr, "fan_mode") }.getOrDefault(4)
@@ -160,7 +199,8 @@ object QuickPanelWindow {
         // full-screen form on the top). The density stays d's own (the display's, either way).
         val m = android.util.DisplayMetrics().also { @Suppress("DEPRECATION") d.getRealMetrics(it) }
         val sheet = (ScreenSize.real(service, display)?.x ?: m.widthPixels) / m.density > 700
-        val blur = !sheet && android.os.Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled
+        // 1.5-beta3 (step L): no window blur in the Plain look (nothing of it would show)
+        val blur = !sheet && android.os.Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled && !AppSettings.plainLook
         val owner = PanelOwner()
         val root = Root(ctx, back = {
             if (owner.onBackPressedDispatcher.hasEnabledCallbacks()) owner.onBackPressedDispatcher.onBackPressed() else close()
@@ -174,12 +214,15 @@ object QuickPanelWindow {
                     ThemeMode.LIGHT -> false
                     ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
                 }
+                // 1.5-beta3 b3zb (T39): the panel's sliders wait for A (ui/SliderAdjust.kt); its sheets get it too
+                val sliders = androidx.compose.runtime.remember { app.wayfinder.ui.SliderAdjust() }
                 androidx.compose.runtime.CompositionLocalProvider(
                     app.wayfinder.ui.LocalRealGlass provides (blur && !AppSettings.flatLook),
                     androidx.activity.compose.LocalOnBackPressedDispatcherOwner provides owner,
+                    app.wayfinder.ui.LocalSliderAdjust provides sliders,
                 ) {
                     // dev build 16 (WP7): one Back path on the panel's dispatcher, its sheets, the hand's names (dev build 15, WP2)
-                    ThorGlassTheme(dark = dark) { app.wayfinder.ui.CappedFontScale { app.wayfinder.ui.WindowRoot { PanelContent(close = { close() }) } } }
+                    ThorGlassTheme(dark = dark) { app.wayfinder.ui.CappedFontScale { app.wayfinder.ui.WindowRoot { PanelContent(takes, sheet, close = { close() }) } } }
                 }
             }
         }
@@ -214,12 +257,50 @@ object QuickPanelWindow {
         return try {
             wm.addView(root, lp)
             view = root; this.wm = wm; this.owner = owner; displayId = display; shownAt = android.os.SystemClock.uptimeMillis()
+            sheetForm = sheet
             MainActivity.quickPanelShown(true)
             true
         } catch (e: Exception) {
             Log.w(TAG, "panel on display $display failed: ${e.message}"); owner.base.destroy(); false
         }
     }
+
+    /** 1.5-beta3 (SPEC 2.6): what the panel open now switches to ([request], read and cleared by the paged panel), or the
+     *  next opening starts with ([startWith], read once). Main thread. */
+    internal var request by mutableStateOf<PanelStart?>(null)
+    internal var startWith = PanelStart.NORMAL
+
+    /** Main thread. The panel open: it switches to [start] now; closed: the next opening starts so. */
+    fun ask(start: PanelStart) {
+        if (view != null) request = start else startWith = start
+    }
+
+    /** The next opening's start, once (then back to NORMAL). */
+    internal fun takeStart(): PanelStart = startWith.also { startWith = PanelStart.NORMAL }
+
+    /** An opening that never came (cancelled by a second press, or its window couldn't be added): the start asked for it is
+     *  dropped, so a later ordinary press opens the panel as usual (final review). */
+    internal fun dropStart() { startWith = PanelStart.NORMAL }
+
+    /** True while the side sheet spans the screen (SPEC 2.5). */
+    internal var wide by mutableStateOf(false)
+        private set
+    private var sheetForm = false
+
+    /** Top screen only: the window spans the screen while side content shows (SPEC 2.5). True = the window is as asked
+     *  (false: it couldn't be changed, the panel then draws its side content inside itself). */
+    internal fun setWide(on: Boolean): Boolean {
+        val v = view ?: return false
+        val w = wm ?: return false
+        if (!sheetForm || wide == on) return sheetForm && wide == on
+        val lp = v.layoutParams as? android.view.WindowManager.LayoutParams ?: return false
+        val density = v.resources.displayMetrics.density
+        lp.width = if (on) android.view.WindowManager.LayoutParams.MATCH_PARENT else (SHEET_DP * density).toInt()
+        return runCatching { w.updateViewLayout(v, lp) }.onSuccess { wide = on }.isSuccess
+    }
+
+    /** The top screen's side sheet, dp. */
+    const val SHEET_DP = 540
 
     /** Close it (any thread): the service gives the controller back. */
     fun close() {
@@ -233,10 +314,24 @@ object QuickPanelWindow {
             runCatching { wm?.removeViewImmediate(v) }
             owner?.base?.destroy()
             view = null; wm = null; owner = null; displayId = null
+            wide = false; sheetForm = false; request = null; PanelKeys.shoulder = null; PanelKeys.start = null; PanelKeys.drop = null
             MainActivity.quickPanelShown(false)
             ForegroundAppService.quickPanelClosed()
         } finally { closing = false }
     }
+}
+
+/** 1.5-beta3 (SPEC 2.4, 10.4): the keys the paged panel reads before the window's own handling (set by its composition). */
+internal object PanelKeys {
+    /** L1 (-1) / R1 (+1) pressed; true = taken. Set by the panel's composition. */
+    @Volatile var shoulder: ((Int) -> Boolean)? = null
+    /** Start pressed; true = taken (the tutorial's "next"). */
+    @Volatile var start: (() -> Boolean)? = null
+    /** b3w: A pressed ([go] = its release) while a widget is lifted in Arrange; true = taken (it drops it). */
+    @Volatile var drop: ((go: Boolean) -> Boolean)? = null
+    /** The select keys (ReleaseGate's): A, the D-pad centre, Enter. */
+    fun isSelect(code: Int): Boolean = code == KeyEvent.KEYCODE_BUTTON_A || code == KeyEvent.KEYCODE_DPAD_CENTER ||
+        code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -244,12 +339,18 @@ object QuickPanelWindow {
 private enum class ScreenMode(val label: String) { BOTH("Both screens on"), TOP("Top screen only"), BOTTOM("Bottom screen only") }
 
 @Composable
-private fun PanelContent(close: () -> Unit) {
+private fun PanelContent(takes: Boolean, sheet: Boolean, close: () -> Unit) {
     val first = remember { FocusRequester() }
     // 1.5-beta2 (GitHub #139, review R1): the Screens card holds [first]; docked (or hidden in Arrange) it is not drawn and
     // the panel opened with nothing lit: Arrange (always in the header) takes the focus then
     val header = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (!first.requestAfterLayout()) header.requestAfterLayout() }   // dev build 16 (WP7): after the first layout, no 150 ms
+    // 1.5-beta3 (SPEC 2.1): the new panel (pages) behind PanelPages.ON; false = today's panel below, unchanged. The paged
+    // panel gives its first focus itself (the page in view's first stop, else Arrange) by the same PanelRules.focusOnOpen(takes)
+    if (PanelPages.ON) { PagedPanel(first, header, close, takes, sheet); return }
+    // 1.5-beta3 (PNL-015): touch-only (it doesn't take the controller), nothing lit
+    LaunchedEffect(Unit) {   // dev build 16 (WP7): after the first layout, no 150 ms
+        if (PanelRules.focusOnOpen(takes) && !first.requestAfterLayout()) header.requestAfterLayout()
+    }
     PanelBody(first, header, close)
 }
 
@@ -258,6 +359,10 @@ private fun PanelBody(first: FocusRequester, header: FocusRequester, close: () -
     // build 18 (E2, pF12): where the header row ends (window px) — Arrange's floating description never covers it
     val headerBottom = remember { intArrayOf(-1) }
     val headerEnd = remember { { headerBottom[0].takeIf { it >= 0 } } }
+    // 1.5-beta3 (step P, phase 0): one sampler for the header and the Details card
+    val stats = rememberPanelStats()
+    var detailsSheet by remember { mutableStateOf(false) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalPanelStats provides stats) {
     GlassScreen(span = app.wayfinder.ui.AuroraSpan.BOTTOM) { Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp).verticalScroll(rememberScrollState()),
@@ -278,7 +383,8 @@ private fun PanelBody(first: FocusRequester, header: FocusRequester, close: () -
             // dev build 16 (WP7): a layer — what opens inside it (the "Open…" picker, a lifted tile) closes first
             if (editing) app.wayfinder.ui.BackLayer(onBack = { editing = false }) {
                 androidx.compose.runtime.CompositionLocalProvider(LocalHeaderBottom provides headerEnd) {
-                    CardsEditor()
+                    // 1.5-beta3 (step P): the cards arranged by drag and drop, as the real panel (round 8's list: DRAG = false)
+                    if (PanelArrange.DRAG) ArrangeCards({ id -> ArrangeFace(id, close) }) else CardsEditor()
                     ShortcutGridEditor(columns = 4, cellHeight = 64.dp)
                 }
             } else {
@@ -286,18 +392,60 @@ private fun PanelBody(first: FocusRequester, header: FocusRequester, close: () -
                 for ((id, shown) in PanelCards.cards) if (shown) when (id) {
                     "now" -> NowPlaying()
                     // 1.5-beta2 (GitHub #139): on a TV or monitor the Thor's screens are Dock's, not this card's
-                    "screens" -> if (!Dock.docked) ScreenModeCard(first, close)
+                    "screens" -> if (PanelShortcuts.uiLayout() == ScreenLayout.TWO) ScreenModeCard(first, close)   // GitHub #153: two screens only
                     "levels" -> LevelsCard()
-                    "details" -> DetailsCard()
+                    // 1.5-beta3 (step P): focusable now — A opens its sheet (the last 10 minutes, its readouts)
+                    "details" -> DetailsCard { detailsSheet = true }
                     "media" -> MediaCard()
                     "tiles" -> TilesGrid(close)
+                    "fps" -> FpsCard(::toggleFpsCounter)   // 1.5-beta3 (step P): A turns the counter over the game on or off
                 }
             }
         }
+        if (detailsSheet) DetailsSheet(choose = false) { detailsSheet = false }
         if (PanelShortcuts.pairsOpen) PanelPairsDialog(close) { PanelShortcuts.pairsOpen = false }
         // build 18 (GitHub #71): the Screenshot tile asks which screen
         if (PanelShortcuts.shotAskOpen) PanelShotSheet(close) { PanelShortcuts.shotAskOpen = false }
     } }
+    }
+}
+
+/**
+ * 1.5-beta3 (step P): a card as Arrange draws it, the panel's own card made still (the editor takes the touch and the
+ * controller; a media card reads once, not every 2 s). A card that would draw nothing here (no app under the panel, the
+ * Screens card on a TV) shows its name instead, so it can still be moved.
+ */
+@Composable
+internal fun ArrangeFace(id: String, close: () -> Unit, hub: Boolean = false) {
+    val none = remember { FocusRequester() }
+    when (id) {
+        "now" -> NowPlaying(placeholder = true)
+        "screens" -> if (PanelShortcuts.uiLayout() == ScreenLayout.TWO) ScreenModeCard(none, close)
+            else CardPlaceholder(id, if (PanelShortcuts.uiLayout() == ScreenLayout.ONE) "Needs two screens." else "Not on a TV or monitor: Dock has the screens there.")
+        "levels" -> LevelsCard()
+        "details" -> DetailsCard(null)
+        "media" -> MediaCard(live = false)
+        // review fix (step P): the tiles once (their own grid edits them, under the cards), not a still copy too
+        "tiles" -> {
+            val n = PanelShortcuts.chosen(LocalContext.current).count { PanelShortcuts.allowed(it) }
+            CardPlaceholder(id, "Your $n shortcuts: " + if (hub) "change them under Shortcuts below." else "arrange them in the grid below.")
+        }
+        "fps" -> FpsCard(null)
+        else -> CardPlaceholder(id, "")
+    }
+}
+
+/** A card's name where Arrange has nothing else to draw. */
+@Composable
+private fun CardPlaceholder(id: String, line: String) {
+    val g = LocalGlass.current
+    GlassPanel(Modifier.fillMaxWidth(), radius = Radii.Card) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(PanelCards.NAMES[id] ?: id, color = g.textPrimary, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+            if (line.isNotEmpty()) Text(line, color = g.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+    }
 }
 
 /**
@@ -306,11 +454,17 @@ private fun PanelBody(first: FocusRequester, header: FocusRequester, close: () -
  * build themselves from normal use. A game gets a game profile (created as a copy of its app's).
  */
 @Composable
-private fun NowPlaying() {
+internal fun NowPlaying(placeholder: Boolean = false, showEmpty: Boolean = false, modifier: Modifier = Modifier.fillMaxWidth()) {
     val g = LocalGlass.current
     val ctx = LocalContext.current
     val v = AppConfigStore.version.intValue
-    val pkg = remember { ForegroundAppService.panelApp() } ?: return
+    val pkg = remember { ForegroundAppService.panelApp() } ?: run {
+        if (placeholder) CardPlaceholder("now", "Over a game: its own performance, fan and refresh rate.")
+        // 1.5-beta3 (SPEC 2.2): in a cell, over the Hub or a home screen, its line dimmed (no invisible hole on the page)
+        else if (showEmpty) CellNotice(WidgetCatalog.ALL["now"]?.title ?: "This app's settings",
+            "Over a game: its own performance, fan and refresh rate.", modifier)
+        return
+    }
     val label = remember(pkg) {
         runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
     }
@@ -346,7 +500,15 @@ private fun NowPlaying() {
     }
     val keep = PanelRules.keepable(PanelShortcuts.touched.toList(), now.first, now.second, now.third,
         QuickPanelWindow.startPerf, QuickPanelWindow.startFan, QuickPanelWindow.startPeak)
-    GlassPanel(Modifier.fillMaxWidth(), radius = Radii.Card) {
+    // 1.5-beta3 review fix (step P, plan phase 3): with no button of its own the card is still a stop for the controller (the
+    // column scrolls only to what can take the focus: moved under the tiles it was out of reach). A = the Hub's Apps page
+    val bare = !placeholder && !(keep.isNotEmpty() && !kept) && ownText.isEmpty()
+    val shell: @Composable (@Composable () -> Unit) -> Unit = { body ->
+        if (bare) FocusableGlass(onClick = { ForegroundAppService.open(OpenTargets.page(HubPage.APPS)); QuickPanelWindow.close() },
+            modifier = modifier, radius = Radii.Card, strong = false) { CellCentre { body() } }
+        else GlassPanel(modifier, radius = Radii.Card) { CellCentre { body() } }
+    }
+    shell {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
@@ -395,14 +557,15 @@ private fun NowPlaying() {
     }
 }
 
-/** Round 8 — edit mode: which cards show and in which order (words, not arrows). */
+/** Round 8 — edit mode: which cards show and in which order (words, not arrows). 1.5-beta3 (M6): the Hub's Quick panel page
+ *  draws it too ([title] null: the page's own header says it) — one editor, two places, like the shortcut grid. */
 @Composable
-private fun CardsEditor() {
+internal fun CardsEditor(title: String? = "Cards: what the panel shows, top to bottom") {
     val g = LocalGlass.current
     val ctx = LocalContext.current
     GlassPanel(Modifier.fillMaxWidth(), radius = Radii.Card) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Cards — what the panel shows, top to bottom", color = g.textPrimary, style = MaterialTheme.typography.titleSmall)
+            if (title != null) Text(title, color = g.textPrimary, style = MaterialTheme.typography.titleSmall)
             val cards = PanelCards.cards.toList()
             for ((i, card) in cards.withIndex()) androidx.compose.runtime.key(card.first) {
                 val (id, shown) = card
@@ -441,108 +604,36 @@ private fun CardRow(id: String, shown: Boolean, first: Boolean, last: Boolean) {
     }
 }
 
-/** Round 8 widget — the details the header has no room for: clocks, temperatures, battery time left. Build 18 (GitHub #89,
- *  #87): two rows of three — the power drawn, the fan and the memory too (the header drops its watts, then RAM, when
- *  short of room: #55). */
+/** Round 8 widget — what's playing, with previous / play-pause / next (media keys: no permission). 1.5-beta3 (step P): Small =
+ *  one line and Play / pause only; [live] false = read once (Arrange's still copy), not every 2 s. */
 @Composable
-private fun DetailsCard() {
-    val ctx = LocalContext.current
-    val stats = remember { HwStats(ctx) }
-    var s by remember { mutableStateOf<HwSnapshot?>(null) }
-    var plug by remember { mutableStateOf<Charging.Now?>(null) }
-    var watts by remember { mutableStateOf<Float?>(null) }
-    var hoursLeft by remember { mutableStateOf<Float?>(null) }
-    var fanMode by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(Unit) {
-        // the Battery page's way (BatteryPage NowCard): what the Thor draws, averaged, and the energy left ÷ that draw
-        val samples = ArrayDeque<Float>()
-        while (true) {
-            s = withContext(Dispatchers.IO) { stats.sample() }
-            val now = withContext(Dispatchers.IO) { Charging.now(ctx) }
-            if (now.plugged != plug?.plugged) samples.clear()     // plugged in / out: a new average, not the old one
-            plug = now
-            val w = withContext(Dispatchers.IO) { Charging.drawWatts(ctx) }
-            if (w == null) samples.clear() else { samples.addLast(w); if (samples.size > 5) samples.removeFirst() }
-            watts = samples.takeIf { it.isNotEmpty() }?.average()?.toFloat()
-            val e = if (!now.plugged) withContext(Dispatchers.IO) { Charging.energyWh() } else null
-            hoursLeft = watts?.let { ww -> e?.let { if (ww > 0.3f) it / ww else null } }
-            fanMode = withContext(Dispatchers.IO) { runCatching { Settings.System.getInt(ctx.contentResolver, "fan_mode") }.getOrNull() }
-            delay(2000)
-        }
-    }
-    val v = s
-    // the fan: its mode (as its tile names it) and how hard it's driven now — the mode alone if its PWM can't be read
-    val fan = listOfNotNull(fanMode?.let { m -> FanMode.values().firstOrNull { it.value == m }?.label ?: "Custom" },
-        v?.fanPct?.let { "$it %" }).joinToString(" · ")
-    val battery = listOfNotNull(v?.batteryTemp?.let { "%.0f°".format(it) },
-        plug?.takeIf { it.plugged }?.let { it.phrase ?: "charging" }
-            ?: hoursLeft?.let { h -> "${h.toInt()} h ${((h % 1) * 60).toInt()} min left" }).joinToString(" · ")
-    GlassPanel(Modifier.fillMaxWidth(), radius = Radii.Card) {
-        ReadoutRows(listOf(
-            listOf("CPU" to listOfNotNull(v?.cpuGhz?.let { "%.1f GHz".format(it) }, v?.cpuTemp?.let { "%.0f°".format(it) }).joinToString(" · "),
-                "GPU" to listOfNotNull(v?.gpuMhz?.let { "$it MHz" }, v?.gpuTemp?.let { "%.0f°".format(it) }).joinToString(" · "),
-                "Fan" to fan),
-            listOf("Battery" to battery, "Power" to (watts?.let { "%.1f W".format(it) } ?: ""),
-                "RAM" to (v?.ramUsedGb?.let { u -> "%.1f / %.0f GB".format(u, v.ramTotalGb ?: 0f) } ?: "")),
-        ), widest = listOf(listOf("3.2 GHz · 99°", "680 MHz · 99°", "Custom · 100 %"), listOf("45° · 23 h 59 min left", "19.9 W", "15.9 / 16 GB")))
-    }
-}
-
-/**
- * Build 18 (GitHub #89): rows of [Readout]s at one size — the size at which the widest row of [widest] (each readout's widest
- * value, so nothing jumps when a value changes) fits; with large text it shrinks, no smaller than the header's readable
- * floor (then a value clips).
- */
-@Composable
-private fun ReadoutRows(rows: List<List<Pair<String, String>>>, widest: List<List<String>>) {
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val labelStyle = MaterialTheme.typography.labelMedium      // build 18 (E3, pF25): was labelSmall
-    val valueStyle = MaterialTheme.typography.labelLarge
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)) {
-        val gap = 10f   // breathing room between readouts, dp
-        fun widthOf(label: String, value: String): Float = with(density) {
-            maxOf(measurer.measure(label, labelStyle).size.width, measurer.measure(value, valueStyle).size.width).toDp().value
-        }
-        val fit = rows.indices.minOf { r ->
-            val total = rows[r].indices.sumOf { i -> widthOf(rows[r][i].first, widest[r].getOrElse(i) { rows[r][i].second }).toDouble() }.toFloat()
-            (maxWidth.value - gap * rows[r].size) / total
-        }
-        val scale = fit.coerceIn((0.72f / density.fontScale).coerceAtMost(0.72f), 1f)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (row in rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                row.forEach { (k, value) -> Readout(k, value, scale) }
-            }
-        }
-    }
-}
-
-/** Round 8 widget — what's playing, with previous / play-pause / next (media keys: no permission). */
-@Composable
-private fun MediaCard() {
+internal fun MediaCard(live: Boolean = true, modifier: Modifier = Modifier.fillMaxWidth()) {
     val g = LocalGlass.current
     val ctx = LocalContext.current
     var now by remember { mutableStateOf<MediaNow.Now?>(null) }
     var tick by remember { mutableStateOf(0) }
+    // 1.5-beta3 final review: in a cell its own size says (the Add list's preview of a Media not on the panel yet)
+    val small = LocalCellSize.current?.let { it == CellSize.S2x1 } ?: (PanelCards.sizeOf("media") == CardSize.SMALL)
     LaunchedEffect(tick) {
-        while (true) { now = withContext(Dispatchers.IO) { MediaNow.read() }; delay(2000) }
+        while (true) { now = withContext(Dispatchers.IO) { MediaNow.read() }; if (!live) break; delay(2000) }
     }
     val n = now
     val appLabel = remember(n?.app) {
         n?.app?.let { p -> runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(p, 0)).toString() }.getOrDefault(p) }
     }
     fun press(code: Int) { MediaNow.key(ctx, code); tick++ }
-    GlassPanel(Modifier.fillMaxWidth(), radius = Radii.Card) {
+    GlassPanel(modifier, radius = Radii.Card) { CellCentre {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
-                Text(n?.title ?: "No music or video", color = if (n == null) g.textTertiary else g.textPrimary,   // build 18 (E10, V04)
+                Text((n?.title ?: "No music or video") + if (small && n?.artist != null) " · ${n.artist}" else "",
+                    color = if (n == null) g.textTertiary else g.textPrimary,   // build 18 (E10, V04)
                     style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                if (n != null) Text(listOfNotNull(n.artist, appLabel).joinToString(" · "), color = g.textSecondary,
+                if (n != null && !small) Text(listOfNotNull(n.artist, appLabel).joinToString(" · "), color = g.textSecondary,
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             // its own controls always work (media keys don't reach playback on another device)
-            if (n != null) FocusableGlass(onClick = {
+            if (n != null && !small) FocusableGlass(onClick = {
                 ForegroundAppService.open(OpenTargets.app(n.app)); QuickPanelWindow.close()
             }, radius = Radii.Control) {
                 Text("Open", color = g.accent, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
@@ -550,6 +641,7 @@ private fun MediaCard() {
             // build 18 (E10, V17): nothing playing — only Play (it resumes the last player); Previous / Next did nothing and sat in
             // the D-pad's path
             val keys = if (n == null) listOf(Triple(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, Icons.Rounded.PlayArrow, "Resume the last player"))
+            else if (small) listOf(Triple(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, if (n.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play or pause"))
             else listOf(
                 Triple(KeyEvent.KEYCODE_MEDIA_PREVIOUS, Icons.Rounded.SkipPrevious, "Previous"),
                 Triple(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, if (n.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play or pause"),
@@ -559,7 +651,14 @@ private fun MediaCard() {
                 Icon(icon, what, tint = g.textPrimary, modifier = Modifier.padding(8.dp).size(24.dp))
             }
         }
-    }
+    } }
+}
+
+/** 1.5-beta3 (SPEC 2.2): in a grid cell the content is centred vertically in the cell; elsewhere (the old panel) as it was. */
+@Composable
+internal fun CellCentre(content: @Composable () -> Unit) {
+    if (LocalCellSize.current == null) content()
+    else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) { content() }
 }
 
 @Composable
@@ -567,17 +666,11 @@ private fun PanelHeader(close: () -> Unit, editing: Boolean, arrangeFocus: Focus
     // One row: the time, the live readouts, edit shortcuts, Wayfinder, close.
     val g = LocalGlass.current
     val ctx = LocalContext.current
-    val stats = remember { HwStats(ctx) }
-    var v by remember { mutableStateOf<HwSnapshot?>(null) }
-    var time by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        while (true) {
-            time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
-            v = withContext(Dispatchers.IO) { stats.sample() }
-            delay(1000)
-        }
-    }
-    val s = v
+    // 1.5-beta3 (step P, phase 0): the panel's one sampler (it was a second HwStats of its own, every second)
+    val stats = LocalPanelStats.current ?: rememberPanelStats()
+    UseHardware(stats)
+    val time = stats.time
+    val s = stats.snap
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(time, color = g.textPrimary, style = MaterialTheme.typography.titleLarge)
         GlassPanel(Modifier.weight(1f), radius = Radii.Control) {
@@ -603,7 +696,7 @@ private fun PanelHeader(close: () -> Unit, editing: Boolean, arrangeFocus: Focus
             BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
                 val gap = 10f   // breathing room between readouts, dp
                 fun widthOf(label: String, value: String): Float = with(density) {
-                    maxOf(measurer.measure(label, labelStyle).size.width, measurer.measure(value.ifEmpty { "—" }, valueStyle).size.width).toDp().value
+                    maxOf(measurer.measure(app.wayfinder.ui.tr(label), labelStyle).size.width, measurer.measure(value.ifEmpty { "…" }, valueStyle).size.width).toDp().value
                 }
                 // readable floor = 72 % of the DEFAULT size: users with large text can shrink further
                 val minScale = (0.72f / density.fontScale).coerceAtMost(0.72f)
@@ -644,28 +737,17 @@ private fun PanelHeader(close: () -> Unit, editing: Boolean, arrangeFocus: Focus
     }
 }
 
-@Composable
-private fun Readout(label: String, value: String, scale: Float = 1f) {
-    val g = LocalGlass.current
-    // build 18 (E3, pF25): the captions were tiny and faint (labelSmall, tertiary)
-    val small = MaterialTheme.typography.labelMedium
-    val large = MaterialTheme.typography.labelLarge
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = g.textSecondary, style = small.copy(fontSize = small.fontSize * scale), maxLines = 1, softWrap = false)
-        Text(value.ifEmpty { "—" }, color = g.textPrimary, style = large.copy(fontSize = large.fontSize * scale), maxLines = 1,
-            softWrap = false, overflow = TextOverflow.Clip)
-    }
-}
-
 // ── screens ──────────────────────────────────────────────────────────────
 
 @Composable
-private fun ScreenModeCard(first: FocusRequester, close: () -> Unit) {
+internal fun ScreenModeCard(first: FocusRequester, close: () -> Unit, modifier: Modifier = Modifier.fillMaxWidth()) {
     var mode by remember { mutableStateOf(ForegroundAppService.screenMode()) }
     // 1.3: follows the real mode (a profile or "Use my usual" can change it while the panel is open)
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) { kotlinx.coroutines.delay(500); mode = ForegroundAppService.screenMode() }
     }
+    // 1.5-beta3 (SPEC 2.2): [modifier] = the cell in the grid (the control centred in it); the old panel: its full width
+    Box(modifier, contentAlignment = Alignment.Center) {
     GlassSegmentedControl(
         options = ScreenMode.values().map { it.label },
         selectedIndex = mode,
@@ -680,6 +762,7 @@ private fun ScreenModeCard(first: FocusRequester, close: () -> Unit) {
         if (PanelRules.closesFirst(i, QuickPanelWindow.displayId == android.view.Display.DEFAULT_DISPLAY)) {
             close(); ForegroundAppService.later(300) { ForegroundAppService.setScreenMode(i) }
         } else ForegroundAppService.setScreenMode(i)
+    }
     }
 }
 
@@ -726,12 +809,12 @@ private fun TilesGrid(close: () -> Unit) {
                 repeat(4 - row.size) { Box(Modifier.weight(1f)) }
             }
         }
-        if (chosen.isEmpty()) Text("No shortcuts — press Arrange above to add some.", color = LocalGlass.current.textTertiary, style = MaterialTheme.typography.bodySmall)
+        if (chosen.isEmpty()) Text("No shortcuts: press Arrange above to add some.", color = LocalGlass.current.textTertiary, style = MaterialTheme.typography.bodySmall)
     }
 }
 
 @Composable
-private fun TileView(t: PanelTile, modifier: Modifier) {
+internal fun TileView(t: PanelTile, modifier: Modifier) {
     val g = LocalGlass.current
     // build 18 (E10, V05): an "on" tile is washed with the accent under its glass (its value was the only accent: blue words
     // barely read on the glass)
@@ -746,7 +829,7 @@ private fun TileView(t: PanelTile, modifier: Modifier) {
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val m = androidx.compose.ui.text.rememberTextMeasurer()
                 val base = MaterialTheme.typography.labelMedium
-                val w = m.measure(t.label, base).size.width.toFloat()
+                val w = m.measure(app.wayfinder.ui.tr(t.label), base).size.width.toFloat()
                 val room = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
                 val lines = if (t.value == null && w > room) 2 else 1
                 val scale = if (w > room * lines && w > 0f) (room * lines / w).coerceAtLeast(0.7f) else 1f

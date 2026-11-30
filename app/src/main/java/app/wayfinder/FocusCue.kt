@@ -89,6 +89,7 @@ class FocusCue(private val service: AccessibilityService, private val ctlDisplay
     fun dismissAll() = main.post {
         main.removeCallbacks(tickRunnable)
         slots.clear(); tipUp = false
+        FpsOverlay.stepAsideNone()   // b3y (T21): no held list is left up
         for (w in shown.toList()) remove(w)
     }
 
@@ -102,8 +103,9 @@ class FocusCue(private val service: AccessibilityService, private val ctlDisplay
         for (e in effects) {
             if (BuildConfig.DEBUG) log(e)
             when (e) {
-                is CueEffect.Show -> show(e.cue, e.fresh)
-                is CueEffect.Hide -> hide(e.cue, e.fade)
+                // b3y (T21): the frame-rate counter steps aside on a screen while a held list shows there
+                is CueEffect.Show -> { FpsOverlay.stepAside(e.cue.display, FpsOverlay.asideFor(e.cue.kind)); show(e.cue, e.fresh) }
+                is CueEffect.Hide -> { if (FpsOverlay.asideFor(e.cue.kind)) FpsOverlay.stepAside(e.cue.display, false); hide(e.cue, e.fade) }
                 is CueEffect.Seen -> prefs.edit().putBoolean(e.cue.key, true).apply()
                 is CueEffect.Drop -> {}
             }
@@ -163,7 +165,9 @@ class FocusCue(private val service: AccessibilityService, private val ctlDisplay
         // edge (22 dp down it sat on Recents' cards). Build 18: (E6, MORE-19) on the screen "Your combos" is up on, a pill goes
         // under its header cards (it covered the TOP / BOTTOM cards); (E9, V13) a pill from Wayfinder's own window sits at the
         // bottom centre (top centre it covered the Hub's Search and Ko-fi, Game controls' title) — CueSpot decides
-        val spot = CueSpot.of(c.content, c.fromWindow, underCompanion = MainActivity.companionDisplay() == c.display)
+        // 1.5-beta3 dfix (HUB-180): a combo's pill over a Wayfinder window in front there sits as one from it (bottom centre)
+        val spot = CueSpot.of(c.content, c.fromWindow, underCompanion = MainActivity.companionDisplay() == c.display,
+            overWindow = MainActivity.frontOn(c.display))
         // device pass (P1-1, P2-5): the window is as wide as its content measures against the screen. At WRAP_CONTENT Android
         // lays a window out at 320 dp first (config_prefDialogWidth) and widens it only for content that reports "too small" —
         // a TextView never does, a shrinking TableLayout only by a rounding accident (build 17's list had it, build 18's didn't).
@@ -216,6 +220,14 @@ class FocusCue(private val service: AccessibilityService, private val ctlDisplay
         val opaque = content is CueContent.Table
         val card = if (opaque) g.surfaceModal else g.base.copy(alpha = 0.95f)
         val under = g.panel.compositeOver(card.copy(alpha = 1f)).toArgb()
+        // 1.5-beta3 step M (F27, GitHub D#123): the combo list's look and its See-through (Hints & pop-ups' Combo list while
+        // holding); every other cue as before. The words stay solid and readable ([app.wayfinder.ui.CueLook.alphas]). The owner
+        // 2026-11-25: with High contrast on the list stays solid, whatever See-through says ([app.wayfinder.ui.CueLook.clearFor])
+        val combo = (content as? CueContent.Table)?.actions
+        val (cardAlpha, plateAlpha, tileAlpha) =
+            if (combo != null) app.wayfinder.ui.CueLook.alphas(g, app.wayfinder.ui.CueLook.clearFor(AppSettings.comboListClear, AppSettings.highContrastOn()))
+            else app.wayfinder.ui.CueLook.Alphas.SOLID
+        val cardsLook = combo != null && AppSettings.comboListLook == app.wayfinder.ui.CueLook.CARDS
         /** [glyphsTo]: PlayStation's symbols up to there are drawn as badges (a table's "what" side stays text); [letters]:
          *  a lone A / B / X / Y there too (build 18, E6 addendum: the held list's button side). */
         fun label(t: CharSequence, sp: Float, color: Int = ink, glyphsTo: Int = t.length, letters: Boolean = false) = TextView(ctx).apply {
@@ -224,6 +236,40 @@ class FocusCue(private val service: AccessibilityService, private val ctlDisplay
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, sp * ctx.resources.configuration.fontScale.coerceIn(0.85f, 1.1f))
             setLineSpacing(0f, 1.15f)
             text = glyphs(t, textSize, glyphsTo, g, under, color, letters)     // 1.5-beta2 (GitHub #134): the theme, Button colours in it
+        }
+        /** F27 review fix: a word plate behind a label drawn straight on the see-through card (the card's colour at [plateAlpha],
+         *  as See-through keys' plates): none at 0 % or while the card alone is enough. [top] / [right]: its padding outside
+         *  the plate (a row's gap). [hug]: the label then hugs its words (a table's cell keeps its column's width). */
+        fun plated(v: TextView, top: Int = 0, right: Int = 0, hug: Boolean = true): TextView = v.apply {
+            if (plateAlpha <= 0f) return@apply
+            val p = (4 * dp).toInt()
+            setPadding(paddingLeft + p, paddingTop, paddingRight + p, paddingBottom)
+            background = android.graphics.drawable.InsetDrawable(GradientDrawable().apply {
+                cornerRadius = (Radii.KeyCap.value - 4f) * dp
+                setColor(app.wayfinder.ui.CueLook.card(g).copy(alpha = plateAlpha).toArgb())
+            }, 0, top, right, 0)
+            if (hug) layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        /** 1.5-beta3 step M (F27): one combo as a card, as Your combos draws it: its buttons (bold, the hand's badges), the
+         *  action's icon in the accent, its name; the tile glass or plain as the app's Style, at [tileAlpha]. */
+        fun tile(btn: String, what: String, action: ThorAction?): View = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            val r = Radii.Row.value * dp
+            background = android.graphics.drawable.LayerDrawable(arrayOf(
+                GradientDrawable().apply { cornerRadius = r; setColor(app.wayfinder.ui.CueLook.tile(g).copy(alpha = tileAlpha).toArgb()) },
+                app.wayfinder.ui.glassRimDrawable(g, r, dp)))
+            setPadding((10 * dp).toInt(), (7 * dp).toInt(), (12 * dp).toInt(), (7 * dp).toInt())
+            val b = android.text.SpannableStringBuilder().apply { append(btn, android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0) }
+            addView(label(b, 15f, glyphsTo = btn.length, letters = true))
+            val gap = (9 * dp).toInt()
+            if (action != null) addView(android.widget.ImageView(ctx).apply {
+                setImageDrawable(VectorIconDrawable(app.wayfinder.ui.actionIcon(action), g.accent.toArgb()))
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams((18 * dp).toInt(), (18 * dp).toInt()).apply { marginStart = gap })
+            if (what.isNotEmpty()) addView(label(what, 15f, glyphsTo = 0),
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = gap })
         }
         val compact = content is CueContent.Table && content.compact
         val view: View = when (content) {
@@ -236,29 +282,39 @@ class FocusCue(private val service: AccessibilityService, private val ctlDisplay
             is CueContent.Table -> LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 content.title.forEachIndexed { i, t ->
-                    addView(label(t, if (i == 0) 17f else 14f, if (i == 0) ink else soft).apply {
+                    addView(plated(label(t, if (i == 0) 17f else 14f, if (i == 0) ink else soft).apply {
                         if (i == 0) typeface = android.graphics.Typeface.DEFAULT_BOLD
-                    })
+                    }))
                 }
                 if (content.cells.isNotEmpty()) addView(TableLayout(ctx).apply {
                     setPadding(0, if (compact) 0 else (8 * dp).toInt(), 0, 0)
                     isShrinkAllColumns = true   // cells wrap on a narrow screen or a large font — nothing cut (1.4, #66)
-                    val cells = content.cells.map { (btn, what) ->
+                    val cells = if (cardsLook) content.cells.mapIndexed { i, (btn, what) -> tile(btn, what, combo?.getOrNull(i)) }
+                    else content.cells.map { (btn, what) ->
                         val t = android.text.SpannableStringBuilder().apply {
                             append(btn, android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0)
                             if (what.isNotEmpty()) { append(if (compact) " " else "  "); append(what) }
                         }
-                        label(t, if (compact) 14f else 16f, glyphsTo = btn.length, letters = true).apply {
-                            setPadding(0, (3 * dp).toInt(), ((if (compact) 14 else 26) * dp).toInt(), (3 * dp).toInt()) }
+                        val gap = ((if (compact) 14 else 26) * dp).toInt()
+                        plated(label(t, if (compact) 14f else 16f, glyphsTo = btn.length, letters = true).apply {
+                            setPadding(0, (3 * dp).toInt(), gap, (3 * dp).toInt()) }, right = gap, hug = false)
                     }
                     // 1.4 (GitHub #66 + the bottom screen): as many columns (3 → 1) as the cells' real widths fit on THIS
                     // screen — a fixed 3 squeezed the last column to a word per line on the narrower bottom screen
                     val room = screen.x - (2 * 16 + 40) * dp
-                    val widths = cells.map { it.measure(0, 0); it.measuredWidth }
+                    // F27: a card's margin (8 dp after it) counts in its column's width
+                    val margin = if (cardsLook) (8 * dp).toInt() else 0
+                    val widths = cells.map { it.measure(0, 0); it.measuredWidth + margin }
                     fun fits(c: Int) = (0 until c).sumOf { col -> widths.filterIndexed { i, _ -> i % c == col }.maxOrNull() ?: 0 } <= room
                     val tall = cells.sumOf { it.measuredHeight } > screen.y * 0.7f
                     val cols = if (compact) cells.size else listOf(3, 2).firstOrNull { fits(it) } ?: if (tall) 2 else 1
-                    for (row in cells.chunked(cols)) addView(TableRow(ctx).apply { row.forEach { addView(it) } })
+                    for (row in cells.chunked(cols)) addView(TableRow(ctx).apply {
+                        row.forEach {
+                            if (cardsLook) addView(it, TableRow.LayoutParams(TableRow.LayoutParams.WRAP_CONTENT, TableRow.LayoutParams.WRAP_CONTENT)
+                                .apply { setMargins(0, (3 * dp).toInt(), margin, (3 * dp).toInt()) })
+                            else addView(it)
+                        }
+                    })
                 })
                 // build 18 (E12): footer rows ("Also …") under the cells, wrapped at the width the titles and the table take —
                 // as a cell, the long line widened its column and folded the whole list into one tall column
@@ -271,9 +327,9 @@ class FocusCue(private val service: AccessibilityService, private val ctlDisplay
                             append(head, android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0)
                             if (what.isNotEmpty()) { append("  "); append(what) }
                         }
-                        addView(label(t, if (compact) 14f else 15f, soft, glyphsTo = head.length, letters = true).apply {
+                        addView(plated(label(t, if (compact) 14f else 15f, soft, glyphsTo = head.length, letters = true).apply {
                             maxWidth = w; setPadding(0, (6 * dp).toInt(), 0, 0)
-                        })
+                        }, top = (6 * dp).toInt()))
                     }
                 }
             }
@@ -300,14 +356,13 @@ class FocusCue(private val service: AccessibilityService, private val ctlDisplay
         }
         // Glass = a tint (keeps text legible over busy games; 95 %: text behind bled through, 2026-09-24 — a table: opaque,
         // build 18), a frost lit from the top and a specular rim — public APIs only
-        val tint = GradientDrawable().apply { cornerRadius = radius; setColor(card.toArgb()) }
-        val frost = GradientDrawable().apply {
-            cornerRadius = radius
-            orientation = GradientDrawable.Orientation.TOP_BOTTOM
-            colors = intArrayOf(g.panel.toArgb(), g.panel.copy(alpha = g.panel.alpha * 0.4f).toArgb())
-        }
+        // F27: the combo list's card at its See-through (1 = as before; every other cue 1)
+        val tint = GradientDrawable().apply { cornerRadius = radius; setColor(card.copy(alpha = card.alpha * cardAlpha).toArgb()) }
+        // 1.5-beta3 (step L): the frost and the rim from ui/ (flat and solid in the Plain look)
+        val frost = app.wayfinder.ui.glassFrostDrawable(g, radius)
+        if (cardAlpha < 1f) frost.alpha = (255 * cardAlpha).roundToInt()      // F27: and its frost
         view.background = android.graphics.drawable.LayerDrawable(arrayOf(tint, frost,
-            RimDrawable(radius, dp, g.rimTop.toArgb(), g.rimBottom.toArgb())))
+            app.wayfinder.ui.glassRimDrawable(g, radius, dp)))
         return view
     }
 }
@@ -347,7 +402,7 @@ private fun glyphs(t: CharSequence, textPx: Float, end: Int, g: app.wayfinder.ui
     var out: android.text.SpannableStringBuilder? = null
     fun span(d: android.graphics.drawable.Drawable, from: Int, to: Int, spoken: String? = null) {
         (out ?: android.text.SpannableStringBuilder(t).also { out = it })
-            .setSpan(CentredImageSpan(d).apply { if (spoken != null && android.os.Build.VERSION.SDK_INT >= 30) contentDescription = spoken },
+            .setSpan(CentredImageSpan(d).apply { if (spoken != null && android.os.Build.VERSION.SDK_INT >= 30) contentDescription = L10n.t(spoken) },
                 from, to, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
     val side = (textPx * 1.3f).roundToInt()
@@ -423,26 +478,4 @@ private class CentredImageSpan(d: android.graphics.drawable.Drawable) : android.
         drawable.draw(canvas)
         canvas.restore()
     }
-}
-
-/** Specular rim: a hairline that's bright at the top-left ([top]) and fades toward the bottom-right ([bottom]) — dev build
- *  17 (WP10): the theme's rim colours. */
-private class RimDrawable(private val radius: Float, private val dp: Float, private val top: Int, private val bottom: Int) : android.graphics.drawable.Drawable() {
-    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.STROKE; strokeWidth = 1.2f * dp
-    }
-    override fun draw(c: android.graphics.Canvas) {
-        val b = bounds
-        paint.shader = android.graphics.LinearGradient(
-            b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(),
-            intArrayOf(top, top and 0x00FFFFFF, bottom),
-            floatArrayOf(0f, 0.45f, 1f), android.graphics.Shader.TileMode.CLAMP,
-        )
-        val h = paint.strokeWidth / 2
-        val r = minOf(radius, b.height() / 2f)
-        c.drawRoundRect(b.left + h, b.top + h, b.right - h, b.bottom - h, r, r, paint)
-    }
-    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
-    override fun setColorFilter(cf: android.graphics.ColorFilter?) { paint.colorFilter = cf }
-    @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
 }

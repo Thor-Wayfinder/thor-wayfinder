@@ -18,12 +18,12 @@ internal object TokenArgb {
 
     /** A popup's or sheet's card: opaque, no frost. [card] = "Your own colours"' card (its RGB). Build 18 (A12): alpha 0xFF
      *  everywhere (was F5 / FA / F7 — the page's words showed through the New pair sheet's headings). */
-    fun surfaceModal(dark: Boolean, card: Long? = null): Long =
-        card?.let { (it and 0x00FFFFFFL) or 0xFF000000 } ?: if (dark) 0xFF1C1E26 else 0xFFF4F5FA
+    fun surfaceModal(dark: Boolean, card: Long? = null, base: Long = blueBase(dark)): Long =
+        card?.let { (it and 0x00FFFFFFL) or 0xFF000000 } ?: onBase(if (dark) 0xFF1C1E26 else 0xFFF4F5FA, dark, base)   // 1.5-beta3: [base]
 
     /** The wash inside Game controls' drawing panel (the wallpaper showing through made pills look focused). */
-    fun wash(dark: Boolean, card: Long? = null): Long =
-        card?.let { (it and 0x00FFFFFFL) or 0x99000000 } ?: if (dark) 0x9E1B1E26 else 0x80FFFFFF
+    fun wash(dark: Boolean, card: Long? = null, base: Long = blueBase(dark)): Long =
+        card?.let { (it and 0x00FFFFFFL) or 0x99000000 } ?: onBase(if (dark) 0x9E1B1E26 else 0x80FFFFFF, dark, base)   // 1.5-beta3: [base]
 
     /** Text and marks on an accent fill: white, or near-black on a light accent ("Your own colours"). */
     fun onAccent(accent: Long): Long = if (luminance(accent) > 0.5) 0xFF0A0C14 else 0xFFFFFFFF
@@ -39,18 +39,31 @@ internal object TokenArgb {
      * ([card] given): their [text] or the colour on the accent, whichever reads better against BOTH the accent and the card.
      */
     fun focusRing(dark: Boolean, accent: Long, text: Long, card: Long? = null): Long {
-        if (card != null) {
-            val on = onAccent(accent)
-            fun worst(c: Long) = minOf(contrast(c, accent), contrast(c, card))
-            return (if (worst(on) > worst(text)) on else text) or 0xFF000000
-        }
+        if (card != null) return betterRing(onAccent(accent), text, accent, card)
         return if (dark) 0xF2FFFFFF else mix(accent, 0xFF0A0C14, LIGHT_RING_DARKEN)
     }
 
+    /** [on] or [text], whichever reads better against BOTH [accent] and [card], opaque ([focusRing]'s rule for a card). */
+    private fun betterRing(on: Long, text: Long, accent: Long, card: Long): Long {
+        fun worst(c: Long) = minOf(contrast(c, accent), contrast(c, card))
+        return (if (worst(on) > worst(text)) on else text) or 0xFF000000
+    }
+
+    /** 1.5-beta3 (token pass): text and marks on a colour SET's accent: white or #0A0C14, whichever
+     *  reads better against it (white on an orange #FF8A3D read at 2.35 : 1). Wayfinder blue and Your own colours keep
+     *  [onAccent] (white up to luminance 0.5: white on #3D9BFF, pinned by TokensTest.textOnTheAccent). */
+    fun onAccentByContrast(accent: Long): Long =
+        if (contrast(0xFF0A0C14, accent) > contrast(0xFFFFFFFF, accent)) 0xFF0A0C14 else 0xFFFFFFFF
+
+    /** 1.5-beta3 (token pass, R3): a colour set's focus ring: [focusRing]'s rule for a given card, with [onAccentByContrast]
+     *  (the set's [text] or the colour on its accent, whichever reads better against both the [accent] and the [card]); a
+     *  fixed white read at 1.4-2.4 : 1 on yellow, cyan, green and orange accents. Wayfinder blue keeps [focusRing]. */
+    fun focusRingByContrast(accent: Long, text: Long, card: Long): Long = betterRing(onAccentByContrast(accent), text, accent, card)
+
     /** Build 18 (A3): an unselected option's opaque base under its glass — the app or the aurora behind no longer tints it
      *  (a blue button behind read as half-selected). [card] = "Your own colours"' card (alpha 0xC7). */
-    fun optionWell(dark: Boolean, card: Long? = null): Long =
-        card?.let { (it and 0x00FFFFFFL) or 0xC7000000 } ?: if (dark) 0xB31B1E26 else 0xC7FFFFFF
+    fun optionWell(dark: Boolean, card: Long? = null, base: Long = blueBase(dark)): Long =
+        card?.let { (it and 0x00FFFFFFL) or 0xC7000000 } ?: onBase(if (dark) 0xB31B1E26 else 0xC7FFFFFF, dark, base)   // 1.5-beta3: [base]
 
     /** Build 18 (A23, MORE-D31): what went right ("All set", "working ✓", a done step) — a green that reads on the card:
      *  #1E8E3E on light glass (#30D158 read at 2 : 1 there), #30D158 on the dark themes; "Your own colours" ([card]): the
@@ -74,6 +87,19 @@ internal object TokenArgb {
         return 1.0
     }
 
+    /** b3za (GSL-203): a colour set's accent as text on a dark side's card ([card]): the accent moved toward white, in steps of
+     *  0.05, until it reads at [target] : 1 (the sets' dark accents were picked dim for the white ring around them, and read
+     *  at 1.7 : 1 as a button's words over the glass). The accent itself when it reads already. Wayfinder blue never asks. */
+    fun inkOn(accent: Long, card: Long, target: Double = 4.5): Long {
+        var t = 0.0
+        while (t < 1.0) {
+            val c = mix(accent, 0xFFFFFFFF, t)
+            if (contrast(c, card) >= target) return c
+            t = Math.round((t + 0.05) * 100) / 100.0
+        }
+        return 0xFFFFFFFF
+    }
+
     /** [a] moved [t] (0–1) of the way to [b], per channel; opaque. */
     fun mix(a: Long, b: Long, t: Double): Long {
         fun ch(s: Int): Long { val x = (a shr s) and 0xFF; val y = (b shr s) and 0xFF; return Math.round(x + (y - x) * t).coerceIn(0, 255) }
@@ -82,6 +108,128 @@ internal object TokenArgb {
 
     /** The dim behind popups and sheets. */
     const val MODAL_DIM = 0x99000000
+
+    /** 1.5-beta3 (token pass): Wayfinder blue's two bases. The greys below ([surfaceModal], [wash], [optionWell], the boards,
+     *  the light track) were drawn for them, and GlassScreen's frost over the live blur was them. */
+    const val BLUE_DARK_BASE = 0xFF06070F
+    const val BLUE_LIGHT_BASE = 0xFFF3F4FA
+    fun blueBase(dark: Boolean): Long = if (dark) BLUE_DARK_BASE else BLUE_LIGHT_BASE
+
+    /** 1.5-beta3 (token pass): [grey], drawn for Wayfinder blue's [dark] or light base, on [base]
+     *  instead: each channel moved by [base] minus blue's base (kept within 0-255), alpha kept. Blue's own base gives [grey]
+     *  back byte for byte (today's look unchanged, TokensGoldenTest); a colour set's sheets and wells take its hue. */
+    fun onBase(grey: Long, dark: Boolean, base: Long): Long {
+        val blue = blueBase(dark)
+        fun ch(s: Int): Long = (((grey shr s) and 0xFF) + ((base shr s) and 0xFF) - ((blue shr s) and 0xFF)).coerceIn(0, 255)
+        return (grey and 0xFF000000) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
+    /** 1.5-beta3 (token pass, R1 / R2): the keyboard overlay's and the deck's board (see-through) and the IME's (nearly
+     *  opaque), on [base]: blue's 0x990A0C14 / 0x99E9ECF4 and their F2 twins (were GlassColors.surfaceOverlay / surfaceSolid). */
+    fun surfaceOverlay(dark: Boolean, base: Long = blueBase(dark)): Long = onBase(if (dark) 0x990A0C14 else 0x99E9ECF4, dark, base)
+    fun surfaceSolid(dark: Boolean, base: Long = blueBase(dark)): Long = onBase(if (dark) 0xF20A0C14 else 0xF2E9ECF4, dark, base)
+
+    /** 1.5-beta3 (token pass, R2): the frost over the live blur ("What's behind", the default backdrop): the base itself,
+     *  opaque (GlassScreen's 0xFF06070F / 0xFFF3F4FA were blue's two bases). */
+    fun frost(base: Long): Long = base or 0xFF000000
+
+    /** 1.5-beta3 (token pass): a slider's empty track: white at 15 % on dark glass (neutral), a navy at 12 % on light glass
+     *  (0x1F28306A, drawn for blue's base: it follows [base]). Were ColorControls' literals. */
+    fun track(dark: Boolean, base: Long = blueBase(dark)): Long = if (dark) 0x26FFFFFFL else onBase(0x1F28306AL, false, base)
+
+    // ── 1.5-beta3 (step L): the Plain look and its High contrast ──
+    /** Plain's outline against the base (WCAG's non-text 3 : 1: a card keeps its edge on a light base). */
+    const val PLAIN_OUTLINE = 3.0
+    /** High contrast: the outline against the base AND the card, the secondary and the tertiary text on both. */
+    const val HC_OUTLINE = 4.5
+    const val HC_SECONDARY = 7.0
+    const val HC_TERTIARY = 4.5
+
+    /** Plain's base: a dark one as it is; a light one a touch darker (white cards on #F3F4FA had an 8 % edge). */
+    fun plainBase(dark: Boolean, base: Long): Long = if (dark) base or 0xFF000000 else mix(base, 0xFF000000, 0.05)
+
+    /** Plain's card on [base], opaque: white mixed into a dark base, plain white on a light one. Black's is #171717. */
+    fun plainCard(dark: Boolean, base: Long): Long = if (dark) mix(base, 0xFFFFFFFF, 0.09) else 0xFFFFFFFF
+
+    /** A raised (focused) plain card: a step lighter on dark, a step toward the base on light. */
+    fun plainCardRaised(dark: Boolean, base: Long): Long = if (dark) mix(base, 0xFFFFFFFF, 0.15) else mix(0xFFFFFFFF, base, 0.4)
+
+    /** The opaque outline: [text] mixed into [base] by the least amount (steps of 0.02) that reads at [target] : 1 against the
+     *  base ([both]: and against the [card] too); the text itself when nothing less does. */
+    fun outline(text: Long, base: Long, card: Long, target: Double, both: Boolean): Long {
+        var a = 0.0
+        while (a < 1.0) {
+            val c = mix(base, text, a)
+            if (contrast(c, base) >= target && (!both || contrast(c, card) >= target)) return c
+            a = minOf(1.0, Math.round((a + 0.02) * 100) / 100.0)
+        }
+        return text or 0xFF000000
+    }
+
+    /** The least alpha of [text] (from [from] up) that reads at [target] : 1 on the plain [card] AND on the [base] around it. */
+    fun plainTextAlpha(text: Long, card: Long, base: Long, target: Double, from: Double): Double =
+        maxOf(minAlpha(text, card, target, from), minAlpha(text, base, target, from))
+
+    /** [argb]'s colour at [alpha] (0-1). */
+    fun withAlpha(argb: Long, alpha: Double): Long =
+        (Math.round(alpha.coerceIn(0.0, 1.0) * 255) shl 24) or (argb and 0x00FFFFFFL)
+
+    /** Plain's key faces on the opaque [board]: [0] a letter key, [1] a function key (Shift, Enter, the bar's), [2] a key held
+     *  down. Dark: steps of white mixed in; light: white letters on the board, function keys and the press a step darker. */
+    fun plainKeys(dark: Boolean, board: Long): List<Long> =
+        if (dark) listOf(mix(board, 0xFFFFFFFF, 0.16), mix(board, 0xFFFFFFFF, 0.08), mix(board, 0xFFFFFFFF, 0.30))
+        else listOf(0xFFFFFFFF, mix(board, 0xFF000000, 0.06), mix(board, 0xFF000000, 0.16))
+
+    /** The hue of [argb] in degrees (0-360; a grey: 0). */
+    fun hue(argb: Long): Double {
+        val r = ((argb shr 16) and 0xFF) / 255.0; val g = ((argb shr 8) and 0xFF) / 255.0; val b = (argb and 0xFF) / 255.0
+        val max = maxOf(r, g, b); val min = minOf(r, g, b); val d = max - min
+        if (d == 0.0) return 0.0
+        val h = when (max) { r -> ((g - b) / d) % 6; g -> (b - r) / d + 2; else -> (r - g) / d + 4 } * 60
+        return if (h < 0) h + 360 else h
+    }
+
+    /** How far apart two hues are, 0-180 degrees. */
+    fun hueDistance(a: Long, b: Long): Double { val d = Math.abs(hue(a) - hue(b)) % 360; return if (d > 180) 360 - d else d }
+
+    // ── 1.5-beta3 (step L): the keyboards' own colours and "See-through keys" ──
+    /** See-through keys: at most 60 %. */
+    const val CLEAR_MAX = 60
+    /** See-through keys' step (%); 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    const val CLEAR_STEP = 5
+    /** What a see-through key's labels and ring must read against: the game behind at its worst (white,
+     *  black, a mid grey — the worst for white and black labels alike — and the three saturated primaries). */
+    val BEHIND = listOf(0xFFFFFFFF, 0xFF000000, 0xFF777777, 0xFFFF0000, 0xFF00FF00, 0xFF0000FF)
+
+    /** [over] at [alpha] (0-1) drawn on the opaque [under]: the colour you see. */
+    fun over(under: Long, over: Long, alpha: Double): Long = mix(under, over, alpha.coerceIn(0.0, 1.0))
+
+    /** The least alpha (steps of 0.02) of a key face [face] (opaque) at which [label] (opaque, drawn at [labelAlpha]) reads
+     *  at [target] : 1 over the face drawn on each of [behind] — a see-through key's floor: its labels stay readable whatever
+     *  the game shows. */
+    fun faceFloor(label: Long, face: Long, target: Double, behind: List<Long> = BEHIND, labelAlpha: Double = 1.0): Double {
+        // a margin over [target]: the alpha is drawn in 1/255 steps (a 4.5 found at 0.62 read 4.48 once drawn)
+        val want = target + 0.1
+        var a = 0.0
+        while (a < 1.0) {
+            if (behind.all { val seen = over(it, face, a); contrast(over(seen, label, labelAlpha), seen) >= want }) return a
+            a = minOf(1.0, Math.round((a + 0.02) * 100) / 100.0)
+        }
+        return 1.0
+    }
+
+    /** The edge drawn inside a see-through keyboard's controller ring: black or white, whichever stands out more from [ring]. */
+    fun ringEdge(ring: Long): Long = if (contrast(ring, 0xFF000000) >= contrast(ring, 0xFFFFFFFF)) 0xFF000000 else 0xFFFFFFFF
+
+    /** The letters on a key of the user's own colour [keys]: their pick [letters] when it reads at 4.5 : 1, else white or
+     *  #0A0C14, whichever reads better — or pure black on a mid tone where neither reaches 4.5 (white or black always does:
+     *  4.58 : 1 at worst). The keyboard is never unreadable; the page offers the fix. */
+    fun keyLetters(keys: Long, letters: Long): Long {
+        if (contrast(letters, keys) >= 4.5) return letters or 0xFF000000
+        val ink = if (contrast(0xFFFFFFFF, keys) >= contrast(0xFF0A0C14, keys)) 0xFFFFFFFF else 0xFF0A0C14
+        if (contrast(ink, keys) >= 4.5) return ink
+        return if (contrast(0xFFFFFFFF, keys) >= contrast(0xFF000000, keys)) 0xFFFFFFFF else 0xFF000000
+    }
 
     /** WCAG relative luminance (sRGB → linear), alpha ignored. */
     fun luminance(argb: Long): Double {
@@ -111,17 +259,33 @@ internal object TokenArgb {
     val FACE_XBOX = listOf(0xFF34C759, 0xFFFF453A, 0xFF0A84FF, 0xFFFFD60A)
     val FACE_PS = listOf(0xFF6F9FE6, 0xFFFF5A5F, 0xFFE38AC8, 0xFF3DDC97)
 
+    /** 1.5-beta3 (panel rework SPEC 6): "Thor rainbow", the Thor's own plastic by its PRINTED letter, slots A B X Y: A red,
+     *  B yellow, X blue, Y green. The four tested hues of [FACE_XBOX], reassigned (they already read on every look). */
+    val FACE_THOR = listOf(0xFFFF453A, 0xFFFFD60A, 0xFF0A84FF, 0xFF34C759)
+
+    /** 1.5-beta3 (SPEC 6.3): the printed letter's slot of a badge in slot [slot] (the Xbox-way letter it shows). [swap] =
+     *  the Thor named the Xbox or PlayStation way (A at the bottom, where B is printed): A and B trade, X and Y trade.
+     *  Else (Nintendo names = as printed, any other controller) the slot itself. */
+    fun thorSlot(slot: Int, swap: Boolean): Int = if (!swap) slot else when (slot) { 0 -> 1; 1 -> 0; 2 -> 3; 3 -> 2; else -> slot }
+
     /** 1.5-beta2 (GitHub #134): the colour of face slot [slot] (0-3, [FACE_XBOX]'s order) as Button colours says — [mode]
      *  [ButtonColours.COLOURED] (or anything unknown): the built-in one ([ps]: PlayStation's); [ButtonColours.ONE]: null, the
-     *  badge takes the other buttons' neutral look; [ButtonColours.OWN]: the pick in [own] (made opaque), else the built-in. */
-    fun faceColour(slot: Int, ps: Boolean, mode: Int, own: List<Long?>): Long? {
+     *  badge takes the other buttons' neutral look; [ButtonColours.OWN]: the pick in [own] (made opaque), else the built-in.
+     *  1.5-beta3 (SPEC 6): [ButtonColours.THOR]: [FACE_THOR] by the printed letter ([thorSlot], [printedSwap]), marks too. */
+    fun faceColour(slot: Int, ps: Boolean, mode: Int, own: List<Long?>, printedSwap: Boolean = false): Long? {
         val built = (if (ps) FACE_PS else FACE_XBOX).getOrNull(slot) ?: return null
         return when (mode) {
             ButtonColours.ONE -> null
             ButtonColours.OWN -> own.getOrNull(slot)?.let { it or 0xFF000000 } ?: built
+            ButtonColours.THOR -> FACE_THOR[thorSlot(slot, printedSwap)]
             else -> built
         }
     }
+
+    /** 1.5-beta3 (SPEC 6.3): Thor rainbow trades the letters' slots ([thorSlot]) only for the Thor's own buttons named with
+     *  A at the bottom: [thor] = the badge is one of the Thor's buttons, [nintendoNames] = they are named as printed. Any
+     *  other mode, controller or name: by letter, as the other sets. */
+    fun printedSwap(mode: Int, thor: Boolean, nintendoNames: Boolean): Boolean = mode == ButtonColours.THOR && thor && !nintendoNames
 
     /** 1.5-beta2 (GitHub #134): the least contrast a picked colour's rim needs against the card to be its badge's edge (the
      *  built-in colours all have more: the yellow Y on Light is about 1.3); under it the badge takes the neutral rim. */
@@ -143,17 +307,28 @@ internal object TokenArgb {
  * [ONE] colour (the other buttons' neutral chip and the text colour) or in [OWN] colours: [own] = the picks for A B X Y (the
  * Xbox-way letters; a PlayStation mark takes its letter's slot), null = as Coloured. A colour goes with its letter or mark,
  * wherever the names put it. A data class: the theme ([GlassColors.faces]) compares it by value.
+ * 1.5-beta3 (SPEC 6): [THOR] = Thor rainbow, by the printed letter on the Thor; [printedSwap] = the controller in hand is the
+ * Thor named with A at the bottom ([TokenArgb.printedSwap]); a badge drawn for a known controller asks [forLook].
  */
-data class ButtonColours(val mode: Int = COLOURED, val own: List<Long?> = NONE) {
+data class ButtonColours(val mode: Int = COLOURED, val own: List<Long?> = NONE, val printedSwap: Boolean = false) {
     /** Slot [slot]'s colour ([TokenArgb.faceColour]); null = One colour. */
-    fun colour(slot: Int, ps: Boolean): Long? = TokenArgb.faceColour(slot, ps, mode, own)
+    fun colour(slot: Int, ps: Boolean): Long? = TokenArgb.faceColour(slot, ps, mode, own, printedSwap)
     /** Slot [slot] has a colour of the user's own (only then may its rim give way: [TokenArgb.faceRimReads]). */
     fun picked(slot: Int): Boolean = mode == OWN && own.getOrNull(slot) != null
+    /** 1.5-beta3 (SPEC 6.3): these colours for a badge of [look]'s controller (the page's or the hand's): Thor rainbow swaps
+     *  only on the Thor named with A at the bottom. Any other mode: this, unchanged. */
+    fun forLook(look: app.wayfinder.PadLook): ButtonColours = if (mode != THOR) this else
+        TokenArgb.printedSwap(mode, look.kind == app.wayfinder.ControllerKind.THOR && !look.sideways,
+            look.names == app.wayfinder.FaceStyle.NINTENDO).let { if (it == printedSwap) this else copy(printedSwap = it) }
 
     companion object {
         const val COLOURED = 0
         const val ONE = 1
         const val OWN = 2
+        /** 1.5-beta3 (SPEC 6): Thor rainbow (A red, B yellow, X blue, Y green, as printed on the Thor). */
+        const val THOR = 3
+        /** The highest mode id (the loads' coerceIn). */
+        const val LAST = THOR
         val NONE: List<Long?> = listOf(null, null, null, null)
     }
 }
