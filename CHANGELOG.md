@@ -68,12 +68,13 @@ reinstall, it brings back your game controls, but not your combos and settings.
   choice wins, one screen is never left dark, and a swap or a send onto a dark screen wakes it first.
 - **Double tap a black bottom screen to turn it back on.** It works whatever made it black (Wayfinder's own black
   screen, AYN's bottom screen off, another app) and whatever "Wake with a double tap" is set to.
-
 - **One screen and TV** (#153): docked to a TV with the bottom screen dark, or on a handheld with one screen, Wayfinder
-  uses only the screen you see. It opens there, without Your combos; the two-screen features say why they can't act, the
-  bottom screen's settings are dimmed, and their quick panel shortcuts are dimmed and say why; Home on the top or both screens goes home on the screen you use; a text box on
-  the TV gets Wayfinder Keyboard on the TV; a game on the TV gets its performance settings and Do not disturb. Unplug the
-  TV and everything is as you set it.
+  uses only the screen you see. It opens there, without Your combos; the two-screen features say why they can't act,
+  the bottom screen's settings are dimmed, and their quick panel shortcuts are dimmed and say why; Home on the top or
+  both screens goes home on the screen you use; a game on the TV gets its performance settings and Do not disturb. A
+  text box on the TV should get Wayfinder Keyboard on the TV, but that is untested so far. Unplug the TV and everything
+  is as you set it. New and lightly tested: tried with a simulated TV and a Thor acting as a one screen handheld, not
+  yet on a real TV, an Odin 3 or a Retroid.
 - **With a TV plugged in** (Screens › More options): choose which screens turn off when docked: both (the default, as
   before), only the bottom one, or only the top one, so the bottom screen stays on beside the TV for two-screen games.
   With the top one, Wayfinder turns AYN's own setting off while docked and back on when you unplug. With a TV beside
@@ -85,6 +86,9 @@ reinstall, it brings back your game controls, but not your combos and settings.
   too. A panel's header has a "?" for touch, and B goes back to Game controls.
 - **Keep a player's place** (Controller › Settings for every controller): choose how long a controller that goes off
   keeps its player place: 30 minutes (as before, the default), until the game closes (12 hours at most), or not at all.
+- **Automatic backups** (More › Help & status, under Back up and restore): Off (the default), Every day or Every week,
+  into a folder you pick; the last 5 are kept, and the card says when the last one was made or why it failed. A full
+  restore keeps this Thor's backup folder and what you picked for the gesture bar.
 
 **Changes**
 - **Shorter pages**: less used settings are behind one "More options" row per page, and a few cards became one (Where
@@ -99,8 +103,6 @@ reinstall, it brings back your game controls, but not your combos and settings.
   coloured words.
 - Wayfinder's window opened by a link, the quick panel, a combo or Keyboard & mouse opens on the screen set in Where
   Wayfinder opens, or on the screen a link names, and keeps its page when the Dark theme changes.
-- **Automatic backups** say when the last one was made, or why it failed. A full restore keeps this Thor's backup
-  folder and what you picked for the gesture bar.
 - Search ranks the best match first ("dark" finds Theme, "popup" finds Pop-ups that confirm what you did), and a result
   found in a help text opens its page on that setting.
 - The quick panel's Refresh rate and Frame rate tiles say what each press does. With Pulse installed, the Fan and
@@ -113,7 +115,6 @@ reinstall, it brings back your game controls, but not your combos and settings.
 - The frame-rate counter steps aside while the list of your combos shows, so it never covers its title.
 - In Game controls, L1 and R1 switch controllers from the header too, Changes opens on your first change, and Right from
   Performance (Game settings, top screen) reaches the Shift button.
-
 - **Reset in Game controls is held**: hold X, or the Reset button, for 3 seconds. A ring fills and the Thor buzzes when
   it is done; let go sooner and nothing is reset. Y no longer resets.
 - In Game controls, the face buttons switch on the header's Face buttons only, and L1 / R1 change The whole D-pad.
@@ -231,6 +232,8 @@ reinstall, it brings back your game controls, but not your combos and settings.
 - Games: a game's "When it changes screen" → "When the app moves".
 
 **Known limits**
+- One screen and TV is new and lightly tested: tried with a simulated TV and a Thor acting as a one screen handheld, not
+  yet on a real TV, an Odin 3 or a Retroid. Wayfinder Keyboard on a TV is untested so far.
 - More › Language lists English only: no translation ships yet.
 - Other apps' Quick Settings tiles can't go in the quick panel: Android doesn't let another app press them.
 - With Hide both bars on, the gesture bar stays hidden after an uninstall. Turn the switch off first, or, after an
