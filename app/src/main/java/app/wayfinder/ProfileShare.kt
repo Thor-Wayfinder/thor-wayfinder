@@ -61,12 +61,16 @@ object ProfileShare {
     class Report {
         var actions = 0; var keys = 0; var macrosOff = 0; var emptied = 0
         fun lines(): List<String> = buildList {
-            if (actions > 0) add("$actions Wayfinder action${s(actions)} removed (shared files carry game controls only)")
-            if (keys > 0) add("$keys system key${s(keys)} removed (only regular keyboard keys are allowed)")
-            if (macrosOff > 0) add("$macrosOff macro${s(macrosOff)} kept but OFF: check the steps, then turn ${if (macrosOff == 1) "it" else "them"} on")
-            if (emptied > 0) add("$emptied button${s(emptied)} left unmapped (nothing safe remained)")
+            // 1.5-beta4 (D#128 P3): each count's two forms as whole texts (a translation picks its own)
+            if (actions > 0) add(if (actions == 1) "1 Wayfinder action removed (shared files carry game controls only)"
+                else "$actions Wayfinder actions removed (shared files carry game controls only)")
+            if (keys > 0) add(if (keys == 1) "1 system key removed (only regular keyboard keys are allowed)"
+                else "$keys system keys removed (only regular keyboard keys are allowed)")
+            if (macrosOff > 0) add(if (macrosOff == 1) "1 macro kept but OFF: check the steps, then turn it on"
+                else "$macrosOff macros kept but OFF: check the steps, then turn them on")
+            if (emptied > 0) add(if (emptied == 1) "1 button left unmapped (nothing safe remained)"
+                else "$emptied buttons left unmapped (nothing safe remained)")
         }
-        private fun s(n: Int) = if (n == 1) "" else "s"
     }
 
     /** One parsed, cleaned file — not saved yet. Build 19: or one of a controller's own controls from a backup ([pad]
@@ -225,7 +229,7 @@ object ProfileShare {
         }
         val anyMod = (r.buttons.values + r.alt.values + r.chords.map { it.target } + r.shifted.values).any { hasMod(it) }
         fun keep(t: RemapTarget): RemapTarget? = when (t) {
-            is RemapTarget.Button, is RemapTarget.Buttons, is RemapTarget.Mouse, is RemapTarget.Touch, RemapTarget.None -> t
+            is RemapTarget.Button, is RemapTarget.Buttons, is RemapTarget.Mouse, is RemapTarget.Touch, RemapTarget.None, RemapTarget.Guide -> t
             is RemapTarget.Action -> { rep.actions++; null }
             is RemapTarget.Key ->
                 if (t.code !in SAFE_KEYS || ((anyMod || t.meta and CTRL_ALT != 0) && t.code in SHORTCUT_KEYS)) { rep.keys++; null }

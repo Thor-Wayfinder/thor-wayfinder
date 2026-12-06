@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.provider.Settings
+import android.system.Os
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,8 +36,10 @@ data class LightProfile(
     val split: Boolean = false,
     /** 1.3 (GitHub #33): Screen colour from 0 the controller's screen · 1 the top screen · 2 the bottom screen. */
     val screenFrom: Int = 0,
-    /** 1.4 (Reddit): dim and brighten with the screens ([brightness] = with the screens at full). */
-    val followScreen: Boolean = false,
+    /** 1.4 (Reddit): dim and brighten with the screens ([brightness] = with the screens at full). 1.5-beta4 (b4l,
+     *  2026-12-04): on for a profile made from the defaults (a new install: [LightSettings.read] with nothing stored); a
+     *  stored profile keeps its own ("follow" is always written; one stored before 1.4, without it, reads off: [fromJson]). */
+    val followScreen: Boolean = true,
     /** Build 18 (GitHub #82): Spectrum — both rings the same hue as it cycles (false: opposite hues). */
     val together: Boolean = false,
 ) {
@@ -51,7 +54,7 @@ data class LightProfile(
                     LightMode.valueOf(it.optString("mode", "AYN")), it.optInt("left", 0xFF2BE0D8.toInt()),
                     it.optInt("right", 0xFF2BE0D8.toInt()), it.optDouble("speed", 1.0).toFloat(),
                     it.optDouble("brightness", 1.0).toFloat(), it.optBoolean("split", false), it.optInt("from", 0).coerceIn(0, 2),
-                    it.optBoolean("follow", false), it.optBoolean("together", false),
+                    it.optBoolean("follow", false), it.optBoolean("together", false),   // (no "follow": stored before 1.4, off)
                 )
             }.getOrNull()
         }
@@ -98,7 +101,7 @@ private interface RingBackend {
  * isn't acceptable).
  */
 object StickLights {
-    /** Follow the screens' brightness: how often the rings read it; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    /** Follow the screens' brightness: how often the rings read it; 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
     const val FOLLOW_MS = 2_000L
     private const val TAG = "ThorLights"
     private val SIDES = LightNodes.SIDES
@@ -207,7 +210,7 @@ object StickLights {
         if (w.directRefused) ledDirectRefused = true
         if (r != LedIo.Result.FAILED) ledFails = 0
         when (r) {
-            LedIo.Result.OK -> ourWriteAt = System.currentTimeMillis()
+            LedIo.Result.OK -> ours(w.files)
             LedIo.Result.SAME -> {}
             LedIo.Result.GONE -> { w.forget(); gone() }
             LedIo.Result.REFUSED -> {
@@ -223,7 +226,9 @@ object StickLights {
         if (!available) return                         // b18p (#109): nothing runs without the nodes
         h.post {
             h.removeCallbacks(frame); h.removeCallbacks(sample); h.removeCallbacks(follow); h.removeCallbacks(watchAyn)
-            paused = true; ringsOn = null
+            h.removeCallbacks(blinkTick)               // 1.5-beta4 (D#154): the alert writes nothing while the Thor sleeps
+            h.removeCallbacks(syncTick)                // 1.5-beta4: AYN's keys are never written asleep (AYN would light the rings)
+            paused = true; ringsOn = null; watchUntil = 0L
         }
     }
 
@@ -237,17 +242,20 @@ object StickLights {
         if (!paused) return
         paused = false
         ringsOn = null
+        syncSent = null                 // 1.5-beta4: AYN's keys looked at again once the look settles (changed in AYN's settings?)
+        // build 18 (GitHub #64): ours again as soon as a node shows a write that isn't ours (AYN's, at wake), not 1.5 s later.
+        // 1.5-beta4 (D#154): and during the low battery alert, whatever the profile (AYN's own included). 1.5-beta4 (12-04h):
+        // every mode but AYN's own (Screen colour holding still wrote nothing until 1.5 s), started before our writes so they
+        // are known as ours
+        val p = wanted ?: profile
+        if (p.mode != LightMode.AYN || blink.running) watchFor(RingWatch.WAKE_MS)
         reapply(ctx)
-        // build 18 (GitHub #64): Off and Colour — ours again as soon as a node shows a write newer than ours (AYN's, at
-        // wake), not 1.5 s later. The effects rewrite the rings every frame anyway.
-        if (profile.mode == LightMode.OFF || profile.mode == LightMode.STATIC) {
-            watchUntil = SystemClock.uptimeMillis() + 6000; aynSeenAt = 0L; watchFixes = 0
-            h.removeCallbacks(watchAyn); h.postDelayed(watchAyn, 100)
-        }
+        // 1.5-beta4 (D#154): every wake begins with a burst
+        h.post { if (blink.running && !paused) showAlert(blink.wake(SystemClock.uptimeMillis())) }
         // 1.4 (GitHub #64): AYN's own software writes the rings when the Thor wakes (after us, sometimes) — ours again
         // (build 18: the fallback, if the nodes' times don't tell)
-        h.postDelayed({ if (!paused && profile.mode != LightMode.AYN) reapply(ctx) }, 1500)
-        h.postDelayed({ if (!paused && profile.mode != LightMode.AYN) reapply(ctx) }, 4000)
+        h.postDelayed({ if (!paused && (profile.mode != LightMode.AYN || blink.running)) reapply(ctx) }, 1500)
+        h.postDelayed({ if (!paused && (profile.mode != LightMode.AYN || blink.running)) reapply(ctx) }, 4000)
     }
 
     /** Write the current profile again, whatever we think the LEDs show. */
@@ -258,6 +266,8 @@ object StickLights {
         // AYN mode: AYN's lights are put back only if Wayfinder had changed them (review: untouched stays untouched)
         if (p.mode != LightMode.AYN) touched = true
         apply(ctx, p)
+        // 1.5-beta4 (D#154): the alert on top shows again, its timing kept (AYN's write at wake hid it)
+        if (blink.running) h.post { if (alertShowing()) showAlert(blink.rewrite(SystemClock.uptimeMillis())) }
     }
     @Volatile private var paused = false
 
@@ -272,7 +282,13 @@ object StickLights {
     private val applyLatest = Runnable {
         val p = wanted ?: return@Runnable
         val ctx = appCtx ?: return@Runnable
+        // 1.5-beta4 (D#154): the process ended during an alert: the rings are put back once, AYN's own included
+        if (!stateRead) { stateRead = true; if (alertWroteBefore(ctx)) { touched = true; profile = profile.copy(speed = -1f); if (!blink.running) alertWrote(false) } }
+        // 1.5-beta4: AYN's keys still hold Wayfinder's look (the process ended while it drove the rings): AYN's own puts them back
+        if (p.mode == LightMode.AYN && !touched && aynKept(ctx)) { touched = true; profile = profile.copy(speed = -1f) }
         if (paused) { profile = p; return@Runnable }   // applied on resume
+        // 1.5-beta4 (D#154): the alert on top: what's wanted is kept and shows at its end (an app or game change included)
+        if (alertShowing()) { profile = p; touched = true; takeOver(); return@Runnable }
         if (p == profile && touched) return@Runnable
         profile = p
         h.removeCallbacks(frame); h.removeCallbacks(sample); h.removeCallbacks(follow)
@@ -289,6 +305,7 @@ object StickLights {
                 h.post(frame)
             }
         }
+        if (p.mode != LightMode.AYN) syncSoon()                    // 1.5-beta4: AYN's keys follow once the look settles
     }
 
     /** Apply [asked] (animations keep running until another profile or AYN mode). */
@@ -364,7 +381,8 @@ object StickLights {
                 screenFactor = f
                 Log.i(TAG, "rings follow the screens: ${(f * 100).toInt()} %")
                 val now = profile
-                if (!paused && now.followScreen && now.mode == LightMode.STATIC) write(now.left, now.right, lvl(now))
+                if (!paused && now.followScreen && now.mode == LightMode.STATIC && !alertShowing()) write(now.left, now.right, lvl(now))
+                if (!paused && now.followScreen) syncSoon()        // 1.5-beta4: AYN's keys at the new level too
             } }
             h.postDelayed(this, FOLLOW_MS)
         }
@@ -372,32 +390,293 @@ object StickLights {
 
     // ── build 18 (GitHub #64): AYN's write at wake, seen in the nodes' times ──
     private val NODES = SIDES.flatMap { listOf(File(it, "enable"), File(it, "brightness")) }
-    /** When we last wrote a node (wall clock, like the nodes' mtimes). Lights thread only. */
-    private var ourWriteAt = 0L
+    /** 1.5-beta4 (12-04h): each watched node's write time last known (ours, or one already answered), in ns. A wall-clock
+     *  compare ("newer than our last write + 50 ms") missed AYN's write at wake: Android's java.io File.lastModified()
+     *  keeps whole seconds (its stat's st_mtime), so a write in the same second as ours looked old (the 12-04f probe: 1
+     *  wake in 3, the rings bright until the 1.5 s rewrite; another caught only as AYN's second write crossed into the
+     *  next second). Os.stat's st_mtim keeps the kernel's tick (4 ms). Lights thread only. */
+    private val seenAt = HashMap<String, Long>()
     private var watchUntil = 0L
-    /** The newest node time already answered (a node dated ahead of us is answered once). */
-    private var aynSeenAt = 0L
     private var watchFixes = 0
 
+    /** A node's last write time in ns, to the kernel's tick (0 = not there). */
+    private fun writtenAt(f: File): Long =
+        runCatching { Os.stat(f.path).st_mtim.let { it.tv_sec * 1_000_000_000L + it.tv_nsec } }.getOrDefault(0L)
+
+    private fun watching() = watchUntil != 0L && SystemClock.uptimeMillis() <= watchUntil
+
+    /** Watch the rings' nodes [ms] more: a watch already running is extended (what it knows kept), else every node's time
+     *  now is the start. */
+    private fun watchFor(ms: Long) {
+        if (!watching()) { seenAt.clear(); backend.watched.forEach { seenAt[it.path] = writtenAt(it) }; watchFixes = 0 }
+        watchUntil = maxOf(watchUntil, SystemClock.uptimeMillis() + ms)
+        h.removeCallbacks(watchAyn); h.postDelayed(watchAyn, RingWatch.POLL_MS)
+    }
+
+    /** Our own writes to [files]: their new times are ours (looked at only while watching). */
+    private fun ours(files: List<File>) { if (watching()) files.forEach { seenAt[it.path] = writtenAt(it) } }
+
     /**
-     * Every 100 ms for 6 s after a wake (Off and Colour): a node written more than 50 ms after our last write is
-     * AYN's software setting its own lights, so ours go back at once (the mtimes move on each write).
+     * Every 50 ms for 6 s after a wake, and around a write of AYN's keys ([syncTick]): a node whose write time moved and
+     * isn't ours is AYN's software setting its own lights, so ours go back at once (PLAN_1.4 AD: the times move on each
+     * write). Rules: RingWatch. Debug builds log each decision ("watch …", stripped from release builds with the others).
      */
     private val watchAyn = object : Runnable {
         override fun run() {
             val ctx = appCtx ?: return
-            val mode = profile.mode
-            if (paused || SystemClock.uptimeMillis() > watchUntil || (mode != LightMode.OFF && mode != LightMode.STATIC)) return
-            val t = backend.watched.maxOfOrNull { it.lastModified() } ?: 0L   // b18p (#109, LED class): its nodes
-            if (t > ourWriteAt + 50 && t > aynSeenAt) {
-                aynSeenAt = t
-                Log.i(TAG, "rings written after us at wake: ours again")
-                reapply(ctx)
-                if (++watchFixes >= 4) return   // a node that keeps looking newer (clock trouble): the fixed rewrites carry on
+            val times = backend.watched.associate { it.path to writtenAt(it) }   // b18p (#109, LED class): its nodes
+            val moved = RingWatch.moved(seenAt, times)
+            times.forEach { (k, t) -> seenAt.putIfAbsent(k, t) }
+            val now = SystemClock.uptimeMillis()
+            val d = RingWatch.decide(now, watchUntil, paused, profile.mode == LightMode.AYN, blink.running, moved.isNotEmpty(), watchFixes)
+            if (app.wayfinder.BuildConfig.DEBUG) Log.d(TAG, "watch $d ${profile.mode} left ${watchUntil - now} ms, fixes $watchFixes, written [${moved.joinToString { it.removePrefix("/sys/class/") }}]")
+            when (d) {
+                RingWatch.Decision.STOP, RingWatch.Decision.ENOUGH -> { watchUntil = 0L; return }   // ENOUGH: the fixed rewrites carry on
+                RingWatch.Decision.FIX -> {
+                    moved.forEach { seenAt[it] = times.getValue(it) }
+                    watchFixes++
+                    Log.i(TAG, "rings written after us: ours again")
+                    ringsBack(ctx)
+                }
+                RingWatch.Decision.WAIT -> {}
             }
-            h.postDelayed(this, 100)
+            h.postDelayed(this, RingWatch.POLL_MS)
         }
     }
+
+    /** Someone else wrote the rings: Off, Colour and the alert written again at once; an effect's next frame sends
+     *  everything (its loop runs on). */
+    private fun ringsBack(ctx: Context) {
+        val mode = profile.mode
+        if (mode == LightMode.OFF || mode == LightMode.STATIC || mode == LightMode.AYN || blink.running) reapply(ctx) else enable(true)
+    }
+
+    // ── 1.5-beta4 (12-04h): AYN's keys kept equal to the rings' look (AynSync.kt, platform notes §5) ──
+    /** The keys last handed to the sync thread (the same look isn't sent again). Lights thread only. */
+    private var syncSent: Map<String, String>? = null
+    /** One root command at a time, never on the lights thread (a `settings put` takes a few hundred ms). */
+    private val syncer by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "ThorLightsSync").apply { isDaemon = true } }
+    }
+
+    /** AYN's keys follow the look once it holds still ([AynSync.SETTLE_MS]); the stock rings only (AYN's app drives them). */
+    private fun syncSoon() {
+        if (backend !== sn3112) return
+        h.removeCallbacks(syncTick); h.postDelayed(syncTick, AynSync.SETTLE_MS)
+    }
+
+    /** What AYN's keys should hold for [p] now; null = AYN's own lights. Effects: the colours chosen (Spectrum: its first
+     *  frame), shown for one frame when AYN writes at the wake. */
+    private fun syncTarget(p: LightProfile): Map<String, String>? {
+        val l = lvl(p)
+        return when (p.mode) {
+            LightMode.AYN -> null
+            LightMode.OFF -> AynSync.target(true, 0, 0, 0f)
+            LightMode.STATIC -> AynSync.target(false, p.left, p.right, AynSync.level(false, l))
+            LightMode.SPECTRUM -> AynSync.target(false, hsv(0f), hsv(if (p.together) 0f else 180f), AynSync.level(true, l))
+            else -> AynSync.target(false, p.left, p.right, AynSync.level(true, l))
+        }
+    }
+
+    /** Screen on only: a change of AYN's keys makes AYN write the rings at once, asleep too (it would light them). */
+    private val syncTick = Runnable {
+        val ctx = appCtx ?: return@Runnable
+        if (!available || paused || backend !== sn3112 || alertShowing()) return@Runnable   // the alert's end applies again
+        val target = syncTarget(profile) ?: return@Runnable
+        if (target == syncSent) return@Runnable
+        syncSent = target
+        watchFor(RingWatch.SYNC_MS)                    // AYN's write after each key: ours again at once
+        syncer.execute { syncKeys(ctx, target) }
+    }
+
+    /** Sync thread: AYN's own values kept aside the first time, then only the keys that differ written (root). */
+    private fun syncKeys(ctx: Context, target: Map<String, String>) {
+        if (!app.wayfinder.PServiceBridge.isAvailable()) return
+        val st = ctx.getSharedPreferences(LIGHTS_STATE, Context.MODE_PRIVATE)
+        val current = readAyn(ctx) ?: return
+        val step = AynSync.step(current, AynSync.fromJson(st.getString(AYN_SAVED, null)), AynSync.fromJson(st.getString(AYN_SYNCED, null)), target)
+        step.saved?.let { st.edit().putString(AYN_SAVED, AynSync.toJson(it)).commit() }
+        if (step.writes.isEmpty()) { if (step.saved != null) st.edit().putString(AYN_SYNCED, AynSync.toJson(current)).commit(); return }
+        val ok = app.wayfinder.PServiceBridge.exec(AynSync.command(step.writes)) != null
+        val after = readAyn(ctx)
+        if (after != null) st.edit().putString(AYN_SYNCED, AynSync.toJson(after)).commit()
+        Log.i(TAG, "AYN's light settings follow ours: ${step.writes.joinToString { it.first }}${if (ok) "" else " (failed)"}")
+        h.post { afterSync() }
+    }
+
+    /** Sync thread: "AYN's own" again: AYN's values back where Wayfinder changed them, then nothing kept. */
+    private fun restoreKeys(ctx: Context) {
+        val st = ctx.getSharedPreferences(LIGHTS_STATE, Context.MODE_PRIVATE)
+        val saved = AynSync.fromJson(st.getString(AYN_SAVED, null)) ?: return
+        if (!app.wayfinder.PServiceBridge.isAvailable()) return             // kept: put back at the next "AYN's own"
+        val current = readAyn(ctx) ?: return
+        val synced = AynSync.fromJson(st.getString(AYN_SYNCED, null))
+        val writes = AynSync.restore(current, saved, synced)
+        if (writes.isNotEmpty()) {
+            // the bridge's answer is the command's output, failed or not: the keys read again say whether AYN's values are back
+            if (app.wayfinder.PServiceBridge.exec(AynSync.command(writes)) == null) return
+            val after = readAyn(ctx)
+            if (after == null || !AynSync.restored(after, saved, synced)) {
+                Log.w(TAG, "AYN's light settings not back yet: kept for the next time")
+                h.post { afterSync() }; return
+            }
+        }
+        st.edit().remove(AYN_SAVED).remove(AYN_SYNCED).commit()
+        Log.i(TAG, "AYN's light settings back")
+        if (writes.isNotEmpty()) h.post { afterSync() }
+    }
+
+    /** A key write done (AYN writes the rings): asleep meanwhile = the rings off again (now, and twice more as AYN's write may
+     *  come late); else a short watch. */
+    private fun afterSync() {
+        if (paused) { darkAsleep.run(); h.postDelayed(darkAsleep, 300); h.postDelayed(darkAsleep, 1_000); return }
+        watchFor(RingWatch.AFTER_SYNC_MS)
+    }
+    private val darkAsleep = Runnable { if (paused && available) enable(false) }
+
+    /** AYN's three keys now (null = absent); null = they can't be read (the app's own read first, then root). */
+    private fun readAyn(ctx: Context): Map<String, String?>? =
+        runCatching { AynKeys.ALL.associateWith { Settings.System.getString(ctx.contentResolver, it) } }.getOrNull()
+            ?: runCatching { AynKeys.ALL.associateWith { k -> AynSync.fromShell(app.wayfinder.PServiceBridge.exec("settings get system $k") ?: error("no root")) } }.getOrNull()
+
+    /** AYN's own look: the values kept aside while Wayfinder's look is in AYN's keys, else the keys (the app's read only); a
+     *  key changed in AYN's settings since Wayfinder's last write is AYN's new value (keys not read: the kept values). */
+    private fun aynOwn(ctx: Context): Map<String, String?> {
+        val keys = runCatching { AynKeys.ALL.associateWith { Settings.System.getString(ctx.contentResolver, it) } }.getOrNull()
+        val st = runCatching { ctx.getSharedPreferences(LIGHTS_STATE, Context.MODE_PRIVATE) }.getOrNull()
+        val kept = AynSync.fromJson(st?.getString(AYN_SAVED, null))
+        val synced = if (keys == null) null else AynSync.fromJson(st?.getString(AYN_SYNCED, null))
+        return AynSync.aynLook(keys ?: AynKeys.ALL.associateWith { null }, kept, synced)
+    }
+
+    /** AYN's keys hold Wayfinder's look (its own values are kept aside). */
+    private fun aynKept(ctx: Context): Boolean =
+        runCatching { ctx.getSharedPreferences(LIGHTS_STATE, Context.MODE_PRIVATE).contains(AYN_SAVED) }.getOrDefault(false)
+
+    /** AYN's own values kept aside (null = none: AYN's keys are AYN's). UpgradePathTest reads it after an update. */
+    internal fun aynSaved(ctx: Context): Map<String, String?>? =
+        AynSync.fromJson(ctx.getSharedPreferences(LIGHTS_STATE, Context.MODE_PRIVATE).getString(AYN_SAVED, null))
+
+    /** In thor_lights_state (never in a backup: a restore keeps this Thor's own AYN values): AYN's values kept aside, and
+     *  what AYN's keys held after Wayfinder's last write. */
+    private const val AYN_SAVED = "ayn_saved"
+    private const val AYN_SYNCED = "ayn_synced"
+
+    // ── 1.5-beta4 item 14 (GitHub D#154): the low battery alert, on top of whatever the rings show ──
+    /** What the alert shows, as a clock (LightAlert.kt). Never a profile: nothing stores it (apps, games, the panel's
+     *  "Lights on/off" keep `wanted`, which shows at its end). Lights thread only. */
+    private val blink = AlertBlink()
+    /** The alert's pure red: clean on the SN3112 (a UI red came out pink, see [drive]). */
+    private const val ALERT_RED = 0xFFFF0000.toInt()
+    /** "The alert wrote the rings" is kept in a file of its own (thor_lights_state, never in a backup) until they're put back. */
+    private var stateRead = false
+    private var stateSet = false
+
+    /** The alert shows now (running, not held for the user's own lights). Lights thread. */
+    private fun alertShowing(): Boolean = blink.running && !blink.holding(SystemClock.uptimeMillis())
+
+    /** The battery is low (the service's LowBatteryRule): the rings blink red until [alertOff]. Never with Features › Stick
+     *  lights off, nor without the rings' nodes; also on rings the user or AYN turned off. */
+    fun alertOn(ctx: Context) {
+        if (!app.wayfinder.Features.lights) return
+        appCtx = ctx.applicationContext
+        if (!available && !recheck()) return
+        h.post {
+            if (blink.running || !app.wayfinder.Features.lights) return@post
+            Log.i(TAG, "low battery: the rings blink red")
+            val s = blink.start(SystemClock.uptimeMillis())
+            if (paused) return@post                    // a burst at the wake (resumeNow)
+            takeOver(); showAlert(s)
+        }
+    }
+
+    /** The alert ends (plugged in, the level back up, the switch or Stick lights off): the user's lights come back, once. */
+    fun alertOff() {
+        if (!available) return
+        h.post { endAlert() }
+    }
+
+    /** The user picks lights (a lights page open, its previews, Game controls' lights pick): the alert waits for
+     *  [LightAlert.HOLD_MS] so the choice shows, then comes back by itself. */
+    fun holdAlert() {
+        if (!available) return
+        h.post {
+            if (!blink.running) return@post
+            val s = blink.hold(SystemClock.uptimeMillis())
+            h.removeCallbacks(blinkTick)
+            putBack()
+            if (s.nextMs >= 0) h.postDelayed(blinkTick, s.nextMs)
+        }
+    }
+
+    /** Lights thread: the effects' loops stop while the alert shows (Screen colour's sampling too). */
+    private fun takeOver() {
+        h.removeCallbacks(frame); h.removeCallbacks(sample); h.removeCallbacks(follow)
+        if (profile.mode == LightMode.SCREEN) screenStop?.invoke()
+        touched = true
+    }
+
+    private val blinkTick = Runnable {
+        if (!available || paused || !blink.running) return@Runnable
+        if (!app.wayfinder.Features.lights) { endAlert(); return@Runnable }   // Stick lights turned off in Features: no alert
+        val now = SystemClock.uptimeMillis()
+        val held = blink.holding(now)
+        val s = blink.step(now)
+        if (!held) takeOver()
+        showAlert(s)
+    }
+
+    /** Write [s] (the Strobe way: `enable 1` once, red at the alert's level, then level 0) and ask again when it says. */
+    private fun showAlert(s: AlertBlink.Step) {
+        when (s.write) {
+            AlertBlink.Write.RED -> {
+                if (ringsOn != true) enable(true)
+                write(ALERT_RED, ALERT_RED, alertLevel())
+                appCtx?.let { if (!stateSet) alertWrote(true, it) }
+            }
+            AlertBlink.Write.DARK -> { if (ringsOn != true) enable(true); write(ALERT_RED, ALERT_RED, 0f) }
+            null -> {}
+        }
+        h.removeCallbacks(blinkTick)
+        if (s.nextMs >= 0) h.postDelayed(blinkTick, maxOf(1L, s.nextMs))
+    }
+
+    /** Full red; the follow factor when the lights underneath follow the screens; under AYN's own, AYN's brightness but at
+     *  least [LightAlert.ALERT_MIN]. */
+    private fun alertLevel(): Float {
+        val p = profile
+        val ayn = p.mode == LightMode.AYN
+        val aynLevel = if (!ayn) null else appCtx?.let { c -> aynOwn(c)[AynKeys.PERCENT]?.trim()?.toFloatOrNull() }   // 1.5-beta4: AYN's own, not ours
+        return LightAlert.level(ayn, aynLevel, if (!ayn && p.followScreen) screenFactor else null)
+    }
+
+    /** Lights thread: the alert ends; when it wrote the rings, what's wanted is applied once, whatever they show. */
+    private fun endAlert() {
+        h.removeCallbacks(blinkTick)
+        if (blink.stop()) {
+            if (wanted == null) wanted = LightProfile()            // nothing asked yet: AYN's own
+            Log.i(TAG, "low battery alert over: the lights back")
+            putBack()
+        }
+        appCtx?.let { if (stateSet) alertWrote(false, it) }
+    }
+
+    /** Lights thread: the rings back to what's wanted, written whatever we think they show (AYN's own: restored). */
+    private fun putBack() {
+        profile = (wanted ?: profile).copy(speed = -1f)
+        ringsOn = null; touched = true
+        applyLatest.run()
+    }
+
+    private fun alertWroteBefore(ctx: Context): Boolean =
+        runCatching { ctx.getSharedPreferences(LIGHTS_STATE, Context.MODE_PRIVATE).getBoolean("alert_wrote", false) }.getOrDefault(false)
+    private fun alertWrote(on: Boolean, ctx: Context? = appCtx) {
+        stateSet = on
+        ctx ?: return
+        runCatching { ctx.getSharedPreferences(LIGHTS_STATE, Context.MODE_PRIVATE).edit().putBoolean("alert_wrote", on).apply() }
+    }
+    /** Runtime state, never in a backup (Backup.FILES): what the alert left on the rings. */
+    private const val LIGHTS_STATE = "thor_lights_state"
 
     // ── sysfs ───────────────────────────────────────────────────────────
     private var lastWritten = arrayOf("", "")
@@ -428,22 +707,15 @@ object StickLights {
      * 255:0:0 is a clean red (2026-09-23). So: gamma 2.8, and channels that end up
      * nearly dark are switched fully off.
      */
-    private fun drive(c: Int, level: Float): List<Int> {
-        val lin = listOf(Color.red(c), Color.green(c), Color.blue(c)).map { Math.pow(it / 255.0, 2.8) }
-        val peak = lin.max()
-        val l = level.coerceIn(0f, 1f)
-        // "nearly dark" is measured against the brightest channel (it was 6/255 at any level, so a
-        // dim setting — 1 %, GitHub #44 — switched every channel off); a channel that stays on
-        // keeps at least one step, so the rings still glow at 1 %
-        return lin.map { v ->
-            if (l <= 0f || peak <= 0.0 || v < peak * (6.0 / 255)) 0
-            else (v * l * 255).toInt().coerceIn(1, 255)
-        }
-    }
+    // "nearly dark" is measured against the brightest channel (it was 6/255 at any level, so a dim setting — 1 %, GitHub #44
+    // — switched every channel off); a channel that stays on keeps at least one step, so the rings still glow at 1 %.
+    // 1.5-beta4 (12-04h): the same arithmetic as before, now in one place (LedMath.rgb), which AYN's keys are matched to
+    // (AynSync.keys)
+    private fun drive(c: Int, level: Float): List<Int> = LedMath.rgb(c, 255, level).toList()
 
     private fun put(path: String, value: String) {
         if (!available) return                         // b18p (GitHub #109)
-        try { File(path).writeText(value); ourWriteAt = System.currentTimeMillis() }
+        try { File(path).writeText(value); if (watchUntil != 0L) ours(listOf(File(path))) }
         catch (e: Exception) {
             // b18p (#109): the node isn't there (gone, or never was) — every effect stops at once, said once; any other
             // failure (a refused write) is logged as before
@@ -457,23 +729,27 @@ object StickLights {
         if (!available) return
         available = false
         h.removeCallbacks(applyLatest); h.removeCallbacks(frame); h.removeCallbacks(sample); h.removeCallbacks(follow)
-        h.removeCallbacks(watchAyn)
+        h.removeCallbacks(watchAyn); h.removeCallbacks(blinkTick); h.removeCallbacks(syncTick); watchUntil = 0L
         screenStop?.invoke()
         ringsOn = null; lastWritten = arrayOf("", ""); profile = profile.copy(speed = -1f)   // a fresh apply if they come back
         Log.i(TAG, why)
     }
 
-    /** Exactly what AYN's own settings say (the state we leave the lights in). */
+    /** Exactly what AYN's own settings say (the state we leave the lights in). 1.5-beta4 (12-04h): written as AYN writes
+     *  them (its colour × its level, no gamma: [AynFormula]), its defaults when a key is absent (off, #2BE0D8, 50 %); AYN's
+     *  values kept aside while its keys held Wayfinder's look are the ones shown, and put back in its keys. */
     private fun sn3112Restore(ctx: Context) {
-        val cr = ctx.contentResolver
-        val enabled = (Settings.System.getString(cr, "joystick_light_enabled") ?: "1,1").split(",")
-        val colors = (Settings.System.getString(cr, "joystick_led_light_picker_color") ?: "#2BE0D8,#2BE0D8").split(",")
-        val level = runCatching { Settings.System.getString(cr, "led_light_brightness_percent")?.toFloat() }.getOrNull() ?: 0.5f
-        SIDES.forEachIndexed { i, side -> put("$side/enable", enabled.getOrElse(i) { "1" }.trim()) }
+        h.removeCallbacks(syncTick); syncSent = null
+        val look = aynOwn(ctx)
+        val enabled = (look[AynKeys.ENABLED] ?: "0,0").split(",")
+        val colors = (look[AynKeys.COLOUR] ?: "#2BE0D8,#2BE0D8").split(",")
+        val level = AynFormula.percent(look[AynKeys.PERCENT])
+        SIDES.forEachIndexed { i, side -> put("$side/enable", enabled.getOrElse(i) { "0" }.trim()) }
         lastWritten = arrayOf("", ""); ringsOn = null
         val l = runCatching { Color.parseColor(colors[0].trim()) }.getOrDefault(0xFF2BE0D8.toInt())
         val r = runCatching { Color.parseColor(colors.getOrElse(1) { colors[0] }.trim()) }.getOrDefault(l)
-        write(l, r, level)
+        listOf(l, r).forEachIndexed { i, c -> put("${SIDES[i]}/brightness", AynFormula.node(c, level)) }
+        if (aynKept(ctx)) syncer.execute { restoreKeys(ctx) }
         Log.d(TAG, "restored AYN lights")
     }
 

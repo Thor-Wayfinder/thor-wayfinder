@@ -146,6 +146,17 @@ fun KeyboardPage(myDisplayId: Int, onBack: () -> Unit) {
             else "Off: the numbers are on ?123, or hold a key of the top row",
             checked = KeyboardSettings.numberRow, onChecked = { KeyboardSettings.chooseNumberRow(it) })
 
+        // 1.5-beta4 (batch 7, swipe typing, GitHub D#123; H14 i): on by default. Its line says where it works
+        SettingCard(NavCards.KB_SWIPE,
+            short = if (KeyboardSettings.swipe) "On: slide a finger across the letters to type a word"
+                else "Off: the keys type one letter at a time",
+            more = "Not in Japanese, Chinese, Korean, Ukrainian, Arabic or Hebrew. Other words show above the keys: tap one to swap.",
+            checked = KeyboardSettings.swipe, onChecked = { KeyboardSettings.chooseSwipe(it) })
+        SettingCard(NavCards.KB_SWIPE_BLOCK,
+            if (KeyboardSettings.swipeBlock) "On: swipe never offers swear words"
+            else "Off: a swear word only when your swipe matches it best",
+            checked = KeyboardSettings.swipeBlock, onChecked = { KeyboardSettings.chooseSwipeBlock(it) })
+
         // 1.5-beta3 (step L, as approved: keystyle2 = pictures, kbscope = both, seeth = 60any):
         // how the keys of both keyboards look — three pictures, the key colours, See-through keys
         KeyLookCard()
@@ -155,7 +166,7 @@ fun KeyboardPage(myDisplayId: Int, onBack: () -> Unit) {
         // On first, in their switching order; then the rest.
         val on = KeyboardSettings.layoutIds.mapNotNull { id -> ALL_LAYOUTS.firstOrNull { it.id == id } }
         val off = ALL_LAYOUTS.filter { it.id !in KeyboardSettings.layoutIds }
-        // 1.4: your languages; the others behind one row (like "Add a combo")
+        // 1.4 (plan §10): your languages; the others behind one row (like "Add a combo")
         // 1.5-beta3 step H0: the section's help button on any language tile
         androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().helpScope("keyboard:languages"),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {

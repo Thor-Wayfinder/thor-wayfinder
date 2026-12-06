@@ -21,6 +21,7 @@ import app.wayfinder.ui.FieldLabel
 import app.wayfinder.ui.FocusRole
 import app.wayfinder.ui.FocusableGlass
 import app.wayfinder.ui.GlassOption
+import app.wayfinder.ui.WordSense
 import app.wayfinder.ui.GlassSegmentedControl
 import app.wayfinder.ui.LocalGlass
 import app.wayfinder.ui.ModalHeader
@@ -75,9 +76,10 @@ internal fun PartPopup(code: Int, name: String, look: PadLook, remap: PadRemap, 
                 for (row in PartPanelRules.partBadges()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     for ((b, span) in ButtonPanelRules.badgeSlots(row)) {
                         if (b == null) Spacer(Modifier.weight(span.toFloat()))
-                        else GlassOption(b.label(look), b == btn, { save(remap.withPart(code, PadRemap.outCode(b))) },
+                        // 1.5-beta4 (D#128 P4): TalkBack says the button's name as printed
+                        else WordSense(L10n.NAME) { GlassOption(b.label(look), b == btn, { save(remap.withPart(code, PadRemap.outCode(b))) },
                             Modifier.weight(span.toFloat()), tight = true, focusRequester = if (b == firstOn) first else null,
-                            picture = { BadgePicture(b, look, b == btn) }, showText = false)
+                            picture = { BadgePicture(b, look, b == btn) }, showText = false) }
                     }
                 }
             }

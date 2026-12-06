@@ -81,9 +81,12 @@ object SleepSettings {
     val lidMagnet get() = b("lid_magnet", false)
     /** 1.5-beta3 (GitHub D#149): the engine follows [lidMagnet] (the card's switch, or a restore that clears the file). */
     fun listen(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) { prefs.registerOnSharedPreferenceChangeListener(l) }
+    fun unlisten(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) { prefs.unregisterOnSharedPreferenceChangeListener(l) }
     val sleepOnDisplayGone get() = b("display_gone", false)
+    /** 1.5-beta4 (2026-12-05): the Wi-Fi scanner guard ([WifiScanGuard]); on by default, works with Sleep actions off. */
+    val wifiGuard get() = b("wifi_guard", true)
     // 1.5-beta2 (big test t2): "Lid closed: Direct power off" (Q3) is removed before release: AYN's own
-    // settings app already charges the battery whenever the screen sleeps. A test build's
+    // settings app already charges the battery whenever the screen sleeps (THOR_PLATFORM_NOTES, t2_lid). A test build's
     // "lid_direct" key may stay in thor_sleep (and in its backups): nothing reads it, restoring it changes nothing.
 
     val GRACE_OPTIONS = listOf(0, 5, 10, 60, 300, 600, 1800)
@@ -120,6 +123,14 @@ object SleepRules {
         did.startsWith("jamesdsp:") -> listOf(did.removePrefix("jamesdsp:")).filter { it in JAMESDSP && installed(it) }
         else -> emptyList()
     }
+
+    /** 1.5-beta4 (2026-12-05, the Wi-Fi scanner hang): what Sleep's Wi-Fi item does at sleep. */
+    enum class WifiAct { NOTHING, TURN_OFF }
+    /** Wi-Fi on → turned off (and back on at the wake), in airplane mode too: Wi-Fi turned back on under airplane mode
+     *  (wifi_on=2) used to be left alone, and its 35-minute scans asleep fed Android's scanner hang (WifiScanGuard). Off →
+     *  nothing. [airplane] no longer changes the answer (kept so the rule says so). */
+    fun wifiAction(@Suppress("UNUSED_PARAMETER") airplane: Boolean, wifiOn: Boolean): WifiAct =
+        if (wifiOn) WifiAct.TURN_OFF else WifiAct.NOTHING
 }
 
 object SleepEngine {
@@ -212,6 +223,7 @@ object SleepEngine {
     fun onLid(closed: Boolean) {
         lidEvents++                                     // 1.5-beta2 (Q3 review): the start's probe is older now
         log(if (closed) "Lid closed" else "Lid opened")   // the sensor, as it reads
+        ScreenLog.lid(closed)                            // 1.5 (GitHub #159): the Screen log too
         // 1.5-beta3 (GitHub D#149): LidMagnet says whether this close or open counts (off: every event, as before)
         applyLid(magnet.onLid(closed, SystemClock.elapsedRealtime(), SleepSettings.lidMagnet))
     }
@@ -334,7 +346,8 @@ object SleepEngine {
                     if (Tuners.installed(app) == null) Thread { PServiceBridge.exec("setprop persist.vendor.debug.mode 0") }.start()
                 }
             } else if (t != null && t < HOT_C - 3) hotLogged = false
-            // (Runs only while the CPU is awake — asleep, nothing heats up.)
+            // (Runs only while the CPU is awake — asleep, nothing heats up. 1.5-beta4: except Android's stuck Wi-Fi scanner on
+            // a plugged-in Thor, awake with its screens off: WifiScanGuard's own tick watches that.)
             main.postDelayed(this, GUARD_MS)
         }
     }
@@ -428,10 +441,11 @@ object SleepEngine {
         val cr = app.contentResolver
         if (SleepSettings.wifi) {
             val on = app.getSystemService(android.net.wifi.WifiManager::class.java).isWifiEnabled
-            when {
-                Settings.Global.getInt(cr, Settings.Global.AIRPLANE_MODE_ON, 0) == 1 -> log("Wi-Fi: airplane mode is on, left alone")
-                !on -> log("Wi-Fi: already off, nothing to do")
-                else -> {
+            // 1.5-beta4: in airplane mode too (SleepRules.wifiAction); waking turns it back on with the same command
+            val airplane = Settings.Global.getInt(cr, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
+            when (SleepRules.wifiAction(airplane, on)) {
+                SleepRules.WifiAct.NOTHING -> log("Wi-Fi: already off, nothing to do")
+                SleepRules.WifiAct.TURN_OFF -> {
                     PServiceBridge.exec("cmd wifi set-wifi-enabled disabled")
                     did += "wifi"   // recorded even if slow to confirm: it can go off late, and must come back
                     if (waitFor { !app.getSystemService(android.net.wifi.WifiManager::class.java).isWifiEnabled }) log("Wi-Fi: turned off")
@@ -582,7 +596,7 @@ object SleepEngine {
         (0 until a.length()).map { SleepSession.fromJson(a.getJSONObject(it)) }
     }.getOrDefault(emptyList())
 
-    /** The days the Standby panel's figures cover; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    /** The days the Standby panel's figures cover; 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
     const val STATS_DAYS = 7
     /** 1.5-beta3 step H1: a sleep shorter than this isn't recorded (the help text reads it). */
     internal const val SESSION_MIN_MS = 60_000L

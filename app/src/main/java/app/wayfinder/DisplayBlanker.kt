@@ -36,7 +36,7 @@ class DisplayBlanker(private val service: AccessibilityService) {
 
     companion object {
         private const val TAG = "ThorBlank"
-        /** Wake with a double tap: the second tap within this; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+        /** Wake with a double tap: the second tap within this; 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
         const val SECOND_TAP_MS = 400L
 
         /** bottom_black M2: the covers' own thread (adds, removes, touches), one per process: never the main thread. */
@@ -104,7 +104,11 @@ class DisplayBlanker(private val service: AccessibilityService) {
         }
     }
 
-    fun toggle(displayId: Int) { if (isBlanked(displayId)) wake(displayId) else blank(displayId) }
+    fun toggle(displayId: Int, why: ScreenLog.Why = ScreenLog.Why.OTHER) { if (isBlanked(displayId)) wake(displayId, why) else blank(displayId, why) }
+
+    /** 1.5 (GitHub #159): why each cover was asked for, for the Screen log line when its window lands (and the app of an app
+     *  rule's). Set by [blank], read on [own]. */
+    private val whys = ConcurrentHashMap<Int, Pair<ScreenLog.Why, String?>>()
 
     /** 1.4: when each screen last woke (the auto-off timer counts from it too). */
     private val wokeAt = ConcurrentHashMap<Int, Long>()
@@ -114,9 +118,10 @@ class DisplayBlanker(private val service: AccessibilityService) {
     /** 1.4: a screen woke. Called on the main thread (at once when [wake] is called there). */
     @Volatile var onWoken: ((Int) -> Unit)? = null
 
-    fun blank(displayId: Int) {
+    fun blank(displayId: Int, why: ScreenLog.Why = ScreenLog.Why.OTHER, app: String? = null) {
         val ask = asks.incrementAndGet()
         if (want.putIfAbsent(displayId, ask) != null) return
+        whys[displayId] = why to app
         onOwn {
             if (want[displayId] != ask || views.containsKey(displayId)) return@onOwn
             dropCatcher(displayId)
@@ -126,7 +131,7 @@ class DisplayBlanker(private val service: AccessibilityService) {
             // that is the second screen (a dual screen add-on) is the bottom screen, and is covered as the Thor's is
             if (!ScreenRules.mayBlank(ScreenRules.classify(SecondDisplay.facts(display), Dock.fakeDock(), false, android.view.Display.DEFAULT_DISPLAY),
                     displayId, ForegroundAppService.screens)) {
-                want.remove(displayId, ask); Log.w(TAG, "blank $displayId: a TV or monitor, never blanked"); return@onOwn
+                want.remove(displayId, ask); Log.w(TAG, "blank $displayId: a TV or monitor, never blanked"); ScreenLog.coverRefusedTv(displayId); return@onOwn
             }
             try {
                 val dctx = service.createDisplayContext(display)
@@ -176,6 +181,7 @@ class DisplayBlanker(private val service: AccessibilityService) {
                 // woken while it was being added: it goes at once
                 if (want[displayId] != ask) { views.remove(displayId)?.let { gone(it) }; return@onOwn }
                 Log.d(TAG, "blanked display $displayId")
+                (whys[displayId] ?: (ScreenLog.Why.OTHER to null)).let { (w, a) -> ScreenLog.cover(displayId, true, w, a) }
                 main.post { onBlanked?.invoke(displayId) }
             } catch (e: Exception) {
                 want.remove(displayId, ask)
@@ -185,17 +191,18 @@ class DisplayBlanker(private val service: AccessibilityService) {
     }
 
     /** Dock (main thread): blank [displayId] and say whether its window is up, waiting up to [waitMs] for it. */
-    fun blankAndWait(displayId: Int, waitMs: Long): Boolean {
-        blank(displayId)
+    fun blankAndWait(displayId: Int, waitMs: Long, why: ScreenLog.Why = ScreenLog.Why.OTHER): Boolean {
+        blank(displayId, why)
         val done = CountDownLatch(1)
         onOwn { done.countDown() }                      // queued after the add
         runCatching { done.await(waitMs, TimeUnit.MILLISECONDS) }
         return isBlanked(displayId)
     }
 
-    fun wake(displayId: Int) {
+    fun wake(displayId: Int, why: ScreenLog.Why = ScreenLog.Why.OTHER) {
         want.remove(displayId) ?: return
         wokeAt[displayId] = android.os.SystemClock.uptimeMillis()
+        ScreenLog.cover(displayId, false, why)
         onOwn { views.remove(displayId)?.let { gone(it) } }
         if (Looper.myLooper() == Looper.getMainLooper()) onWoken?.invoke(displayId) else main.post { onWoken?.invoke(displayId) }
         Log.d(TAG, "woke display $displayId")
@@ -205,9 +212,9 @@ class DisplayBlanker(private val service: AccessibilityService) {
      *  see-through layer that takes the double tap's second tap ([WakeCatch]). */
     private fun wakeByTouch(displayId: Int, catchSecond: Boolean) {
         val b = views[displayId]
-        if (!catchSecond || b == null) { wake(displayId); return }
+        if (!catchSecond || b == null) { wake(displayId, ScreenLog.Why.TAP); return }
         views.remove(displayId)                          // [wake]'s removal then finds nothing: this window is the catcher
-        wake(displayId)
+        wake(displayId, ScreenLog.Why.TAP)
         b.root.setBackgroundColor(Color.TRANSPARENT)
         (b.root as? FrameLayout)?.removeAllViews()
         b.lp.format = PixelFormat.TRANSLUCENT
@@ -231,8 +238,8 @@ class DisplayBlanker(private val service: AccessibilityService) {
     /** Its window off the screen (the covers' thread). */
     private fun gone(b: Blank) { try { b.wm.removeViewImmediate(b.root) } catch (_: Exception) {} }
 
-    fun wakeAll() {
-        want.keys.toList().forEach { wake(it) }
+    fun wakeAll(why: ScreenLog.Why = ScreenLog.Why.OTHER) {
+        want.keys.toList().forEach { wake(it, why) }
         awake.keys.toList().forEach { toggleKeepAwake(it) }
         onOwn { catchers.keys.toList().forEach { dropCatcher(it) } }
     }
@@ -240,6 +247,7 @@ class DisplayBlanker(private val service: AccessibilityService) {
     /** The service's end or a crash: every cover and catcher goes now (no callbacks: the service is going), waited for up
      *  to [waitMs] when asked from another thread. */
     fun removeAll(waitMs: Long) {
+        want.size.takeIf { it > 0 }?.let { ScreenLog.coversRemoved(it) }
         want.clear()
         val done = CountDownLatch(1)
         onOwn {
@@ -252,7 +260,7 @@ class DisplayBlanker(private val service: AccessibilityService) {
 
     /** The screens changed: [displayId] is gone (its window went with it): forgotten, so it never reads as blanked. */
     fun forget(displayId: Int) {
-        want.remove(displayId)
+        if (want.remove(displayId) != null) ScreenLog.coverForgotten(displayId)
         onOwn { views.remove(displayId)?.let { gone(it) }; dropCatcher(displayId) }
     }
 

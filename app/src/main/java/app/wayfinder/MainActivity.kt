@@ -277,6 +277,10 @@ class MainActivity : ComponentActivity() {
     private val padFallback = app.wayfinder.ui.PadFallbackFilter()
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // 1.5-beta4 (O-Y-1 probe): each key as it reaches this window. Debug builds only (the test-only
+        // `assembleDebug -PreleaseSigned`): in the release BuildConfig.DEBUG is false and R8 drops the whole line
+        if (BuildConfig.DEBUG) Log.d("WfFocus", "key ${event.keyCode} ${event.action} rep=${event.repeatCount} " +
+            "touchMode=${window.decorView.isInTouchMode} viewFocus=${window.decorView.findFocus()?.javaClass?.simpleName} display=${windowDisplay()}")
         if (event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_DPAD)) app.wayfinder.ui.InputMode.notePadKey()   // build 18 (A0)
         if (PadTest.onKey(event)) return true               // the controller test page reads every button
         // dev build 14 (critic 2): a connected controller whose Home is the game's sends MODE — left unhandled, Android
@@ -513,7 +517,7 @@ class MainActivity : ComponentActivity() {
     private fun cardPage(i: Intent?): String? = helpPage(i) ?:
         NavCards.byId(i?.getStringExtra("card"))?.let { navTarget(it, HubPage.safe(i?.getStringExtra("page")), again = true) }
 
-    /** 1.5-beta3 step H0, debug builds only: `--es help <id>` opens that entry's page (its card's,
+    /** 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.7), debug builds only: `--es help <id>` opens that entry's page (its card's,
      *  focused; a kind of page needs `page` too: "extpad:<key>", "remap:<pkg>") and its sheet once it is drawn, so the crawl
      *  can photograph every sheet. An unknown id: nothing. */
     private fun helpPage(i: Intent?): String? {
@@ -601,9 +605,11 @@ class MainActivity : ComponentActivity() {
 
         /** 1.5-beta3 dfix (GSL-039, SCR-144): Wayfinder opens something on display [d] (an app by a combo, a pair or a move;
          *  Guide & notes). "Your combos" there is a Presentation, above every activity on its screen: what opened stayed under it,
-         *  unseen. The sheet goes, and stays away until its window is left ([SheetRules.mayShow]'s [aside]). Any thread. */
+         *  unseen. The sheet goes, and stays away until its window is left ([SheetRules.mayShow]'s [aside]). Any thread.
+         *  fix round b4i: on the main thread it is done at once, so a panel closed right after it (its close
+         *  shows the sheet again) finds the mark already there. */
         fun sheetAside(d: Int) {
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
+            val aside = Runnable {
                 for (w in windows.toList()) {
                     // only a window in front: its stop clears the mark ([onStop]), so a stopped one keeps none for later.
                     // dfix2 (R6 O1): STARTED, not RESUMED: a window paused for a new intent is still in front
@@ -612,6 +618,20 @@ class MainActivity : ComponentActivity() {
                     if (SheetRules.clears(w.companion?.display?.displayId, d)) { w.companion?.dismiss(); w.companion = null }
                 }
             }
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) aside.run()
+            else android.os.Handler(android.os.Looper.getMainLooper()).post(aside)
+        }
+
+        /** fix round b4i: every activity of another app that Wayfinder itself starts on display [d] (ClusterTune
+         *  opened for its question, AYN's fan curve, a settings page, a web page) starts here: "Your combos" on that screen
+         *  steps aside first ([sheetAside]), as for an app moved or opened there by a combo ([ForegroundAppService]'s
+         *  launchOnDisplay). It sat over ClusterTune's Allow dialog on the bottom screen. True: started. Any thread. */
+        fun startOtherApp(ctx: android.content.Context, i: Intent, d: Int): Boolean {
+            sheetAside(d)
+            return runCatching {
+                ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    android.app.ActivityOptions.makeBasic().setLaunchDisplayId(d).toBundle())
+            }.isSuccess
         }
         /** dfix2 (F3, R1 step 3): the Hub's screen (Where Wayfinder opens), as [targetDisplay] reads it for a Hub window. */
         fun hubScreen(ctx: android.content.Context): Int = Screens.now(ctx).let { s ->
@@ -799,6 +819,7 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) padNav.stop()
+        OwnWindows.focus(this, hasFocus)                  // 1.5-beta4 (fix round, K2): Wayfinder Keyboard reads its screen
     }
 
     private fun showCompanion() {

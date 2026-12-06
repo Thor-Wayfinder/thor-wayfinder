@@ -448,7 +448,7 @@ internal val COMBO_GROUPS: List<Pair<String, List<ThorAction>>> = listOf(
         ThorAction.CLOSE_OTHER, ThorAction.HOME_HERE, ThorAction.HOME_TOP, ThorAction.HOME_BOTTOM, ThorAction.HOME_BOTH,
         ThorAction.TOGGLE_SECOND_SCREEN, ThorAction.TOGGLE_TOP_SCREEN, ThorAction.BOTH_DARK, ThorAction.BACK, ThorAction.NOTHING),
     "Controller" to listOf(ThorAction.FOCUS_SWITCH_UP, ThorAction.FOCUS_SWITCH_DOWN, ThorAction.FOCUS_LOCK_TOGGLE,
-        ThorAction.GAME_CONTROLS, ThorAction.GYRO_TOGGLE, ThorAction.KEYBOARD, ThorAction.AYN_MOUSE,
+        ThorAction.GAME_CONTROLS, ThorAction.GYRO_TOGGLE, ThorAction.KEYBOARD, ThorAction.MOUSE, ThorAction.AYN_MOUSE,
         ThorAction.GUIDE_BUTTON),   // 1.5-beta2 (Q1, GitHub D#127)
     "Brightness & volume" to listOf(ThorAction.BRIGHTER, ThorAction.DIMMER, ThorAction.TOP_BRIGHTER, ThorAction.TOP_DIMMER,
         ThorAction.BOTTOM_BRIGHTER, ThorAction.BOTTOM_DIMMER, ThorAction.LOUDER, ThorAction.QUIETER, ThorAction.TOP_LOUDER,
@@ -720,7 +720,8 @@ private fun CaptureCard(action: ThorAction, pkg: String?, onDone: () -> Unit, op
             ours[0] = cb
             ForegroundAppService.startCapture(cb)
         }
-        onDispose { ours[0] = null; ForegroundAppService.stopCapture() }
+        // 1.5-beta4 (fix round): its own capture only (with nothing captured it ended another page's: Game controls listening)
+        onDispose { val mine = ours[0]; ours[0] = null; ForegroundAppService.stopCapture(mine) }
     }
     LaunchedEffect(result) { if (result != null) saveFocus.requestAfterLayout() }
 
@@ -923,7 +924,7 @@ private fun ListeningDot(armed: Boolean) {
         if (armed) g.danger.copy(alpha = a) else g.textTertiary.copy(alpha = .5f), androidx.compose.foundation.shape.CircleShape))
 }
 
-/** The capture card: nothing pressed this long and it gives up; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+/** The capture card: nothing pressed this long and it gives up; 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
 internal object ComboCapture {
     const val QUIET_MS = 10_000L
     /** b3zc (O-Y2-1): how often a listening card checks that the presses still come to it. */

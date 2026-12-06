@@ -7,6 +7,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * External controllers — runs INSIDE the root input helper ([InputMonitorTool], uid 0).
@@ -196,7 +197,10 @@ object ExtPads {
      *  the Thor's. Docked (feeding the copy, or under the Thor's name) always the Thor's: the copy's engine reads a fed pad's
      *  codes as AYN's pad's (wfpad's wf_event on the source, wfmap's wf_in with the source's xbox flag) — with a face of its
      *  own, position combos and per-game remaps landed on the mirror button (Home + top became Home + left, critique R12). */
-    private fun faceFor(r: Runner) = FaceRules.reader(choiceOf(r.key), ControllerKind.ofKey(r.key), face.single(), r.feeding || r.asThor)
+    private fun faceFor(r: Runner) = FaceRules.reader(choiceOf(r.key), ControllerKind.ofKey(r.key), face.single(), thorFace(r))
+    /** 1.5-beta4 (item 6, H8): it plays the Thor's face — feeding the copy always (the copy takes a docked face of its own),
+     *  the rename way unless it has one ([FaceRules.readsAsThor]). */
+    private fun thorFace(r: Runner) = FaceRules.readsAsThor(choiceOf(r.key), r.feeding, r.asThor)
     /** Its face and the controls that go with it ([tellProfile]'s "L=" depends on its face) — x then P: wfhid swaps in
      *  place, one output change at most. */
     private fun faceTo(r: Runner) { tell(r, "x ${faceFor(r)}"); tellProfile(r) }
@@ -590,6 +594,8 @@ object ExtPads {
                 val key = p.getOrNull(2) ?: return
                 runners.values.filter { it.key == key }.forEach { tell(it, "b 400") }
             }
+            // 1.5-beta4 (O-Y-2, H10 A): the app is about to write AYN's screen lock — every pad says hello, player 1 first
+            "hello" -> if (p.size == 2) hello(true)
             // dev build 15 (C4): the saved identity table — a controller keeps its pad's id, name and settings across
             // links (Bluetooth / USB) and reconnects
             "ident" -> {
@@ -647,6 +653,47 @@ object ExtPads {
      *  "W" / "T" lines, the shift button's layer as tagged "J" lines — played as that controller (ExtEngine sources). */
     private fun forExternal(spec: String): String = spec.split(' ').filter { it.isNotEmpty() }.joinToString(" ")
 
+    /** 1.5-beta4 (O-Y-2, "player 1 speaks first"): after AYN's lock write the game (RetroArch, ...) may deal its ports
+     *  again by each pad's first event, and AYN's own "keyevent 60" comes from its virtual keyboard 130-660 ms later. So
+     *  just before the write, every pad games see says a harmless hello (a 1-step trigger nudge, wfpad / wfhid "y"),
+     *  [HelloRules.GAP_MS] apart, in player order ([HelloRules.order]); then Android's focused task is watched
+     *  [HelloRules.WATCH_MS] and a change (the game came to the front) gets the round once more. A newer round ends an
+     *  older one. Screen off: none. */
+    private val helloGen = AtomicInteger()
+    private fun hello(watchAfter: Boolean) {
+        if (!screenOn) return
+        val gen = helloGen.incrementAndGet()
+        val pads = runners.values.filter { it.ourPath != null && !it.feeding && !it.dockAway && !it.away && !it.stopping && !it.seatAsk }
+        val bySlot = pads.associateBy { it.slot }
+        val order = HelloRules.order(pads.map { it.slot to it.number }, lastThorNo, PadLayer.copyRunning)
+        order.forEachIndexed { i, id ->
+            val say = Runnable { if (helloGen.get() == gen) { if (id == HelloRules.COPY) PadLayer.hello() else bySlot[id]?.let { tell(it, "y") } } }
+            if (i == 0) say.run() else later.schedule(say, i * HelloRules.GAP_MS, TimeUnit.MILLISECONDS)
+        }
+        if (!watchAfter) return
+        val from = runCatching { RootInjector.focusedTask() }.getOrNull() ?: return
+        val until = System.currentTimeMillis() + HelloRules.WATCH_MS
+        fun look() {
+            if (helloGen.get() != gen) return
+            val now = runCatching { RootInjector.focusedTask() }.getOrNull()
+            if (HelloRules.moved(from, now)) { hello(false); return }
+            if (System.currentTimeMillis() < until) later.schedule(Runnable { look() }, HelloRules.GAP_MS, TimeUnit.MILLISECONDS)
+        }
+        later.schedule(Runnable { look() }, HelloRules.GAP_MS, TimeUnit.MILLISECONDS)
+    }
+
+    /** 1.5-beta4 (#152, H11 a): the controller that rumbles with the Thor ([RumbleMirror]) — only while a game has the
+     *  controllers and the screen is on. A new target (or none) stops the last one ("r 0 0"). */
+    @Volatile private var rumbleTo: Runner? = null
+    internal fun rumble(on: Boolean) {
+        fun playing(r: Runner?) = r?.takeIf { it.ourPath != null && !it.away && !it.dockAway && !it.stopping }
+        val t = if (on && fg != null && screenOn) RumbleRules.pick(docked, playing(dockRunner), playing(seat)?.takeIf { it.feeding }) else null
+        val was = rumbleTo
+        if (was != null && was !== t) tell(was, "r 0 0")
+        rumbleTo = t
+        t?.let { tell(it, "r ${RumbleRules.STRENGTH} ${RumbleRules.STRENGTH}") }
+    }
+
     private fun tell(r: Runner, line: String) =
         runCatching { synchronized(r.proc) { r.proc.outputStream.write("$line\n".toByteArray()); r.proc.outputStream.flush() } }
 
@@ -665,7 +712,7 @@ object ExtPads {
             // its own controls and plain buttons too, as "bg=1" ([ChordHoldRules.withGameCombos]); feeding, the copy does it
             val own = ownSpecs[r.key]; val plain = r.key in ownControls
             val spec = if (r.feeding) ExtRules.FEEDING_SPEC else ChordHoldRules.withGameCombos(ExtRules.withPadDeadzone(FaceRules.profileFor(own, plain, profile,
-                choiceOf(r.key), ControllerKind.ofKey(r.key), r.asThor), padDz[r.key], dzBase, plain = own == null && plain,
+                choiceOf(r.key), ControllerKind.ofKey(r.key), thorFace(r)), padDz[r.key], dzBase, plain = own == null && plain,
                 raw = fgWayfinder || r.asThor), profile)
             if (spec == r.toldProfile) return
             r.toldProfile = spec
@@ -1167,7 +1214,7 @@ object ExtPads {
      * second = combine them. Turns "Combine Joy-Cons" on (the app keeps it, "Z - C 1"); both readers stop and the next
      * scan starts one for the pair. Sideways Joy-Cons don't use L / R, so two players holding them can do it too.
      */
-    /** Two single Joy-Cons' L and R held this long together combine them; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    /** Two single Joy-Cons' L and R held this long together combine them; 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
     const val SHOULDER_MS = 1_000L
     private fun shoulder(r: Runner, down: Boolean) {
         r.shoulderSince = if (down) System.currentTimeMillis() else 0L
@@ -1493,7 +1540,7 @@ object ExtPads {
         }
         return IDLE_MS
     }
-    /** A controller gone this long is forgotten (its place kept meanwhile); 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    /** A controller gone this long is forgotten (its place kept meanwhile); 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
     const val IDLE_MS = 30 * 60_000L
     /** 1.5-beta3 b3zb review (T16): "Until the game closes" keeps a place this long at most, so a game that looks alive for
      *  ever (a background service of its app, a /proc pass that can't be read, a stale "E fg") never keeps it for ever. Named,

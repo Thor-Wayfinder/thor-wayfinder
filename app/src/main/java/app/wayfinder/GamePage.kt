@@ -92,6 +92,11 @@ fun GamePage(myDisplayId: Int, key: String, inGame: Boolean, openedBy: String?, 
     // (GC12): and gets the focus back when it closes (B closes one level: the row, not the drawing a screen above)
     var perfAsk by remember { mutableIntStateOf(0) }
     val perfFrom = remember { arrayOfNulls<FocusRequester>(1) }
+    // 1.5-beta4 (b4l, 2026-12-04): the app settings' Stick lights row, drawn here ([GamePageRules.lightsRowShown]): Game
+    // controls' button to them says "Lights and more" and lands on it; the row opens Performance on its Stick lights choice
+    val lightsRow = remember { FocusRequester() }
+    val lightsShown = GamePageRules.lightsRowShown(Features.lights, inGame, GameProfiles.isGame(key))
+    var perfLights by remember { mutableStateOf(false) }
     // device test S15 (debug log): how it opened, which app (a hash, never its name)
     if (BuildConfig.DEBUG) LaunchedEffect(key) {
         Log.d("ThorGamePage", "in=${if (inGame) 1 else 0} app=%04x start=%s".format(appPkg.hashCode() and 0xffff, start.name.lowercase()))
@@ -118,7 +123,9 @@ fun GamePage(myDisplayId: Int, key: String, inGame: Boolean, openedBy: String?, 
                     GameControls(myDisplayId, key, onBack, inGame, onSwitchApp, onAllApps, openedBy,
                         initialFocus = start == GamePageRules.Start.CONTROLS,
                         onPopupOpen = { o -> popupOpen = o; if (o) scope.launch { scroll.animateScrollTo(0) } },
-                        toApp = { scope.launch { scroll.animateScrollTo(sectionsTop); firstApp.requestAfterLayout() } },
+                        toApp = { scope.launch { scroll.animateScrollTo(sectionsTop)
+                            if (!GamePageRules.doorLandsOnLights(lightsShown) || !lightsRow.requestAfterLayout()) firstApp.requestAfterLayout() } },
+                        toAppLights = lightsShown, perfAtLights = perfLights,
                         openPage = if (inGame) null else go, perfAsk = perfAsk,
                         // as toApp: the app settings on screen, then the row that asked (false: gone — Game controls' drawing)
                         perfBack = { scroll.animateScrollTo(sectionsTop); perfFrom[0]?.requestAfterLayout() == true },
@@ -128,7 +135,8 @@ fun GamePage(myDisplayId: Int, key: String, inGame: Boolean, openedBy: String?, 
                 // ── the app's own settings ──
                 GameAppSections(appPkg, key, inGame, go, firstApp, returnTo?.takeIf { it.startsWith(GamePageRules.ROW_PREFIX) },
                     entry = start == GamePageRules.Start.APP, scrollBy = { d -> scope.launch { scroll.animateScrollBy(d) } },
-                    openPerf = { row -> perfFrom[0] = row; scope.launch { scroll.animateScrollTo(0) }; perfAsk++ },
+                    openPerf = { row -> perfFrom[0] = row; perfLights = row === lightsRow; scope.launch { scroll.animateScrollTo(0) }; perfAsk++ },
+                    lightsRow = lightsRow,
                     // out of reach behind a popup; left / right stay in the settings (as on every Hub page: SubPage)
                     modifier = Modifier.focusProperties {
                         enter = { if (popupOpen) FocusRequester.Cancel else FocusRequester.Default }
@@ -145,7 +153,7 @@ fun GamePage(myDisplayId: Int, key: String, inGame: Boolean, openedBy: String?, 
 @Composable
 private fun GameAppSections(appPkg: String, key: String, inGame: Boolean, go: (String) -> Unit, first: FocusRequester,
                             returnTo: String?, entry: Boolean, scrollBy: (Float) -> Unit, openPerf: (FocusRequester) -> Unit,
-                            modifier: Modifier) {
+                            lightsRow: FocusRequester, modifier: Modifier) {
     val ctx = LocalContext.current
     val focus = LocalFocusManager.current
     @Suppress("UNUSED_VARIABLE") val v = AppConfigStore.version.intValue
@@ -181,7 +189,6 @@ private fun GameAppSections(appPkg: String, key: String, inGame: Boolean, go: (S
         // (not this section's app-wide ones), so no row. Review (GC12): a row that opens it gets the focus back ([openPerf]).
         // Device pass (P2-1): the rows say whether they hold the focus — a request that went elsewhere is asked again
         val perfRow = remember { FocusRequester() }
-        val lightsRow = remember { FocusRequester() }
         if (!isGamePage) GlassListRow("Performance and screen", Modifier.reportingFocusRequester(perfRow), value = perfSummary(cfg),
             end = RowEnd.CHEVRON, help = "game:perf", onClick = { openPerf(perfRow) })      // b3zb (slice 4): its sheet
         SettingCard("Opens on", when (cfg.route) {
@@ -228,7 +235,7 @@ private fun GameAppSections(appPkg: String, key: String, inGame: Boolean, go: (S
                 else if (isGamePage) "${NavCards.APP_LIGHTS.title}: all of $appShort" else NavCards.APP_LIGHTS.title
             if (inGame) GlassListRow(title, Modifier.reportingFocusRequester(lightsRow), value = lights, icon = Icons.Rounded.Lightbulb, help = NavCards.APP_LIGHTS.id,
                 id = NavCards.APP_LIGHTS.id, end = RowEnd.CHEVRON, onClick = { openPerf(lightsRow) })
-            else GlassListRow(title, value = lights, icon = Icons.Rounded.Lightbulb, id = NavCards.APP_LIGHTS.id, end = RowEnd.CHEVRON,
+            else GlassListRow(title, Modifier.reportingFocusRequester(lightsRow), value = lights, icon = Icons.Rounded.Lightbulb, id = NavCards.APP_LIGHTS.id, end = RowEnd.CHEVRON,
                 help = NavCards.APP_LIGHTS.id) {
                 go(HubPage.lightsFor(appPkg)) }
         }

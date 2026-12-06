@@ -24,6 +24,24 @@ internal object GameKeys {
     const val LISTEN_MS = 8000L
     /** How long a macro records at most ({s:GameKeys.RECORD_MS}). */
     const val RECORD_MS = 15000L
+    /** 1.5-beta4 (fix round, pass B "Home cancels" leak): after a listen that said "Home cancels" ran out by itself, a Home
+     *  pressed this soon is still that cancel (it ends nothing more and goes nowhere): the row turned back under the thumb
+     *  already on its way to Home. Later, Home is Home again. */
+    const val HOME_GRACE_MS = 3000L
+
+    /** 1.5-beta4 (O-Y-1): where the focus coming into the page from nowhere lands: the open panel's first row ([panel]), else
+     *  the drawing. The drawing can't take it while a panel is open (everything behind it is out of reach): a D-pad press with
+     *  nothing focused went nowhere. */
+    fun <T> arrival(panelOpen: Boolean, panel: T, drawing: T): T = if (panelOpen) panel else drawing
+
+    /** 1.5-beta4 (O-Y-1): the panel's slot changed (the page moved to the other screen: beside the drawing on the top, beside
+     *  the mini drawing on the bottom) with a panel open and nothing on the page focused ([pageFocused] false): its first row
+     *  takes the focus. With the focus still on the page (a header control): nothing. */
+    fun refocusPanel(panelOpen: Boolean, pageFocused: Boolean): Boolean = panelOpen && !pageFocused
+
+    /** 1.5-beta4 (fix round): Home pressed at [now] (uptime ms) is the late cancel of a listen that ran out ([guardUntil]: when its
+     *  grace ends, 0 = none): swallowed, nothing else. */
+    fun homeSwallowed(now: Long, guardUntil: Long): Boolean = guardUntil > 0L && now < guardUntil
 
     /** What is open on the page: nothing ([NONE]: the drawing, the header, the tabs, the bottom line) or one panel. */
     enum class Panel { NONE, BUTTON, DPAD, GYRO, MOTION, PART, CHANGES, SETTINGS, PERF, PRESETS, CHORDS, WHICH, OWN }
@@ -190,4 +208,11 @@ internal object GameKeys {
 
     /** The first of [ids] that has a sheet now ([has]: HelpText.has); null = none yet (Y then does nothing). */
     fun firstShipped(ids: List<String>, has: (String) -> Boolean): String? = ids.firstOrNull(has)
+}
+
+/** 1.5-beta4 (fix round, pass B "Home cancels" leak): whose capture a page's teardown may end. Pure (FixRoundB4eTest). */
+internal object CaptureRules {
+    /** A page ends the capture only when it started one ([hasOwner]) and that one still runs ([isCurrent]): another page's
+     *  capture (Game controls listening while Your combos' card goes) is left alone. */
+    fun stops(hasOwner: Boolean, isCurrent: Boolean): Boolean = hasOwner && isCurrent
 }

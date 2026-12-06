@@ -68,6 +68,8 @@ class ButtonEngine(private val host: Host) {
         fun testHolds(): Boolean = false
         /** b19 (ps-F17): [b] of controller [src] pressed / let go, a press the Test page took ([testHolds]): lit there. */
         fun testPress(b: ThorButton, down: Boolean, src: Int) {}
+        /** 1.5-beta4: the screen is on. Asleep, a plain Back stays Android's ([BackReplay.way]): nothing new while asleep. */
+        fun awake(): Boolean = true
     }
 
     companion object {
@@ -117,7 +119,7 @@ class ButtonEngine(private val host: Host) {
         private const val HOLD_MS = 1000L
         internal const val MULTI_TAP_MS = 300L
         internal const val HINT_MS = 450L
-        /** 1.5-beta3 step H0: a named constant, so the help text reads it (never typed): the combo list's "Later" (Hints & pop-ups). */
+        /** 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed): the combo list's "Later" (Hints & pop-ups). */
         internal const val LATER_MS = 850L
         /** 1.4 (GitHub #52): the list shows after a longer hold, or not at all (then [Host.showChordHint] skips it). */
         private fun hintDelay(): Long = if (AppSettings.chordHint == 1) LATER_MS else HINT_MS
@@ -132,6 +134,9 @@ class ButtonEngine(private val host: Host) {
 
     /** Configurator capture mode: receives every press (button, down) and swallows keys. */
     @Volatile var capture: ((ThorButton, Boolean) -> Unit)? = null
+    /** 1.5-beta4 (fix round): until when (uptime ms) a Home is the late cancel of a "Home cancels" listen that ran out
+     *  ([GameKeys.homeSwallowed]); 0 = none. Set by [ForegroundAppService.guardHome]. */
+    @Volatile var homeGuardUntil = 0L
 
     private val main = Handler(Looper.getMainLooper())
     /** b18g (WI-6e): Home / Back reaching [onKey] late — logged only ([LateKeyLog]). Main thread. */
@@ -187,6 +192,10 @@ class ButtonEngine(private val host: Host) {
          *  as the copy's keys show it, whatever the order they come in ([GateLifts]). b18o: and the turbo buttons its hand
          *  holds ([onTurbo]), whose pulses are no presses. */
         val lifts = GateLifts()
+        /** 1.5-beta4 (2026-12-03): its two stick clicks held turn Mouse mode on or off
+         *  ([MouseModeRules.BothClicks], [clicksDown]); [clicksRun]: the timer while both are held. */
+        val clicks = MouseModeRules.BothClicks()
+        var clicksRun: Runnable? = null
     }
     private val pads = HashMap<Int, Pad>()                 // by source (see the class header)
     private fun pad(src: Int) = pads.getOrPut(src) { Pad(src) }
@@ -337,6 +346,15 @@ class ButtonEngine(private val host: Host) {
         // A key whose press was captured: its release is swallowed too, even if the capture
         // ended in between (Home cancels "listening" on its press — its release then went Home).
         if (!down && p.capturedUps.remove(b)) { capture?.invoke(b, false); return true }
+        // 1.5-beta4 (fix round, pass B): a Home just after a "Home cancels" listen ran out is that cancel: its press and release
+        // swallowed (the release by capturedUps above), no tap, no trip home. Once
+        if (down && b == ThorButton.HOME && event.repeatCount == 0 && capture == null &&
+            GameKeys.homeSwallowed(android.os.SystemClock.uptimeMillis(), homeGuardUntil)) {
+            homeGuardUntil = 0L; p.capturedUps.add(b)
+            if (BuildConfig.DEBUG) Log.d(TAG, "Home: the late cancel of a listen that ran out, nothing else")
+            return true
+        }
+        if (down && event.repeatCount == 0) homeGuardUntil = 0L             // another press first: the user moved on
         capture?.let { cb ->
             if (BuildConfig.DEBUG) Log.d(TAG, "capture $b ${if (down) "down" else "up"}")
             if (down && event.repeatCount == 0) { p.capturedUps.add(b); cb(b, true) } else if (!down) cb(b, false)
@@ -382,6 +400,10 @@ class ButtonEngine(private val host: Host) {
             // 1) Second button of a chord whose modifier is held (on this controller) → fire (or count its taps / hold), swallow.
             // 1.5-beta3 D-10 review: not an L2 / R2 the input layer left to the game under a modifier whose combos it holds
             // back (in use as the modifier went down: [ChordHoldRules.gameKeeps]). The combo's own press comes as a "J" line
+            // 1.5-beta4 (2026-12-03): both stick clicks held = Mouse mode on / off; a press a combo of the user's takes
+            // second (under its held first button: L3 + R3 bound to something) is theirs, no stick click of the hold
+            // (review: a combo of theirs on L3 + R3 wins pressed in either order, [MouseModeRules.combosOwn])
+            clicksDown(p, b, chord = given != ChordRules.GIVEN_UNDER && (modifierOf(p, b, bindings) != null || MouseModeRules.combosOwn(b, bindings)))
             val mod = if (given == ChordRules.GIVEN_UNDER) null else modifierOf(p, b, bindings)?.takeUnless { m -> src == 0 && layerActive && ChordHoldRules.gameKeeps(PadLayerCtl.currentProfile, m, b) }
             val chord = mod != null && chordDown(p, mod, b, bindings)
             p.lifts.pressAnswered(b, swallowed = chord)       // b18o review: what its turbo's pulses get, if it is one
@@ -440,6 +462,7 @@ class ButtonEngine(private val host: Host) {
             // Home / Back let go after a give-back that came at another time than this release — a hand's press: no tap
             if (!b.isSystem) p.lifts.keyUp(b, event.eventTime, p.held.any { it.isSystem })
             else if (p.lifts.systemUp(event.eventTime)) p.chordUsed.add(b)
+            clicksUp(p, b)                                     // 1.5-beta4: a stick click let go stops the Mouse mode hold
             if (b == ThorButton.HOME && src == offHintSrc) { main.removeCallbacks(offHintRunnable); if (offHintShown) { offHintShown = false; hideList(src) } }
             if (shieldFor == b && shieldSrc == src) { shieldFor = null; host.shieldAnalog(false) }
             val mine = hintFor == b && hintSrc == src
@@ -482,6 +505,34 @@ class ButtonEngine(private val host: Host) {
      * button whichever layout is active. A connected controller's pad: its own face (dev build 15).
      */
     private fun physicalButton(event: KeyEvent): ThorButton? = printedButton(event)
+
+    /**
+     * 1.5-beta4 (2026-12-03): press [b] of controller [p] for the stick-click hold ([chord]: a
+     * combo took it, so it is no stick click of the hold). Both stick clicks held [MouseModeRules.HOLD_MS], nothing else
+     * pressed, turn Mouse mode on or off, on any controller. They are never swallowed: a quick L3 + R3 is the game's, at once;
+     * the hold only adds the toggle. It reads the keys as the game gets them, as every combo: a game whose Game controls give a
+     * stick click another job doesn't see them here (the tile, and Home + Y where Keyboard & mouse can't open, still work), and while Mouse mode is off, Game
+     * controls that send another button to a stick click make no hold at all (review: L1 -> L3 and R1 -> R3, or one button
+     * set to "L3 + R3", would turn it on mid-game: [MouseModeRules.clicksMoved]). Off on the Test page, and where a
+     * combo to Mouse mode couldn't fire (More combos off, the app's combos Off), except while it is on: always a way out.
+     */
+    private fun clicksDown(p: Pad, b: ThorButton, chord: Boolean) {
+        val others = p.held.any { it != ThorButton.L3 && it != ThorButton.R3 }
+        if (!p.clicks.down(b, others, taken = chord)) { if (!p.clicks.running) stopClicks(p); return }
+        stopClicks(p)
+        val run = Runnable {
+            p.clicksRun = null
+            if (!p.clicks.fire() || ThorButton.L3 !in p.held || ThorButton.R3 !in p.held) return@Runnable
+            if (!MouseModeRules.holdCounts(MouseMode.on, Features.moreCombos, host.combosOffApp() != null, host.testHolds(),
+                    moved = MouseModeRules.clicksMoved(ExtEngine.remapFor(p.src)))) return@Runnable
+            Log.d(TAG, "L3 + R3 held ${MouseModeRules.HOLD_MS} ms on controller ${p.src}: Mouse mode ${if (MouseMode.on) "off" else "on"}")
+            host.perform(ThorAction.MOUSE, false, null, p.src)
+        }
+        p.clicksRun = run
+        main.postDelayed(run, MouseModeRules.HOLD_MS)
+    }
+    private fun clicksUp(p: Pad, b: ThorButton) { if (p.clicks.up(b)) stopClicks(p) }
+    private fun stopClicks(p: Pad) { p.clicksRun?.let { main.removeCallbacks(it) }; p.clicksRun = null }
 
     /** 1.5-beta2 (big test t5, F4): a Home / Back release Android cancelled ([KeyEvent.isCanceled]) whose device is gone by now:
      *  a controller Wayfinder doesn't read turned off or unplugged while it was held (or AYN's pad set aside). With no device
@@ -698,6 +749,7 @@ class ButtonEngine(private val host: Host) {
         // [ChordRules.awayWait]) go with it
         owedUps.gone(src, p.swallowed + p.capturedUps)
         for (t in p.taps.values + p.chordTaps.values) { t.hold?.let { main.removeCallbacks(it) }; t.resolve?.let { main.removeCallbacks(it) } }
+        stopClicks(p)                                     // 1.5-beta4 (review): its L3 + R3 hold goes with it, never fires for it
         if (hintSrc == src && hintFor != null) { main.removeCallbacks(hintRunnable); hideList(src); hintFor = null; hintShownAt = 0L }
         if (shieldSrc == src && shieldFor != null) { shieldFor = null; host.shieldAnalog(false) }
         // dev build 14 (review): "combos are off" too — no other controller's Home release takes it down
@@ -764,35 +816,61 @@ class ButtonEngine(private val host: Host) {
      *  Thor's copy when the input layer runs ("G p 158"), a connected controller's pad (dev build 17, theme G: "E p … 158",
      *  out even while its Home is held); false = none (the caller uses Android's Back). */
     fun pressBackOnPad(src: Int = 0): Boolean {
-        if (src > 0) {
-            if (!ExtPadsCtl.canPress(src)) return false
-            replayBackUntil[ExtPadsCtl.srcOfGated(src)] = android.os.SystemClock.uptimeMillis() + 800   // its keys count as that one
-            ExtPadsCtl.press(src, 158, 1)
-            main.postDelayed({ ExtPadsCtl.press(src, 158, 0) }, 60)
-            return true
+        // 1.5-beta4 (Reddit, a streaming app's "Back as Guide"): where it goes, pure ([BackReplay.way]). The input layer off,
+        // it was Android's Back (the virtual keyboard's, like the soft Back): now the Thor's own pad's, as the hand's press
+        val seatRaw = if (src > 0) null else ExtPadsCtl.seatRawSrc()?.takeIf { ExtPadsCtl.canPress(it) }
+        val way = BackReplay.way(src, src > 0 && ExtPadsCtl.canPress(src), seatRaw != null, layerActive,
+            ThorButton.HOME in pad(0).held, InputMonitor.connected, host.awake(),
+            backHeld = pads[src]?.held?.contains(ThorButton.BACK) == true)   // review: a Back hold / combo still down
+        when (way) {
+            BackReplay.Way.OWN_PAD -> {
+                replayBackUntil[ExtPadsCtl.srcOfGated(src)] = android.os.SystemClock.uptimeMillis() + 800   // its keys count as that one
+                ExtPadsCtl.press(src, 158, 1)
+                main.postDelayed({ ExtPadsCtl.press(src, 158, 0) }, 60)
+            }
+            // dev build 17 (review G-ENG-1): docked, the controller feeding the copy — its Home is often still down (Home + Select
+            // stands in for its Back), and the copy says no virtual press under Home (wfmap.h): the Back goes into its own
+            // reader (wfhid's Back is out even under Home; the copy passes a system key through) and comes out of the copy as
+            // the Thor's — its keys count as 0, so the replay is keyed 0
+            // (dev build 18f: also the one playing as the Thor's by its switch — merged, its keys come through the copy too)
+            // 1.5-beta4: the layer off too (out of its own pad then, as its Guide tap: [pressGuideOnPad])
+            BackReplay.Way.SEAT -> {
+                val raw = seatRaw ?: return false
+                replayBackUntil[0] = android.os.SystemClock.uptimeMillis() + 800
+                Log.d(TAG, "Back on the docked controller's own reader (source $raw)")
+                ExtPadsCtl.press(raw, 158, 1)
+                main.postDelayed({ ExtPadsCtl.press(raw, 158, 0) }, 60)
+            }
+            BackReplay.Way.COPY -> {
+                replayBackUntil[0] = android.os.SystemClock.uptimeMillis() + 800
+                if (!InputMonitor.send("G p 158 1")) { replayBackUntil.remove(0); return false }   // KEY_BACK, the pad's Back
+                // held ~3 frames: games that read the pad once a frame see it
+                main.postDelayed({ InputMonitor.send("G p 158 0") }, 60)
+            }
+            // 1.5-beta4: the root helper writes KEY_BACK into AYN's pad node, as the hardware does: the app gets it from the
+            // Thor's own controller (no node, or the layer started meanwhile: the helper injects Android's Back itself). It
+            // comes back through this filter as our replay ([replayBackUntil]) and goes on untouched
+            BackReplay.Way.THOR_PAD -> {
+                replayBackUntil[0] = android.os.SystemClock.uptimeMillis() + 800
+                if (!InputMonitor.send("N 158 1")) { replayBackUntil.remove(0); return false }
+                main.postDelayed({ InputMonitor.send("N 158 0") }, 60)
+            }
+            // dev build 17 (review G-ENG-1): Home held here with the layer on — the copy would drop a virtual Back (silent under
+            // Home): Android's Back instead (the caller's), never nothing. Also asleep, no helper, a controller's pad away
+            // 1.5-beta4 review: also while this controller's Back is still held ([BackReplay.way]'s backHeld)
+            BackReplay.Way.ANDROID -> {
+                if (ThorButton.BACK in (pads[src]?.held ?: emptySet<ThorButton>())) Log.d(TAG, "Back still held: Android's Back")
+                else if (src == 0 && layerActive) Log.d(TAG, "Back under a held Home: Android's Back (the copy drops it)")
+                return false
+            }
         }
-        if (!layerActive) return false
-        // dev build 17 (review G-ENG-1): docked, the controller feeding the copy — its Home is often still down (Home + Select
-        // stands in for its Back), and the copy says no virtual press under Home (wfmap.h): the Back goes into its own
-        // reader (wfhid's Back is out even under Home; the copy passes a system key through) and comes out of the copy as
-        // the Thor's — its keys count as 0, so the replay is keyed 0
-        // (dev build 18f: also the one playing as the Thor's by its switch — merged, its keys come through the copy too)
-        ExtPadsCtl.seatRawSrc()?.takeIf { ExtPadsCtl.canPress(it) }?.let { raw ->
-            replayBackUntil[0] = android.os.SystemClock.uptimeMillis() + 800
-            Log.d(TAG, "Back on the docked controller's own reader (source $raw)")
-            ExtPadsCtl.press(raw, 158, 1)
-            main.postDelayed({ ExtPadsCtl.press(raw, 158, 0) }, 60)
-            return true
-        }
-        // dev build 17 (review G-ENG-1): Home held here — the copy would drop a virtual Back (silent under Home): Android's
-        // Back instead (the caller's), never nothing
-        if (ThorButton.HOME in pad(0).held) { Log.d(TAG, "Back under a held Home: Android's Back (the copy drops it)"); return false }
-        replayBackUntil[0] = android.os.SystemClock.uptimeMillis() + 800
-        InputMonitor.send("G p 158 1")   // KEY_BACK, the pad's Back
-        // held ~3 frames: games that read the pad once a frame see it
-        main.postDelayed({ InputMonitor.send("G p 158 0") }, 60)
         return true
     }
+
+    /** 1.5-beta4 review: the root helper could not write the Thor's Back into AYN's pad ("N -": no node yet, the layer
+     *  starting, a failed write) and gave Android's Back instead. That one never comes back through the filter as the Thor's,
+     *  so the replay's window ends now: the next real Back is a new press (taps, hold), not waved through as ours. Any thread. */
+    fun replayWentSoft() = main.post { if (BuildConfig.DEBUG) Log.d(TAG, "Back went as Android's: no replay to wait for"); replayBackUntil.remove(0) }
 
     /** 1.5-beta2 (Q1, GitHub D#127): the controllers (as their presses count) whose Guide tap waits for their Home / Back to
      *  be let go ([pressGuideOnPad]). Main thread. */
@@ -932,8 +1010,11 @@ class ButtonEngine(private val host: Host) {
     }
 
     // ── Home / Back press types ───────────────────────────────────────
+    /** 1.5-beta4 (Reddit, a streaming app's "Back as Guide"): Back is held only when something reads it ([BackReplay.holdsBack]):
+     *  a lone "Tap → Back" lets the hand's own Back through untouched. */
     private fun owns(b: ThorButton, bindings: List<Binding>) =
-        bindings.any { (it.trigger.button == b && !it.trigger.isChord) || it.trigger.modifier == b }
+        if (b == ThorButton.BACK) BackReplay.holdsBack(bindings)
+        else bindings.any { (it.trigger.button == b && !it.trigger.isChord) || it.trigger.modifier == b }
 
     private fun systemDown(p: Pad, b: ThorButton, bindings: List<Binding>) {
         val t = p.taps.getValue(b)

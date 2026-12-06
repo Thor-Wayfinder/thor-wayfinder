@@ -1,8 +1,13 @@
 Wayfinder Keyboard typing data (assets/ime)
 ===========================================
 
-Made by tools/ime_data/ime_data.py from files downloaded by hand (the script never downloads).
-The licences and notices are in assets/THIRD_PARTY_NOTICES.txt.
+Made by tools/ime_data/ime_data.py (ja, zh) and tools/wordlists/build_wordlists.py (wl) from files
+downloaded by hand (each script never downloads). The licences and notices are in
+assets/THIRD_PARTY_NOTICES.txt; the word lists' own notice is assets/ime/WORDLISTS_NOTICE.txt.
+
+The data files in assets/ime are not covered by Wayfinder's licence (PolyForm Strict 1.0.0): each keeps
+its own licence, given below and in the notices, and you may copy, change and share them under it,
+including the copies inside the app.
 
 ## ja
 
@@ -37,6 +42,89 @@ Input checksums (sha256, file names as given to the script):
   50a31bb5fc1646721b00be371a5695dffab1292bda143e1e59cc70cbbdd8643f  d08.txt
   4e5fcd4cbfbf11395166a37b506f547fc54d20edc0884f5184ecd3fc705f0d9a  d09.txt
   bfa6a4be1319a144f770ba281dfc04091a05320e334357f949b293dc5f9c3d0c  sk.tsv
+
+## wl
+
+wl_en.txt.gz: 48,147 words (213 offensive, 63 slurs removed); 389,861 bytes of text, 190,420 gzip'd
+wl_fr.txt.gz: 48,920 words (130 offensive, 35 slurs removed); 432,299 bytes of text, 198,240 gzip'd
+wl_es.txt.gz: 48,648 words (94 offensive, 13 slurs removed); 428,274 bytes of text, 195,296 gzip'd
+wl_pt_br.txt.gz: 49,520 words (98 offensive, 24 slurs removed); 427,205 bytes of text, 198,254 gzip'd
+wl_de.txt.gz: 49,369 words (140 offensive, 35 slurs removed); 462,963 bytes of text, 211,418 gzip'd
+wl_it.txt.gz: 49,325 words (188 offensive, 20 slurs removed); 435,450 bytes of text, 195,552 gzip'd
+wl_sv.txt.gz: 49,235 words (139 offensive, 40 slurs removed); 434,245 bytes of text, 204,719 gzip'd
+wl_fi.txt.gz: 49,728 words (140 offensive, 17 slurs removed); 478,494 bytes of text, 207,168 gzip'd
+wl_no.txt.gz: 49,312 words (120 offensive, 53 slurs removed); 427,920 bytes of text, 202,175 gzip'd
+wl_da.txt.gz: 49,377 words (109 offensive, 37 slurs removed); 434,465 bytes of text, 204,272 gzip'd
+wl_pl.txt.gz: 49,262 words (147 offensive, 27 slurs removed); 453,776 bytes of text, 203,807 gzip'd
+wl_tr.txt.gz: 49,129 words (76 offensive, 9 slurs removed); 485,843 bytes of text, 202,874 gzip'd
+wl_ru.txt.gz: 48,586 words (123 offensive, 16 slurs removed); 777,907 bytes of text, 234,526 gzip'd
+wl_el.txt.gz: 44,297 words (106 offensive, 20 slurs removed); 746,066 bytes of text, 228,755 gzip'd
+All 14 files: 6,814,768 bytes of text, 2,877,476 gzip'd (the APK stores them unpacked and deflated, about as small).
+
+Source: FrequencyWords by Hermit Dave (https://github.com/hermitdave/FrequencyWords),
+commit 525f9b560de45753a5ea01069454e72e9aa541c6, files content/2018/<lang>/<lang>_50k.txt
+(the "no" list for the Norsk layout; Svenska / Suomi glides with sv and fi), downloaded by hand on 2026-12-04.
+Content licence: CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), as the FrequencyWords README states. The counts come from the
+OpenSubtitles2018 corpus of OPUS (http://www.opensubtitles.org/; P. Lison and J. Tiedemann, 2016, "OpenSubtitles2016:
+Extracting Large Parallel Corpora from Movie and TV Subtitles", LREC 2016). These adapted files are licensed under
+CC BY-SA 4.0 (see WORDLISTS_NOTICE.txt). Not made: uk (about 43 % of that list is Russian), ar and he (no swipe).
+
+Flags: LDNOOBW (https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words),
+commit 5faf2ba42d7b1c0977169ec3611df25a3c08eb13, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/):
+its one-word entries of the language (fr with fr-CA-u-sd-caqc, pt for pt_br) and, for every other list, of
+English (English swearing is common in every language's subtitles) mark a word "o", except a few with an
+ordinary everyday sense in that language; plus Wayfinder's own short lists (el, and stems for ru and pl),
+in tools/wordlists/tiers.b64.json.
+Slurs: removed from every list, not flagged: each language's own slurs and stems, and those of every other
+language (English slurs are common in every language's subtitles), except words that are ordinary in that
+language (Spanish negro = black). Wayfinder's slur list, started from LDNOOBW and completed by hand, is kept
+outside the repository so the source tree does not carry it.
+
+Filters: lower case (Turkish with its own rule: I to ı, İ to i, so İyi and iyi merge), NFC, the apostrophes ` ʼ ’ as ';
+dropped: words with a digit, starting with ' or -, ending with -, stutters (w-what), markup (apos, quot, amp, nbsp, gt,
+lt), mojibake, one-letter pieces (only the one-letter words of the language are kept), and every word with a letter
+outside the language's alphabet or one its layout cannot type (keys, long-press options; for fr both fr_CA and fr_FR):
+so the Latin words of the el and ru lists go. Apostrophes are kept only in French and Italian elisions (j', l', c'est,
+l'ho) and aujourd'hui, and in the English contractions built here. Duplicates are merged (counts added).
+Joined (the tokenizer had split them): English contractions made from their pieces (don + 't: don't; the suffix's
+count shared among its words in proportion to their counts; didn, isn and the like dropped, don kept last), o'clock,
+ma'am and y'all, and spellings without the apostrophe (dont, im) merged into them; French and Italian elisions joined
+to a fixed list of next words (j'ai, c'est, qu'il, l'ho, c'è), each elision's count shared the same way; Italian
+piu', perche' and the like merged into più, perché. A spelling without accents at least 5 times rarer than an accented
+one, 4 letters or more, is merged into it (eleve into élève; si and sí both stay). Names are kept.
+Line order = rank (count, then the source line); the counts are not shipped.
+Changes: lower-cased, filtered, merged and joined as above, slurs removed, re-ranked, offensive words flagged,
+shipped as a ranked list without the counts.
+
+Input checksums (sha256, file names as given to the script):
+  5351ff405b1126ef555791dd4d9798a48e3e9a501a9fc481a9da957752cfb458  en_50k.txt
+  f81f7c570b6433764da99aa30f4dfb08d81c5926301377b709af23a13b1f9596  fr_50k.txt
+  dcff3ad4316192f4dc4ff7d26e637c6ff314ef1ca0f3f720c5649018a71056c0  es_50k.txt
+  a61d6f2ede97c5daad5fb3907b72a228f0aff12668be6d24da590d20804fa611  pt_br_50k.txt
+  d9e50546fd7e8b6fe6542a2b33c51d1331092b2a3916ec09f80d97856068705b  de_50k.txt
+  bb96cdcb56d28342c1e909db6b2525448b7767136b7e86a2ccc649a1be66fc19  it_50k.txt
+  566d0614a54f3c243bca4097c9bb824d46275abff31582157e73c166b7089500  sv_50k.txt
+  8bc1d43dd54ea0c4432b1f6ae497759a332e984224819cf8a4f2337681c803b4  fi_50k.txt
+  d5808d8ec04603b765c09c06a03f0273ccf36bb35a3902287e56b7e7d872ca92  no_50k.txt
+  6a83e4deb5e38d873b1ccfb4be4fb25903878c07c8522af708027ac8b540c6b1  da_50k.txt
+  50bf8d30d1ed4f5cedceb3e40e74d793ec6bec0f16d9f3dd0a2c9e313402e10f  pl_50k.txt
+  480192844e7fdfe9591bbf0b9cfbb96ed5751cfbba7024fd45d8cb7508e07d5c  tr_50k.txt
+  6095f507cc167488ec66ada5a85ac50433503a08ad24a07c6eabdf54352c4e7f  ru_50k.txt
+  7ec8f6de52c38f36a04add5d1613b116aed576e10c5e3b40d0001e8572de978c  el_50k.txt
+  ddb46ab67e955d1a5f49c89c18497d23c3d8d6d2522f3740a5d7583f90e434c6  lst_da
+  ebe44d7772897390e27f7bec412fdcdf0efc294e4db157f8487c4cd8d4fabd55  lst_de
+  af851ecef1d5f212caba17339b12ac39cc2fef7d78c74876f67237644fcee8bd  lst_en
+  073334261cc2e7c08339faefd2f19f9623e8240a0ac18fe2a26c368b897496ce  lst_es
+  3e0b35b2533ba22fb526d882bea250ddfad907ee7548aacbe15db17e21034c62  lst_fi
+  79763a705e08256b393952852bb63aa903f4485e0ef02f70735f5e50efff213c  lst_fr
+  4a0ef5d55921c91df26676b214d3ac648deef11cfbc4587159ee9aab4085b09a  lst_fr-CA-u-sd-caqc
+  d413f41018d58aa79d2c4809d0161f29ffd5652c4dc34c5b7b9ade680ee5599a  lst_it
+  e55b46bcec1ea288256924523a997d8d99e124c9aa3e61cbbbfaeca294f745b4  lst_no
+  98cf824e3692255645c5a72d5913f26fd4f20930f725683b4c96bb312ca5d9b3  lst_pl
+  05ef524b0bb7f83f87257f6ec4dabf70e16b8bb6930f769fb93deaf608ff196d  lst_pt
+  2598adabd2b761733d72a68d8ee4fcc1d2c38f2f85b6ff489985c6ce1d93bf75  lst_ru
+  77f3f99a89bd3b2bde6a654741bacfcb3acca3f5c804af4d8d3fea11e09ea562  lst_sv
+  6c7ae03baee0f3fdc22eed169030567669005dad9a1923e0b571c4bd4f2f2ab5  lst_tr
 
 ## zh
 

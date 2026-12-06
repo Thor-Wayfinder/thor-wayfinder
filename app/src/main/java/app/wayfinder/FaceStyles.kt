@@ -105,6 +105,21 @@ object Vocab {
     /** 1.5-beta2 (GitHub #134): the colour slot of position [b] on [look] — the letter it shows ([shown]), so a colour goes with
      *  its letter or mark wherever the names put it; null = not a face button, or a Joy-Con held sideways (no letters). */
     fun faceSlot(b: ThorButton, look: PadLook): Int? = if (look.sideways || b !in FACE_ORDER) null else letterSlot(shown(b, look))
+    /** 1.5-beta4 (item 15, H15): Button colours' groups for every other button, by POSITION (whatever a controller calls
+     *  it): 0 shoulders, 1 sticks, 2 D-pad, 3 middle. One set for every controller. */
+    const val GROUP_SHOULDERS = 0
+    const val GROUP_STICKS = 1
+    const val GROUP_DPAD = 2
+    const val GROUP_MIDDLE = 3
+    val GROUP_ORDER = listOf(GROUP_SHOULDERS, GROUP_STICKS, GROUP_DPAD, GROUP_MIDDLE)
+    /** 1.5-beta4 (item 15): the group of position [b] (L1 = LB = ZL: shoulders; Options = Start: middle); null = a face button. */
+    fun groupSlot(b: ThorButton): Int? = when {
+        b in FACE_ORDER -> null
+        b == ThorButton.L1 || b == ThorButton.R1 || b == ThorButton.L2 || b == ThorButton.R2 -> GROUP_SHOULDERS
+        b == ThorButton.L3 || b == ThorButton.R3 || b.isFlick -> GROUP_STICKS
+        b.isDpad -> GROUP_DPAD
+        else -> GROUP_MIDDLE                       // Select, Start, Home, Back, AYN
+    }
     /** The position that does menu job [job] (A confirm · B back · X · Y) on [look]. */
     fun menuPos(job: ThorButton, look: PadLook) = if (look.xbox) faceSwap(job) else job
 
@@ -184,6 +199,19 @@ object Vocab {
         (page == 0xFF01 && usage == 13) || (page == 0xFF00 && usage == 0x15) || (page == 0x0C && usage == 0x223) ||
             (kind == ControllerKind.XBOX && page == 9 && usage == 13)
 
+    /** fix round b4i: the name Home goes by when [kind]'s mapping put it on field [page] / [usage]: that
+     *  button's own name ("touchpad click", "Mute", "Share", "button 5") when it has one; null otherwise, and on its own
+     *  Home field. [ownHomeElsewhere]: the controller has a Home field we know ([homeField]) and it is not this one. A
+     *  button known only by its number ("button 11", [spareName]'s plain Buttons page) names Home only then (Home really
+     *  moved there: the Home, Back and AYN row's trade, the wizard); else it is the controller's own Home on a field we
+     *  don't know, and Home keeps the controller's name, as the combos page draws it ("PS", "Xbox button"), else "Home"
+     *  ([name]). The deck's header said "button 11 + X closes" for a virtual Xbox pad whose combos page said "Xbox". */
+    fun movedHomeName(page: Int, usage: Int, kind: ControllerKind, ownHomeElsewhere: Boolean): String? = when {
+        homeField(page, usage, kind) -> null
+        page == 9 && !ownHomeElsewhere -> null
+        else -> spareName(page, usage, kind)
+    }
+
     /** D8: "Button names on screen" (0 Automatic · 1 as printed · 2 Xbox · 3 PlayStation) → (PlayStation style, as printed). */
     fun migrateNames(old: Int): Pair<Boolean, Boolean> = (old == 3) to (old == 1)
     /** The Thor's face style: AYN's positions ([aynXbox]), PlayStation's names on them when chosen ([ps]). */
@@ -206,6 +234,7 @@ fun RemapTarget.label(look: PadLook): String = when (this) {
 fun RemapTarget.short(look: PadLook): String = when (this) {
     is RemapTarget.Button -> Vocab.spoken(b, look)
     RemapTarget.None -> "Nothing"
+    RemapTarget.Guide -> "Guide"                                                        // 1.5-beta4 (H12 a)
     is RemapTarget.Key -> "Key " + label()
     is RemapTarget.Keys -> "Keys " + label()
     is RemapTarget.Buttons -> label(look)
@@ -239,6 +268,22 @@ object FaceRules {
     /** Its reader's own layout (wfhid "x n|x"). Docked it plays as the Thor's controller: the Thor's. */
     fun reader(choice: FaceChoice, kind: ControllerKind, thor: Char, asThor: Boolean): Char =
         if (asThor) thor else style(choice, kind)?.wire ?: thor
+    /** 1.5-beta4 (item 6, H8 (i) a): docked, a controller keeps a face of its OWN choosing (Nintendo, Xbox or
+     *  PlayStation) while it plays as the Thor's: his DualSense set to PlayStation confirmed with ○ on the TV. Automatic and
+     *  Like the Thor stay the Thor's (null: emulators mapped that way stay right). Undocked by its switch (the seat, merged
+     *  with the Thor's own buttons) never: one copy, one face (H8 (ii) a, its card greys the choice). */
+    fun ownWhenDocked(choice: FaceChoice): FaceStyle? = choice.style
+    /** 1.5-beta4 (item 6): its reader plays the Thor's face ([reader]'s asThor). Feeding the copy, always: the copy's
+     *  profile carries a docked face of its own instead ([dockedCopy]), so the copy's engine reads the fed codes as AYN's
+     *  pad's and game remaps and position combos keep their places (critique R12). The dock's rename way (no copy): unless
+     *  it has a face of its own ([ownWhenDocked]); the app reads it so ([ButtonNames.xboxOut]). */
+    fun readsAsThor(choice: FaceChoice, feeding: Boolean, renamed: Boolean): Boolean =
+        feeding || (renamed && ownWhenDocked(choice) == null)
+    /** 1.5-beta4 (item 6): the Thor's copy's profile while a controller is docked with a face of its own ([own]): that face
+     *  in place of the game's "L=" (the game's per-game Thor face never flips it), also where the copy is otherwise raw
+     *  (Wayfinder's own windows: ✕ confirms in the Hub too). [own] null: [spec] as it is. */
+    fun dockedCopy(spec: String, own: FaceStyle?): String =
+        if (own == null) spec else listOf("L=${own.wire}", withoutLayout(spec)).filter { it.isNotEmpty() }.joinToString(" ")
     /** The Thor's per-game face (the game's "L=") reaches it only when it is like the Thor's. Review W4: a Nintendo
      *  controller on Automatic too — its base face is Nintendo's (critique R13), but a game's own face buttons (e.g. a
      *  Minecraft Xbox) still reach it, as they did before build 15. */

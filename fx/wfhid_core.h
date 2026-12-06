@@ -79,6 +79,12 @@ typedef struct {
     int app_last[2][2]; long app_at[2];   /* a stick given to Wayfinder: last position sent ("T"), when */
     /* stick calibration: centre (the first reading, or after "c") + the farthest seen each way */
     int32_t cen[HX_MAXF], lo[HX_MAXF], hi[HX_MAXF]; unsigned char have_cen[HX_MAXF]; int recentre;
+    /* 1.5-beta4 (GitHub #155): a stick centre that heals itself ([hx_heal]). heal_arm: the axis's centre is not trusted
+       yet — 1: resting there proves it (the middle, "c", or the axis has moved since), 2: it is a reading (a first
+       report, a heal) that resting there cannot prove (a placeholder lasts as long as it likes) until the axis has moved
+       ([hx_still]); cen_mid: that centre is the middle (the scale may hold a placeholder's extremes); st_v / st_at: the
+       raw value the axis holds (within [hx_tol]) and since when */
+    unsigned char heal_arm[HX_MAXF], st_have[HX_MAXF], cen_mid[HX_MAXF]; int32_t st_v[HX_MAXF]; long st_at[HX_MAXF];
     /* learn mode (the setup wizard): every change, the pad drives nothing; [learn_at] the last change heard (it ends by
        itself a minute after) */
     int learn; int32_t learn_val[HX_MAXF], learn_prev[HX_MAXF]; unsigned char learn_away[HX_MAXF], learn_have[HX_MAXF];
@@ -493,28 +499,57 @@ static int32_t hx_span(const hx_field *f) {
     return s > 0 ? s : (1 << (f->bits < 31 ? f->bits : 30)) - 1;
 }
 
+/** 1.5-beta4 (#155): the middle of a field's range: its declared range, or (none declared: lmax <= lmin) its bits' —
+ *  0 when it is signed, 2^(bits-1) when not. */
+static int32_t hx_mid(const hx_field *f) {
+    if (f->lmax > f->lmin) return f->lmin + (f->lmax - f->lmin) / 2;
+    if (f->sgn) return 0;
+    return f->bits < 31 ? (int32_t)1 << (f->bits - 1) : (int32_t)1 << 30;
+}
+/** Where a stick at rest can be: within an eighth of its range of the middle (the edges, where a hand can hold it,
+ *  are not). */
+static int hx_inner(const hx_field *f, int32_t v) {
+    int64_t d = (int64_t)v - hx_mid(f); if (d < 0) d = -d;
+    return d * 8 <= hx_span(f);
+}
+/** How much a still stick's raw value may wander (a 128th of its range, at least 2). */
+static int32_t hx_tol(const hx_field *f) { int32_t t = hx_span(f) / 128; return t < 2 ? 2 : t; }
+
+/** A stick axis's starting half-range (its scale when a centre is taken). */
+static int32_t hx_init_span(int fi) {
+    const hx_field *f = &HX.F[fi];
+    return HX.S[f->src].nintendo ? 1100 : hx_span(f) / 2;   /* Nintendo: ±1300 of 4096 */
+}
+/** A stick axis's centre is [c] (its first reading, the middle, "c", or [hx_heal]): its scale starts again from there,
+ *  and it may heal until it is trusted ([arm]: 0 trusted, 1 / 2 as HX.heal_arm). */
+static void hx_take_centre(int fi, int32_t c, int arm) {
+    HX.cen[fi] = c; HX.have_cen[fi] = 1; HX.heal_arm[fi] = (unsigned char)arm; HX.cen_mid[fi] = 0;
+    int32_t init = hx_init_span(fi);
+    HX.lo[fi] = c - init; HX.hi[fi] = c + init;
+}
+/** [v] on a stick axis's own scale (its centre 0, the farthest seen ±1), before the dead zone. */
+static double hx_pos(int fi, int32_t v) {
+    double up = HX.hi[fi] - HX.cen[fi], dn = HX.cen[fi] - HX.lo[fi];
+    return v >= HX.cen[fi] ? (v - HX.cen[fi]) / (up > 0 ? up : 1) : -(HX.cen[fi] - v) / (dn > 0 ? dn : 1);
+}
+
 /** A stick axis → -32767..32767: centred on its first reading (or after "c"), scaled by the farthest seen each way. */
 static int hx_stick(int fi, int32_t v, int inv) {
     if (!HX.have_cen[fi] || HX.recentre) {
-        /* the centre: a Joy-Con / Pro reports from the moment it connects (its first reading is its rest, which differs
-           per unit); a HID pad may only report changes — its first report can be a pushed stick — so its centre is the
-           middle of its declared range, refined by the first reading only when that is close to the middle. "c" (re-centre)
-           always takes the reading. */
+        /* the centre: a pad's first reading is usually its rest (which differs per unit), but it may be something else —
+           a HID pad that only reports changes can start with a pushed stick, a 2.4 GHz receiver can report before its
+           controller is linked (GitHub #155) — so the centre is the middle of the range, refined by the first reading
+           only when that is close to the middle ([hx_inner]); Nintendo-layout pads too (1.5-beta4). A reading that is
+           close but still off the rest heals ([hx_heal]). "c" (re-centre) always takes the reading. */
         const hx_field *f = &HX.F[fi];
-        int32_t c = v;
-        if (!HX.S[f->src].nintendo && !HX.recentre && f->lmax > f->lmin) {
-            int32_t mid = f->lmin + (f->lmax - f->lmin) / 2, d = v - mid;
-            if (d < 0) d = -d;
-            if (d * 8 > hx_span(f)) c = mid;
-        }
-        HX.cen[fi] = c; HX.have_cen[fi] = 1;
-        int32_t init = HX.S[f->src].nintendo ? 1100 : hx_span(f) / 2;   /* Nintendo: ±1300 of 4096 */
-        HX.lo[fi] = c - init; HX.hi[fi] = c + init;
+        int mid = !HX.recentre && !hx_inner(f, v);
+        /* the first reading proves nothing by resting there (a receiver's placeholder can last): armed until it moves */
+        hx_take_centre(fi, mid ? hx_mid(f) : v, mid || HX.recentre ? 1 : 2);
+        HX.cen_mid[fi] = (unsigned char)mid;
     }
     if (v < HX.lo[fi]) HX.lo[fi] = v;
     if (v > HX.hi[fi]) HX.hi[fi] = v;
-    double up = HX.hi[fi] - HX.cen[fi], dn = HX.cen[fi] - HX.lo[fi];
-    double x = v >= HX.cen[fi] ? (v - HX.cen[fi]) / (up > 0 ? up : 1) : -(HX.cen[fi] - v) / (dn > 0 ? dn : 1);
+    double x = hx_pos(fi, v);
     if (x > -0.06 && x < 0.06) x = 0;
     if (x > 1) x = 1;
     if (x < -1) x = -1;
@@ -1189,6 +1224,106 @@ static void hx_mute_check(void) {
     if (HX.hb_since > 0 && HX.now_ms - HX.hb_since >= HX_MUTE_MS) { HX.hb_since = -1; hx_mute(1); }
 }
 
+/* ---- 1.5-beta4 (GitHub #155): a stick centre that heals itself -------------------------------------------------
+   A centre taken from a reading that wasn't the rest (a 2.4 GHz receiver's first report before its controller is
+   linked, a first report a little off) pinned the stick until "Re-centre its sticks" or the next connect. Now, while an
+   axis hasn't rested at its centre since that centre was taken (armed), a stick whose axes both hold still (within
+   [hx_tol]) for HX_HEAL_MS, at a place a stick at rest can be ([hx_inner]: not at an edge, where a hand can hold it), takes
+   that place as its centre, as "c" does — its armed axes only. Resting at the centre for HX_REST_MS trusts it (disarmed
+   until the next connect or "c"; the place it rests is its centre). A moving stick never holds still, so it never heals.
+   Review (#155): resting at a centre that is itself a reading — a first report, a heal — proves nothing (a receiver
+   can repeat its placeholder for seconds, or send it once and go silent), so such a centre is trusted only once the
+   stick has moved since (heal_arm 2 → 1, [hx_still]) and come back to rest there; until then it can still heal. And
+   "at the centre" is judged on the starting scale (±[hx_init_span]), not on one a placeholder stretched. */
+#define HX_HEAL_MS 1500
+#define HX_REST_MS 200
+
+/** The stick axes of side [side] (0 left, 1 right) that have a value, a centre and a still-tracker; how many. */
+static int hx_heal_axes(int side, int fi[2]) {
+    static const int ts[2][2] = { { T_LX, T_LY }, { T_RX, T_RY } };
+    int n = 0;
+    for (int k = 0; k < 2; k++) {
+        int f = HX.map_f[ts[side][k]];
+        if (f >= 0 && f < HX.nf && HX.F[f].kind == K_AXIS && HX.have[f] && HX.have_cen[f] && HX.st_have[f]
+            && (n == 0 || fi[0] != f)) fi[n++] = f;
+    }
+    return n;
+}
+/** What is due for stick [side]: 0 nothing, 1 trust (it rests at its centre, and that proves it), 2 heal (still, off
+ *  its centre, at a rest-like place) — [at] when (ms). Nothing while learning, quiet, or with a "c" waiting for its
+ *  report; nothing while it rests at a centre that resting cannot prove (heal_arm 2 on all its armed axes). */
+static int hx_heal_state(int side, long *at) {
+    if (HX.learn || HX.quiet || HX.recentre) return 0;
+    int fi[2], n = hx_heal_axes(side, fi), armed = 0, proof = 0, near = 1, inner = 1; long since = 0;
+    for (int k = 0; k < n; k++) {
+        int f = fi[k];
+        if (k == 0 || HX.st_at[f] > since) since = HX.st_at[f];
+        if (!hx_inner(&HX.F[f], HX.val[f])) inner = 0;
+        if (HX.heal_arm[f]) {
+            armed = 1; if (HX.heal_arm[f] == 1) proof = 1;
+            /* at its centre: within the dead zone (6 %) of the starting scale — a placeholder's stretch doesn't count */
+            int64_t d = (int64_t)HX.val[f] - HX.cen[f]; if (d < 0) d = -d;
+            if (d * 100 >= (int64_t)hx_init_span(f) * 6) near = 0;
+        }
+    }
+    if (!armed) return 0;
+    if (near) { if (!proof) return 0; *at = since + HX_REST_MS; return 1; }
+    if (inner) { *at = since + HX_HEAL_MS; return 2; }
+    return 0;
+}
+/** Does what is due (HX.now_ms); 1 if a stick's centre or scale was taken again (its value is to be sent again). */
+static int hx_heal(void) {
+    int healed = 0;
+    for (int side = 0; side < 2; side++) {
+        long at; int st = hx_heal_state(side, &at);
+        if (!st || HX.now_ms < at) continue;
+        int fi[2], n = hx_heal_axes(side, fi);
+        /* healed: the place it holds is its centre — a reading again, trusted once the stick has moved and come back.
+           Resting at its centre: trusted, and the place it rests is the centre (within the dead zone of the old one); a
+           centre that was the middle starts its scale again there too (the farthest seen before it rested, a receiver's
+           report before its pad was linked, is forgotten; a real push is learnt again at once), any other keeps the
+           scale its pushes taught it */
+        for (int k = 0; k < n; k++) {
+            int f = fi[k];
+            if (!HX.heal_arm[f]) continue;
+            if (st == 2) hx_take_centre(f, HX.val[f], 2);
+            else if (HX.cen_mid[f]) hx_take_centre(f, HX.val[f], 0);
+            else {
+                HX.cen[f] = HX.val[f]; HX.heal_arm[f] = 0;
+                if (HX.lo[f] > HX.cen[f]) HX.lo[f] = HX.cen[f];
+                if (HX.hi[f] < HX.cen[f]) HX.hi[f] = HX.cen[f];
+            }
+            healed = 1;
+        }
+    }
+    return healed;
+}
+/** A stick axis's new raw value: still (within [hx_tol] of the value it holds) or moved (holds this one from now; a
+ *  centre that is a reading can now be proven by resting there, review #155). */
+static void hx_still(int fi) {
+    int64_t d = (int64_t)HX.val[fi] - HX.st_v[fi]; if (d < 0) d = -d;
+    if (!HX.st_have[fi] || d > hx_tol(&HX.F[fi])) {
+        if (HX.st_have[fi] && HX.heal_arm[fi] == 2) HX.heal_arm[fi] = 1;
+        HX.st_v[fi] = HX.val[fi]; HX.st_at[fi] = HX.now_ms; HX.st_have[fi] = 1;
+    }
+}
+
+/** The pad's sticks and analog triggers from the fields (after a report, or a centre healed between reports). */
+static void hx_axes(void) {
+    static const int at[6] = { T_LX, T_LY, T_RX, T_RY, T_LT, T_RT };
+    static const int aa[6] = { WF_LX, WF_LY, WF_RX, WF_RY, WF_BRAKE, WF_GAS };
+    for (int k = 0; k < 6; k++) {
+        int t = at[k], fi = HX.map_f[t], v = 0;
+        if (fi >= 0 && fi < HX.nf && HX.have[fi]) {
+            if (t == T_LT || t == T_RT) v = hx_trig(fi, HX.val[fi]);
+            else if (HX.F[fi].kind == K_AXIS) v = hx_stick(fi, HX.val[fi], HX.map_inv[t]);
+        } else if (t == T_LT && HX.src_key[T_L2]) v = 32767;   /* a digital-only trigger (ZL / ZR): a full pull */
+        else if (t == T_RT && HX.src_key[T_R2]) v = 32767;
+        if (v != HX.src_abs[aa[k]]) { int old = HX.src_abs[aa[k]]; HX.src_abs[aa[k]] = v; hx_src_abs(aa[k], old, v); }
+    }
+    HX.recentre = 0;
+}
+
 static void hx_home(int wf);
 /** A report from controller [src] ([r] as read: with its report id first when the controller uses ids). */
 static void hx_report(int src, const uint8_t *r, int len) {
@@ -1199,6 +1334,7 @@ static void hx_report(int src, const uint8_t *r, int len) {
     for (int i = HX.S[src].fstart; i < HX.S[src].fend; i++) {
         if (HX.F[i].rid != rid || (HX.F[i].bit + HX.F[i].bits + 7) / 8 > len) continue;
         HX.val[i] = hx_get(r, len, &HX.F[i]); HX.have[i] = 1; any = 1;
+        if (HX.F[i].kind == K_AXIS) hx_still(i);   /* 1.5-beta4 (#155): held still since when ([hx_heal]) */
     }
     if (!any) return;
     /* the last report with fields (a Nintendo reply, an empty one don't count; a cut read is forgotten) */
@@ -1264,18 +1400,8 @@ static void hx_report(int src, const uint8_t *r, int len) {
         int v = cur[t];
         if (v != HX.src_key[t]) { HX.src_key[t] = v; hx_src_key(hx_printed(t), v); }
     }
-    static const int at[6] = { T_LX, T_LY, T_RX, T_RY, T_LT, T_RT };
-    static const int aa[6] = { WF_LX, WF_LY, WF_RX, WF_RY, WF_BRAKE, WF_GAS };
-    for (int k = 0; k < 6; k++) {
-        int t = at[k], fi = HX.map_f[t], v = 0;
-        if (fi >= 0 && fi < HX.nf && HX.have[fi]) {
-            if (t == T_LT || t == T_RT) v = hx_trig(fi, HX.val[fi]);
-            else if (HX.F[fi].kind == K_AXIS) v = hx_stick(fi, HX.val[fi], HX.map_inv[t]);
-        } else if (t == T_LT && HX.src_key[T_L2]) v = 32767;   /* a digital-only trigger (ZL / ZR): a full pull */
-        else if (t == T_RT && HX.src_key[T_R2]) v = 32767;
-        if (v != HX.src_abs[aa[k]]) { int old = HX.src_abs[aa[k]]; HX.src_abs[aa[k]] = v; hx_src_abs(aa[k], old, v); }
-    }
-    HX.recentre = 0;
+    hx_heal();                                     /* 1.5-beta4 (#155): a stuck centre heals, sent with this report */
+    hx_axes();
     int du = HX.map_f[T_DU] >= 0 && HX.have[HX.map_f[T_DU]] && hx_pressed(HX.map_f[T_DU], HX.val[HX.map_f[T_DU]], T_DU);
     int dd = HX.map_f[T_DD] >= 0 && HX.have[HX.map_f[T_DD]] && hx_pressed(HX.map_f[T_DD], HX.val[HX.map_f[T_DD]], T_DD);
     int dl = HX.map_f[T_DL] >= 0 && HX.have[HX.map_f[T_DL]] && hx_pressed(HX.map_f[T_DL], HX.val[HX.map_f[T_DL]], T_DL);
@@ -1320,6 +1446,12 @@ static int hx_wait(void) {
     /* dev build 18f: the touchpad — a tap's click to let go, pixels / notches held back by the rate limit (a pad that
        reports only on change, the test tool's among them, would otherwise keep them for ever) */
     { int t = hx_tp_wait(); if (t >= 0 && (w < 0 || t < w)) w = t; }
+    /* 1.5-beta4 (#155): a stick's centre to heal or to trust (a pad reporting only on change sends nothing meanwhile) */
+    for (int side = 0; side < 2; side++) {
+        long at; if (!hx_heal_state(side, &at)) continue;
+        long hl = at - HX.now_ms; int h = hl < 0 ? 0 : hl > HX_HEAL_MS ? HX_HEAL_MS : (int)hl;
+        if (w < 0 || h < w) w = h;
+    }
     return w;
 }
 static void hx_tick(void) {
@@ -1334,6 +1466,7 @@ static void hx_tick(void) {
         if (i == HX.map_f[T_HO]) hx_sayf("L h %d", i); else hx_sayf("L k %d", i);
     }
     if (HX.learn && HX.now_ms - HX.learn_at >= HX_LEARN_MS) { hx_learn_stop(); if (hx_say) hx_say("L 0"); }
+    if (hx_heal()) { hx_axes(); hx_flush(); }      /* 1.5-beta4 (#155): a centre healed between reports: out at once */
     hx_app_sticks(0);
     hx_mute_check();                               /* dev build 17 (theme G): Home + Back held 5 s, no new report */
 }
@@ -1454,6 +1587,9 @@ static int hx_attach_begin(void) {
     memset(HX.val, 0, sizeof HX.val); memset(HX.have, 0, sizeof HX.have);
     memset(HX.cen, 0, sizeof HX.cen); memset(HX.lo, 0, sizeof HX.lo); memset(HX.hi, 0, sizeof HX.hi);
     memset(HX.have_cen, 0, sizeof HX.have_cen); HX.recentre = 0;
+    memset(HX.heal_arm, 0, sizeof HX.heal_arm); memset(HX.st_have, 0, sizeof HX.st_have);   /* 1.5-beta4 (#155) */
+    memset(HX.cen_mid, 0, sizeof HX.cen_mid);
+    memset(HX.st_v, 0, sizeof HX.st_v); memset(HX.st_at, 0, sizeof HX.st_at);
     memset(HX.learn_val, 0, sizeof HX.learn_val); memset(HX.learn_prev, 0, sizeof HX.learn_prev);
     memset(HX.learn_away, 0, sizeof HX.learn_away); memset(HX.learn_have, 0, sizeof HX.learn_have);
     memset(HX.learn_down, 0, sizeof HX.learn_down); memset(HX.learn_said, 0, sizeof HX.learn_said);
@@ -1600,6 +1736,40 @@ static int hx_lights_out(int src, uint8_t *b, int cap, int pkt, int n) {
         hx_ps_bt_crc(b, 78); return 78;
     }
     return 0;
+}
+
+/* ---- 1.5-beta4 (GitHub #152, H11 a): the Thor's motor mirrored while this controller plays as the Thor's -------- */
+/* The helper says "r <strong> <weak>" when the Thor's motor starts (and every 0.5 s while it runs), "r 0 0" when it stops. The
+   mirror stops by itself HX_MIRROR_MS after the last line: a lost "r 0 0" never leaves the controller buzzing. */
+#define HX_MIRROR_MS 1000
+/** "<strong> <weak>", 0..65535 each and nothing after: 0; -1 = refused (nothing changes). */
+static int hx_mirror_arg(const char *arg, int *s, int *w) {
+    int a, b; char extra;
+    if (sscanf(arg, "%d %d %c", &a, &b, &extra) != 2 || a < 0 || a > 65535 || b < 0 || b > 65535) return -1;
+    *s = a; *w = b;
+    return 0;
+}
+/** The rumble now with the mirror in it: [lo] / [hi] raised to [mlo] / [mhi] while it runs ([until] after [now]). */
+static void hx_mirror_mix(int *lo, int *hi, int mlo, int mhi, long until, long now) {
+    if (until <= now) return;
+    if (mlo > *lo) *lo = mlo;
+    if (mhi > *hi) *hi = mhi;
+}
+
+/* ---- 1.5-beta4 (O-Y-2, H10 A "player 1 speaks first"): our pad's hello ------------------------------------------ */
+/** "y" before AYN's lock write, as the Thor's copy does (fx/wfpad.c [hello]): its L2 trigger (else R2) moved by a hair for
+ *  one frame and back, outside the engine (fx/wfmap.h [wf_hello_axis]). 1 = write [code] at [*v1], then at [*v2] (what the
+ *  pad showed); 0 = nothing (away, down, no axis). */
+static int hx_hello(int *code, int *v1, int *v2) {
+    if (HX.pad_down || HX.idle || !hx_emit) return 0;
+    if (!HX.have_out) hx_flush();
+    int a = wf_hello_axis(&HX.ws);
+    if (a < 0 || !HX.have_out) return 0;
+    int v = HX.out.abs[a];
+    int n = wf_hello_value(v, HX.ws.info[a].minimum, HX.ws.info[a].maximum, HX.ws.info[a].fuzz);
+    if (n == v) return 0;
+    *code = a; *v1 = n; *v2 = v;
+    return 1;
 }
 
 #endif

@@ -323,7 +323,7 @@ private fun AppConfig.summary(): String = listOfNotNull(
     second.takeIf { it != SecondScreenPolicy.DEFAULT }?.label(),
     buttonsMode.takeIf { it != ButtonsMode.NORMAL }?.let { "Combos ${it.label.lowercase()}" },
     face?.let { "${it.label} buttons" },
-    remap?.changes?.takeIf { it > 0 }?.let { "$it button change${if (it > 1) "s" else ""}" },
+    remap?.changes?.takeIf { it > 0 }?.let { if (it == 1) "1 button change" else "$it button changes" },
     perf?.let { "Performance ${it.label.lowercase()}" },
     fan?.let { "Fan ${it.label.lowercase()}" },
     hz?.let { "$it Hz" },
@@ -350,7 +350,7 @@ private fun ImportDialog(inc: ProfileShare.Incoming?, error: String?, onUse: (Pr
             Text(if (inc.game != null) "For ${inc.title}: a game in ${inc.appName}" else "For ${inc.appName}",
                 color = g.textPrimary, style = MaterialTheme.typography.bodyLarge)
             Text(buildList {
-                add("${inc.remap.changes} change${if (inc.remap.changes == 1) "" else "s"} to the controls")
+                add(if (inc.remap.changes == 1) "1 change to the controls" else "${inc.remap.changes} changes to the controls")
                 inc.face?.let { add("face buttons: ${it.label}") }
                 if (inc.remap.gyro.isOn) add("gyro")
             }.joinToString(" · "), color = g.textSecondary, style = MaterialTheme.typography.bodyMedium)
@@ -370,7 +370,7 @@ private fun ImportDialog(inc: ProfileShare.Incoming?, error: String?, onUse: (Pr
  *  ([setUp]), so the order never disagrees with the tiles. */
 object GamesOrder {
     /** [summary] = its own settings ([AppConfig.summary]), [games] = its games set up; "" = "Not set up". */
-    fun line(summary: String, games: Int): String = listOf(summary, if (games == 0) "" else "$games game${if (games > 1) "s" else ""} set up")
+    fun line(summary: String, games: Int): String = listOf(summary, when (games) { 0 -> ""; 1 -> "1 game set up"; else -> "$games games set up" })
         .filter { it.isNotEmpty() }.joinToString(SUMMARY_SEP)
     fun setUp(summary: String, games: Int): Boolean = line(summary, games).isNotEmpty()
 }

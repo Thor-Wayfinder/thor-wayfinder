@@ -10,7 +10,7 @@ import java.io.File
  * tools/build_wfpad.sh) from the assets to the app's files, asks the root helper's [PadLayer]
  * to run it, and tells it the profile of the app that has the controller.
  *
- * On by default with a master switch; holding Home + Back 5 s turns it
+ * On by default (plan §9, decision 1) with a master switch; holding Home + Back 5 s turns it
  * off (and the switch with it) — handled inside wfpad, so it works even if the app hangs.
  */
 object PadLayerCtl {
@@ -139,6 +139,8 @@ object PadLayerCtl {
     fun follow(ctx: Context, pkg: String?, neutral: Boolean = pkg == null, overlay: Boolean = false, left: Boolean = false) {
         if (pkg != null && !neutral && !overlay) lastApp = pkg
         leftApp = left
+        // 1.5-beta4 (item 8): Mouse mode on: the layer runs, never held raw, whatever the mode says ([mouseMode])
+        if (MouseMode.on) { leftTicks = 0; holding = false; candidate = null; if (!wanted) { wanted = true; apply(ctx) }; return }
         leftTicks = if (left) (leftTicks + 1).coerceAtMost(LayerRules.LEFT_TICKS) else 0
         val want = need(pkg, neutral, overlay)
         // 1.5-beta2 (review of F8): left on two ticks in a row (a tick read during a moment on the way), and not for an app in
@@ -156,6 +158,27 @@ object PadLayerCtl {
         wanted = want
         Log.w(TAG, "input layer ${if (want) "on" else "off"} (${mode.name})")   // no app names in the log
         apply(ctx)
+    }
+
+    /** 1.5-beta4 (item 8, H9): what the layer was before Mouse mode asked for it (null: Mouse mode is off). */
+    @Volatile private var beforeMouse: Boolean? = null
+    /** 1.5-beta4 (item 8): Mouse mode [on] needs the layer wherever "Where Game controls work" says (Everywhere, Games you set
+     *  up, Nowhere): on at once, no 1.5 s settle, never held raw over a launcher or the Hub ([follow]). Off ([end]): what the
+     *  mode wants for the last app when [end] says so ([MouseModeRules.layerAfter]); the tick's [follow] then goes on. */
+    fun mouseMode(ctx: Context, on: Boolean, end: MouseModeRules.End = MouseModeRules.End.TURNED_OFF) {
+        init(ctx)
+        candidate = null
+        if (on) {
+            if (beforeMouse == null) beforeMouse = wanted
+            holding = false; leftTicks = 0
+            if (!wanted) { wanted = true; apply(ctx) }
+            return
+        }
+        // review of Batch 3: what the mode wants for the app the controller was last on (a set-up game reached in Mouse mode
+        // keeps its copy), as [resumeAfterOff] re-derives it, not the snapshot of when Mouse mode was turned on
+        val w = MouseModeRules.layerAfter(beforeMouse, wanted, end, need(lastApp), leftNowhere = mode == Mode.NOWHERE && leftApp)
+        beforeMouse = null
+        if (w != wanted) { wanted = w; Log.w(TAG, "input layer ${if (w) "on" else "off"} (Mouse mode ended)"); apply(ctx) }
     }
 
     /** Right away for [pkg] (its layer setting or its Game controls just changed on a page) — if it's the app
@@ -280,6 +303,9 @@ object PadLayerCtl {
                 compatMode = line.contains("compatibility mode")
             }
             line == "emergency-off" -> {
+                // 1.5-beta4 (item 8): Mouse mode ends with it, before a tick could ask for the layer again (the service lets go
+                // of the pointer in [onEmergencyOff])
+                MouseMode.dropForEmergency(); beforeMouse = null
                 if (mode != Mode.NOWHERE) prefs?.edit()?.putString(BEFORE_OFF_KEY, mode.name)?.apply()
                 active = false; wanted = false; holding = false; mode = Mode.NOWHERE
                 prefs?.edit()?.putString(MODE_KEY, Mode.NOWHERE.name)?.apply()

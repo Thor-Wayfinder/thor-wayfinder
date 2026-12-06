@@ -7,7 +7,7 @@ package app.wayfinder
  *   (plus a short aside after " · "), its place is the card's path, and A opens the page ON the card (More options too).
  *   An action with a setting card ([ACTION_CARDS]) opens the card; an action alone opens Combos on its row.
  * - B4 (D9 / hF24): typed words match the start of a title's words, or — from 2 letters — of a keyword; titles first.
- * - 1.5-beta3 step H2: the words of the "?" sheets too
+ * - 1.5-beta3 step H2 (HELP_SHEET_PLAN phase 2, HELP_OVERHAUL_PLAN question 7 and H-7): the words of the "?" sheets too
  *   ([HELP_HITS]): a word found only in a sheet's text finds its card (or its page), after every title and keyword hit, and
  *   the result's second line says "in its help" ([SearchEntry.inHelp]); a card hidden now is never offered (one rule).
  */
@@ -140,7 +140,7 @@ private val S_BRIGHTNESS = SearchEntry(NavCards.BRIGHTNESS, "both, top, bottom",
 private val S_SHOTS = SearchEntry(NavCards.SCREENSHOTS, "which screen, where recordings go", "screenshot screenshots take capture picture photo print screen top bottom both stacked target record recording video folder movies gallery saved sound audio game sound", ThorAction.SCREENSHOT)
 private val S_COMBOS = SearchEntry("Combos · Home, Back and the AYN button", "buttons combo combos system shortcuts bind chord shortcut hotkey ayn tap hold long press" +
     " order reorder rearrange arrange sort move", HubPage.CONTROLS)      // 1.5-beta3 step M (F4): Change the order
-private val S_GAME_CONTROLS = SearchEntry("Game controls: each game's buttons, gyro and macros", "remap mapping gyro motion aim macro turbo toggle rapid fire stays on reset reset all press the new button chord game controls per game emulator buttons touching touch steam deck one hand one-handed either hand both sticks flick stick tap the screen spot still zone jitter shake d-pad dpad directions", HubPage.APPS)
+private val S_GAME_CONTROLS = SearchEntry("Game controls: each game's buttons, gyro and macros", "remap mapping gyro motion aim macro turbo toggle rapid fire stays on reset reset all press the new button chord game controls per game emulator buttons touching touch steam deck one hand one-handed either hand both sticks flick stick tap the screen spot still zone jitter shake d-pad dpad directions guide button xbox ps", HubPage.APPS)
 private val S_AWAKE = SearchEntry(NavCards.AWAKE, "no screen timeout", "keep awake sleep screen on stay bottom timeout never", ThorAction.TOGGLE_KEEP_AWAKE)
 private val S_DND = SearchEntry(NavCards.DND, null, "dnd do not disturb notifications quiet silent game playing focus")
 /** b3za: Features' Stick lights switch's id (its card's focusId, Hub.kt's FeaturesPage), where the stand-in lands. */
@@ -234,7 +234,9 @@ val SEARCH_INDEX: List<SearchEntry> = listOf(
     SearchEntry("Nothing (a combo that does nothing, e.g. Home's tap)", "nothing block disable ignore home tap button does nothing", HubPage.CONTROLS, ThorAction.NOTHING),
     SearchEntry("Gyro on / off (an action for a combo or a long press)", "gyro motion aim tilt toggle pause long press hold", HubPage.CONTROLS, ThorAction.GYRO_TOGGLE),
     SearchEntry("Guide & notes (the game's guide and your notes)", "guide notes walkthrough map single screen overlay companion", HubPage.CONTROLS, ThorAction.GUIDE),
-    SearchEntry("Mouse mode (AYN's virtual mouse)", "mouse cursor pointer virtual stick ayn gamenative web", HubPage.CONTROLS, ThorAction.AYN_MOUSE),
+    // 1.5-beta4 (item 8): Wayfinder's Mouse mode (any controller, a TV too) and AYN's own, each by its name
+    SearchEntry("Mouse mode (a pointer any controller moves)", "mouse cursor pointer click stick tv controller touch web apps trigger l3 r3 hold", HubPage.CONTROLS, ThorAction.MOUSE),
+    SearchEntry("AYN's mouse mode (AYN's virtual mouse)", "mouse cursor pointer virtual stick ayn gamenative", HubPage.CONTROLS, ThorAction.AYN_MOUSE),
     // 1.5-beta2 (Q1, GitHub D#127, #3): the Mode press for the game, by every name it has
     // 1.5-beta3 (GitHub D#146, D#135)
     SearchEntry("Both screens dark, the game keeps running", "both screens dark black off oled burn in overnight grind afk idle game running", HubPage.CONTROLS, ThorAction.BOTH_DARK),
@@ -259,6 +261,7 @@ val SEARCH_INDEX: List<SearchEntry> = listOf(
     SearchEntry("Battery: what the Thor draws now, time left", "battery watts power draw time left hours drain usage", HubPage.BATTERY),
     SearchEntry("Sleep & standby: Wi-Fi / Bluetooth off, lid, battery drain", "sleep standby battery drain wifi bluetooth lid case closed hall deep sleep vpn sync dock", HubPage.SLEEP),
     SearchEntry(NavCards.LID_PAUSE, "music and videos", "lid close pause music video audio case"),
+    SearchEntry(NavCards.WIFI_GUARD, null, "wifi wi-fi scanner scan stuck hot heat warm temperature fan noise core cpu busy bug android restart reboot router wifi7 battery drain"),   // 1.5-beta4
     SearchEntry(NavCards.LID_MAGNET, null, "magnetic magnet magsafe charger charging cable adapter connector usb plug lid sensor hall closed sleeps itself wakes loop pauses music case"),   // 1.5-beta3 (GitHub D#149)
     // ── Quick panel ──
     SearchEntry("Quick panel shortcuts (choose and arrange)", "quick panel drawer shortcuts tiles customize customise choose order arrange grid ayn wifi bluetooth airplane dnd rotate location battery saver dark night dim invert record hotspot cast controller style xbox trigger landscape vibration charge limit direct power", HubPage.PANEL),
@@ -269,12 +272,17 @@ val SEARCH_INDEX: List<SearchEntry> = listOf(
     // 1.5-beta3 (panel rework, SPEC 9.3): the panel's pages, arranged on the panel itself (PANEL_CARDS is hidden then: simplifyHidden)
     SearchEntry(NavCards.PANEL_ARRANGE, "pages, widgets, Show me how", "quick panel arrange page pages widget widgets shortcut shortcuts tile tiles card cards drag drop move add remove size details battery temperature temperatures controllers app pairs performance fan refresh sound session storage brightness volume frame rate fps media clock top row every page tutorial guide show me how learn reset"),
     SearchEntry("Quick panel tile that opens an app, a pair or a page", "app tile shortcut launch open app pair page quick panel favourite favorite", HubPage.PANEL),
+    // 1.5-beta4 (GitHub #156): the ClusterTune tile, added from Arrange on the panel
+    SearchEntry("ClusterTune tile (switch its profiles)", "clustertune cluster tune profile profiles underclock cpu speed tuner quick panel tile", HubPage.PANEL),
     // ── Keyboard ──
-    SearchEntry("Wayfinder Keyboard (turn on, languages)", "keyboard ime type typing languages layout azerty qwertz french accents input japanese romaji kana kanji chinese pinyin hanzi", HubPage.KEYBOARD),
+    SearchEntry("Wayfinder Keyboard (turn on, languages)", "keyboard ime type typing languages layout azerty qwertz french accents input japanese romaji kana kanji chinese pinyin hanzi korean hangul hangeul dubeolsik", HubPage.KEYBOARD),
     SearchEntry(NavCards.KB_WHERE, "the keyboard on the bottom screen", "keyboard placement bottom screen other screen dual type"),
     SearchEntry(NavCards.KB_DPAD, "Wayfinder Keyboard", "dpad d-pad keys keyboard typing cursor stick"),
     SearchEntry(NavCards.KB_BAR, "Wayfinder Keyboard", "black bar keyboard bar navigation bar nav bar strip thin bar hide typing screen top screen eden yuzu name box submits empty"),
     SearchEntry(NavCards.KB_NUMBERS, "Wayfinder Keyboard", "number row numbers digits 123 keyboard typing top row"),   // 1.5-beta2 (Q7)
+    // 1.5-beta4 (batch 7, swipe typing, GitHub D#123)
+    SearchEntry(NavCards.KB_SWIPE, "Wayfinder Keyboard", "swipe glide gesture slide typing word words trace keyboard"),
+    SearchEntry(NavCards.KB_SWIPE_BLOCK, "swipe typing", "offensive swear words curse profanity rude filter block censor swipe"),
     // 1.5-beta3 (step L): the keys' look, colours and see-through (both keyboards)
     SearchEntry(NavCards.KB_LOOK, "glass, plain, black keys", "keyboard keys look style black oled amoled plain flat gloss glass keycaps theme dark"),
     SearchEntry(NavCards.KB_COLOURS, "the keyboards' own colours", "keyboard keys colour color colours colors theme letters accent own custom violet ember forest ocean"),
@@ -290,13 +298,15 @@ val SEARCH_INDEX: List<SearchEntry> = listOf(
     // ── More: Sound, Stick lights, Appearance, Hints, Features, Help ──
     SearchEntry(NavCards.VOLUME, "both, top, bottom", "volume sound audio both screens bottom speaker balance louder quieter linked"),
     SearchEntry(NavCards.SPEAKER, "EQ", "speaker audio sound fix eq equalizer dsp loud bass treble tuning widener stereo"),
-    SearchEntry(NavCards.HEADEQ, "per output", "headphones earbuds airpods bluetooth usb dac jack wired eq equalizer bass treble curve preset per output jamesdsp"),
+    SearchEntry(NavCards.HEADEQ, "per output", "headphones earbuds airpods bluetooth usb dac jack wired eq equalizer bass treble curve preset per output jamesdsp import file autoeq apo graphiceq parametric"),
     SearchEntry(NavCards.BOOST, "louder than the maximum", "volume boost booster louder amplify gain loud"),
     SearchEntry(NavCards.LINKED, null, "volume linked both screens top bottom buttons same jamesdsp widener stereo"),
     S_LIGHTS,
     // review fix (D-6): with Features › Stick lights off its page is gone; the words land on Features, where it turns on
     SearchEntry("Stick lights · turned off in Features", S_LIGHTS.keywords, HubPage.FEATURES, insteadOf = S_LIGHTS, landOn = FEATURES_LIGHTS),
     SearchEntry(NavCards.LIGHTS_FOLLOW, "stick lights", "lights brightness follow dim screen auto rgb led night"),
+    // 1.5-beta4 (GitHub D#154)
+    SearchEntry(NavCards.LIGHTS_LOW, "stick lights", "low battery blink red alert warning charge charger plug level percent lights rings led do not disturb"),
     // 1.5-beta3 (step L): "flat" left Theme and Your own colours, so "flat" finds Style first
     SearchEntry(NavCards.THEME, "light, dark, black, your colours", "theme dark light black oled mode colours colors night pure amoled custom own", asideNames = true),
     SearchEntry(NavCards.OWN_COLOURS, "your colours, colour codes", "colour color custom hex picker theme background text accent card"),
@@ -306,7 +316,7 @@ val SEARCH_INDEX: List<SearchEntry> = listOf(
     // review fix (D-6): High contrast is drawn with Plain only; before that, its words land on Style, where Plain is
     SearchEntry(NavCards.STYLE, "high contrast comes with Plain", S_HIGH_CONTRAST.keywords, insteadOf = S_HIGH_CONTRAST),
     // 1.5-beta2 (GitHub #134)
-    SearchEntry(NavCards.BUTTON_COLOURS, "coloured, one colour, your own", "button buttons colour color colours colors face abxy xbox playstation nintendo letters marks badge badges recolour recolor custom caps mono monochrome thor rainbow snes red yellow blue green printed"),
+    SearchEntry(NavCards.BUTTON_COLOURS, "coloured, one colour, your own", "button buttons colour color colours colors face abxy xbox playstation nintendo letters marks badge badges recolour recolor custom caps mono monochrome thor rainbow snes red yellow blue green printed shoulder shoulders trigger triggers bumper start select home dpad d-pad stick click other buttons"),
     SearchEntry(NavCards.BACKDROP, "what's behind or aurora", "background wallpaper blur glass aurora transparent backdrop behind"),
     SearchEntry(NavCards.SEE_THROUGH, "transparency, blur", "transparent transparency blur glass see through opaque background frost"),
     SearchEntry(NavCards.REFRACTION, null, "glass refraction distortion lens light liquid highlight performance"),
@@ -336,6 +346,7 @@ val SEARCH_INDEX: List<SearchEntry> = listOf(
     SearchEntry(NavCards.HELP_ACCESS, "moving apps, brightness, sleep", "root shizuku backend pservice status system access selinux"),
     // 1.5-beta3 (F6): Sleep's log, for a bug report
     SearchEntry(NavCards.SLEEP_LOG, "copy report", "sleep log report copy what it did bug standby wake"),
+    SearchEntry(NavCards.HELP_SCREEN_LOG, "copy report", "screen log black bottom screen off ayn report bug sleep wake display"),   // 1.5 (GitHub #159)
     // 1.5-beta3 bug fixes (GSL-108): Sleep's four conditions, offered only while Sleep actions is on (CardVisibility)
     SearchEntry(NavCards.SLEEP_BATTERY, "sleep actions", "sleep standby battery level low percent below condition only"),
     SearchEntry(NavCards.SLEEP_CHARGING, "sleep actions", "sleep standby charging charger plugged not condition only"),
@@ -395,16 +406,19 @@ private fun byTitles(typed: List<String>, whole: String, hasPad: Boolean, allows
             // final review (HUB-051): an aside that lists the card's own choices counts as its name ([SearchEntry.asideNames])
             val name = if (e.asideNames) title else indexWords(e.title.substringBefore(TITLE_ASIDE))
             val keys = indexWords(e.keywords)
-            fun inTitle(w: String) = title.any { it.startsWith(w) }
+            // 1.5-beta4 (D#128 F9, H7 a): the title as the page shows it in the language picked, found too
+            val shown = shownTitle(e.title)
+            val shownName = if (shown == null) null else if (e.asideNames) shown else shownTitle(e.title.substringBefore(TITLE_ASIDE))
+            fun inTitle(w: String) = title.any { it.startsWith(w) } || (shown != null && shown.has(w))
             if (!typed.all { w -> inTitle(w) || (w.length >= 2 && keys.any { it.startsWith(w) }) }) null
             else Ranked(e, when {
                 // 1.5-beta3 (KBD-012): "see through" starts "See-through keys" too (the words, not the dash); final review
                 // (HUB-062): "popup" starts "Pop-ups that confirm what you did" too (the dashed word joined)
                 e.title.lowercase().startsWith(whole) || searchWords(e.title).joinToString(" ").startsWith(typed.joinToString(" "))
-                    || joinedWords(e.title).startsWith(typed.joinToString(" ")) -> 4
+                    || joinedWords(e.title).startsWith(typed.joinToString(" ")) || shown?.text?.startsWith(whole) == true -> 4
                 // 1.5-beta3 (PNL-283): the name's words before the aside's ("frame rate": Show the frame rate before
                 // "Panel cards · frame rate, details, media")
-                typed.all { w -> name.any { it.startsWith(w) } } -> 3
+                typed.all { w -> name.any { it.startsWith(w) } || shownName?.has(w) == true } -> 3
                 typed.all { inTitle(it) } -> 2
                 else -> 1
             }, keyPlace = typed.sumOf { w -> if (inTitle(w)) 0 else keys.indexOfFirst { it.startsWith(w) } })
@@ -415,6 +429,28 @@ private fun byTitles(typed: List<String>, whole: String, hasPad: Boolean, allows
         .sortedWith(compareByDescending<Ranked> { it.rank }.thenBy { it.keyPlace }
             .thenBy { it.entry.title.substringBefore(TITLE_ASIDE).length }.thenBy { it.entry.title.length })
         .map { it.entry }.toList()
+}
+
+/**
+ * 1.5-beta4 (D#128 F9, H7 a): a title as shown in the language picked ([L10n.t], the same lookup the page draws it
+ * with), lower case; null in English or when it has no translation (the English words already match). A typed word is found
+ * at the start of one of its words, or anywhere in it for a language written without spaces (Chinese, Japanese, Thai: a
+ * word there is any run of characters).
+ */
+internal class ShownTitle(val text: String) {
+    private val words = searchWords(text)
+    private val unspaced = text.any { c -> Character.UnicodeScript.of(c.code) in UNSPACED }
+    fun has(w: String): Boolean = words.any { it.startsWith(w) } || (unspaced && w in text)
+    companion object {
+        private val UNSPACED = setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA,
+            Character.UnicodeScript.THAI, Character.UnicodeScript.LAO, Character.UnicodeScript.KHMER, Character.UnicodeScript.MYANMAR)
+    }
+}
+
+private fun shownTitle(english: String): ShownTitle? {
+    if (L10n.english) return null
+    val t = L10n.t(english)
+    return if (t == english) null else ShownTitle(t.lowercase())
 }
 
 /** A title or keyword hit, its rank (4 the title starts with the typed words … 1 keywords only), and for a keyword hit the

@@ -90,7 +90,7 @@ object PadRules {
      *  b19 (GitHub #96): "ms" in the swap's place (PadRemap.engineTokens). Every name fx/wfmap.h's wf_parse knows is here
      *  (PadRulesTest reads the engine's source for it), else a controller's line would keep it out of order at its end. */
     internal val ORDER = listOf("L", "k", "f", "tr", "sw", "ms", "dl", "il", "ir", "xl", "xr", "td", "dzl", "dzr", "ozl", "cvl", "ozr", "cvr",
-        "tlo", "thi", "sh", "apl", "apr", "bg")
+        "tlo", "thi", "sh", "apl", "apr", "bg", "tp")
     private val DEC = Regex("^[1-9][0-9]{0,8}$")
     private val HEX = Regex("^0x[0-9a-fA-F]{1,8}$")
     /** A number as wf_parse reads it (strtol base 0) — hex "0x…" or plain decimal; null for anything else, a leading 0 too

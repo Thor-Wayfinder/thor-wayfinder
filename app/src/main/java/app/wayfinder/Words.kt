@@ -120,9 +120,9 @@ object Say {
      *  never this. */
     fun emergencyCombo(look: PadLook, back: String? = null): String =
         "${heldName(ThorButton.HOME.spoken(look))} + ${back ?: ThorButton.BACK.spoken(look)}"
-    /** 1.5-beta3 step H0: a named constant, so the help text reads it (never typed): how long the emergency combo is held (PadLayer's own hold; the words below read it). */
+    /** 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed): how long the emergency combo is held (PadLayer's own hold; the words below read it). */
     const val EMERGENCY_MS = 5_000L
-    /** 1.5-beta3 step H0: a named constant, so the help text reads it (never typed) (N5): [ms] as a reader says it: "0.5 seconds", "1 second", "10 seconds" (one decimal at most);
+    /** 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed) (N5): [ms] as a reader says it: "0.5 seconds", "1 second", "10 seconds" (one decimal at most);
      *  a whole number of minutes from 60 seconds on reads in minutes ([minutes]). */
     fun seconds(ms: Long): String {
         if (ms >= 60_000L && ms % 60_000L == 0L) return minutes(ms)
@@ -618,6 +618,62 @@ internal object LightsWords {
     const val LOCKED_ROW = "This system doesn't let Wayfinder change them"
 }
 
+/** 1.5-beta4 item 14 (GitHub D#154): the Stick lights page's low battery card (the global page only). */
+internal object LowBatteryWords {
+    const val HEADER = "Alerts"
+    /** The card's line: on, with the level ([pct], the setting); off. */
+    fun line(on: Boolean, pct: Int): String =
+        if (on) "At $pct % or less, the rings blink red until you plug in." else "Off: the rings stay as you set them."
+    /** The level row's name. */
+    const val LEVEL = "At or below"
+    /** One level as its choice reads ("15 %"). */
+    fun choice(pct: Int): String = "$pct %"
+}
+
+/** 1.5-beta4 item 16 (GitHub D#113, H17): Headphones & Bluetooth EQ's import, from Android's file picker only ([EqImport]). */
+internal object EqImportWords {
+    const val BUTTON = "Import…"
+    /** The line under the curve while an imported EQ plays ([name]: its file's, when the picker gave one). */
+    fun from(name: String?): String = if (name != null) "Imported from $name." else "Imported from a file."
+    /** fix round b4f (device pass B): [from] with the level the curve plays at ([level]: [levelOf]), apart from the curve,
+     *  which shows the file's own values. */
+    fun from(name: String?, level: String): String =
+        if (name != null) "Imported from $name. Preamp $level." else "Imported from a file. Preamp $level."
+    /** A preamp as shown: one decimal, never "-0". The unit stays out of the texts above (the template skips "dB"). */
+    fun levelOf(db: Float): String = String.format(java.util.Locale.ROOT, "%.1f", if (kotlin.math.abs(db) < 0.05f) 0f else db) + " dB"
+    /** Said once, right after an import: a JamesDSP preset's other modules that were on. */
+    fun notCarried(names: List<String>): String = "Not carried: ${names.joinToString(", ")}."
+    /** 1.5-beta4 (review): in [notCarried], an Equalizer APO config's lines for other channels or devices. */
+    const val OTHER_SCOPES = "EQ for other channels or devices"
+    /** Said once, right after an import: points still past the editor's range (±12 dB) once the curve was moved to fit. The
+     *  range isn't typed here: the template leaves out any text with "dB" in it (PotExtractor reads it as code). */
+    const val LIMITED = "Some points were out of range and were limited."
+    /** fix round b4i: [LIMITED] when points were cut: past the file cap (a -32 dB point, [limitedInFile]) or
+     *  past the editor's range once moved to fit ([limitedByFit]); null when none were. */
+    fun limited(limitedInFile: Int, limitedByFit: Int): String? = if (limitedInFile > 0 || limitedByFit > 0) LIMITED else null
+    fun module(m: EqImport.Module): String = when (m) {
+        EqImport.Module.BASS -> "bass boost"
+        EqImport.Module.CONVOLVER -> "convolver"
+        EqImport.Module.STEREO_WIDE -> "stereo widening"
+        EqImport.Module.REVERB -> "reverb"
+        EqImport.Module.COMPANDER -> "compander"
+        EqImport.Module.LIVEPROG -> "LiveProg"
+        EqImport.Module.CROSSFEED -> "crossfeed"
+        EqImport.Module.TUBE -> "tube"
+        EqImport.Module.DDC -> "DDC"
+        EqImport.Module.OUTPUT_GAIN -> "output gain"
+    }
+    /** Why a file wasn't imported ([preset]: it was a JamesDSP preset). Nothing changed. */
+    fun problem(p: EqImport.Problem, preset: Boolean): String = when (p) {
+        EqImport.Problem.TOO_BIG -> "This file is too big, or it can't be read."
+        EqImport.Problem.NO_EQ -> if (preset) "This JamesDSP preset has no EQ turned on." else "This file has no EQ Wayfinder can read."
+        EqImport.Problem.TOO_MANY -> "This EQ has more points than Wayfinder takes."
+        EqImport.Problem.DAMAGED -> "This preset file is damaged or cut short."
+        // fix round b4i: a gzip file (JamesDSP's full backup is one)
+        EqImport.Problem.BACKUP -> "This is a backup, not a preset. In JamesDSP, save a preset and pick that file."
+    }
+}
+
 /** b19 (H1a): Keyboard & mouse with the controller ([app.wayfinder.deck.DeckHold]) — its words, the buttons in the names of
  *  the controller it holds (the Thor's, or one playing as it: [ButtonNames.lookOfSrc] 0). */
 internal object DeckWords {
@@ -649,13 +705,20 @@ internal object ButtonColourWords {
     /** The card's line while [mode] is chosen (the first sentence shown, the rest behind "?"). */
     fun line(mode: Int): String = when (mode) {
         app.wayfinder.ui.ButtonColours.ONE -> "Face buttons in the text colour, like the other buttons."
-        app.wayfinder.ui.ButtonColours.OWN -> "Pick a colour for each face button. Its letter or mark stays readable on it. " +
-            "A colour goes with its letter or mark, wherever the button names put it."
+        // 1.5-beta4 (item 15, H15): and one colour for each group of the other buttons
+        app.wayfinder.ui.ButtonColours.OWN -> "Pick a colour for each face button, and for each group of the others. " +
+            "A face colour goes with its letter or mark, wherever the button names put it. " +
+            "The other buttons go by place, on every controller."
         app.wayfinder.ui.ButtonColours.THOR -> "Face buttons in the Thor's own colours: A red, B yellow, X blue, Y green, as printed."
         else -> "Face buttons in colour, as on an Xbox or PlayStation controller."
     }
     const val RESET = "Reset button colours"
-    const val RESET_CONFIRM = "Press again to reset the four colours"
+    /** 1.5-beta4 (item 15, H15): one Reset for all eight (the face buttons' and the groups'). */
+    const val RESET_CONFIRM = "Press again to reset every button's colour"
+    /** 1.5-beta4 (item 15, H15): Your own's two-way switch, four pickers at a time. */
+    val TABS = listOf("Face buttons", "Other buttons")
+    /** 1.5-beta4 (item 15): the groups' names, in [Vocab.GROUP_ORDER]'s order. */
+    val GROUPS = listOf("Shoulders", "Sticks", "D-pad", "Middle buttons")
 }
 
 /** b3y (T27, pure: B3yPassTest): the Guide's words that depend on the Thor's state. */

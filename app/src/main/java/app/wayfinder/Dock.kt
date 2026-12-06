@@ -30,6 +30,11 @@ object Dock {
      *  reads it is drawn again when a TV comes or goes: the keyboard's "Move" button stayed up, dead, after one was plugged. */
     private val dockedState = androidx.compose.runtime.mutableStateOf(false)
     val dockedForUi: Boolean get() = dockedState.value
+    /** 1.5-beta4 (T4): what the last screens check turned off while docked ([ScreenRules.dockOff]; null: undocked or unread). */
+    @Volatile private var offNow: ScreenRules.DockOff? = null
+    /** 1.5-beta4 (T4): the top screen is lit as far as Dock knows: undocked, the fake dock (debug builds: it never powers the top
+     *  off), or docked with a check that leaves the top on. Docked and not read yet: dark (the safe side, as [leftLit]). */
+    fun topLit(): Boolean = !docked || fakeDock() || offNow?.top == false
     private var app: Context? = null
     private val main = Handler(Looper.getMainLooper())
     /** Built-in screens whose panel Wayfinder powered off because docking left them lit: display id → physical id. */
@@ -129,8 +134,9 @@ object Dock {
         aynHeld(a, false)
         Log.w(TAG, "screens: AYN's screens-off option given back (1)")
     }
-    /** When the TV last went (uptime ms; 0: not in this run). */
-    @Volatile private var undockedAt = 0L
+    /** When the TV last went (uptime ms; 0: not in this run). 1.5 (GitHub #159): read by [AynModeWatch] (a grace after it). */
+    @Volatile var undockedAt = 0L
+        private set
     private val GIVE_BACK = Any()
     /** b3zc (the owner's calls 3): AYN's "1" back [ScreenRules.GIVE_BACK_MS] after the TV went ([ScreenRules.giveBackAt]), so AYN
      *  can't take it as if still docked and cover the bottom screen; skipped if docked again by then (the checks decide). The
@@ -199,12 +205,17 @@ object Dock {
         docked = now
         dockedState.value = now
         Log.w(TAG, if (now) "docked" else "undocked")
+        if (now) ScreenLog.docked(Screens.tvs(a.getSystemService(DisplayManager::class.java).displays)) else ScreenLog.undocked()   // 1.5 (GitHub #159)
         ExtPadsCtl.setDocked(a, now)
         // #153: whether the dock leaves the bottom panel lit, read now (not after the 4 s below); undocked, forgotten, and AYN's
         // screens-off option given back if Wayfinder held it (the user's own setting, as before the TV came)
         // b3zc (the owner's calls 2 and 3): AYN's cover lifted once per dock; its option given back about 1 s after the TV went
         if (now) liftDue.set(true) else undockedAt = android.os.SystemClock.uptimeMillis()
+        // 1.5 (fix 2026-12-06a, F1): AYN's bottom screen off left on while docked doesn't change at the undock (no observer
+        // call): looked at once right after the undock's grace
+        if (!now) AynModeWatch.check(AynModeWatch.Source.RECHECK, delayMs = AynOffRules.AFTER_UNDOCK_MS)
         if (now) readLeftLit(a) else { litRead.incrementAndGet(); noteLeftLit(false); giveAynBackSoon(a) }
+        offNow = null                                           // 1.5-beta4 (T4): read again by the next check
         // one check loop at a time: every check is posted with the RECHECK token, so a dock flap cancels the earlier one
         main.removeCallbacksAndMessages(RECHECK)
         if (now) main.postAtTime({ checkScreens(a) }, RECHECK, android.os.SystemClock.uptimeMillis() + 4000) else wakeOurs(a)
@@ -225,6 +236,7 @@ object Dock {
         // value: left as it is). Read again in 20 s, as after a check that turned panels off: an option unread for a moment
         // isn't the whole dock's answer
         val plan = ScreenRules.dockOff(choice, opt)
+        offNow = plan                                           // 1.5-beta4 (T4, [topLit])
         if (plan == null) { Log.w(TAG, "screens: AYN's screens-off option reads ${opt ?: "nothing"}, left as they are"); recheckLater(a); return@Thread }
         val dm = a.getSystemService(DisplayManager::class.java)
         // the displays AYN covered: a "primaryScreenTopLayout" window, its display on the next lines (unread: none, as before;
@@ -239,11 +251,12 @@ object Dock {
         // b3zc (review): taken only by a check that read the window list (a failed read can't see the cover: the next one lifts it)
         val firstCheck = ScreenRules.takesLift(choice, winsRead = wins != null) { liftDue.getAndSet(false) }
         if (ScreenRules.liftsCover(choice, builtIn.any { it != 0 && it in covered }, firstCheck)) {
-            PServiceBridge.exec("settings put system dual_screen_display_mode 0")
+            AynMode.bothOn(ScreenLog.Why.DOCK)                          // 1.5 (GitHub #159): the one writer, named in the Screen log
             Thread.sleep(LIFT_MS)
             wins = PServiceBridge.exec("dumpsys window windows")
             covered = ScreenRules.aynCovered(wins.orEmpty())
             Log.w(TAG, "screens: AYN's cover on the bottom screen " + if (builtIn.any { it != 0 && it in covered }) "stays" else "lifted")
+            ScreenLog.dockLift(stays = builtIn.any { it != 0 && it in covered })
         }
         if (choice == DockScreens.TOP) ScreenRules.dockBottomLit(choice, opt, builtIn.any { it != 0 && it in covered }.takeIf { wins != null })
             .let { lit -> main.post { if (docked && lit != null) noteLeftLit(lit) } }

@@ -140,6 +140,118 @@ object BottomRepair {
     const val AYN_OFF = "AYN's own bottom screen off was on: the bottom screen is back on"
 }
 
+/**
+ * 1.5 (GitHub #159): AYN's own bottom screen off (`dual_screen_display_mode` 1) while Wayfinder has the AYN button: AYN's way
+ * back, its long press, is Wayfinder's then, so the bottom screen would stay off. [AynModeWatch] sees the mode change and
+ * asks [decide]; the AYN press, Wayfinder's start and a late AYN press ask too. Pure (AynOffRulesTest).
+ */
+internal object AynOffRules {
+    enum class Verdict { UNDO, NOT_OFF, UNKNOWN, AYN_BUTTON_AYNS, NO_ROOT, DOCKED, JUST_UNDOCKED, DRAWER, TOO_MANY }
+    /** After a change: read again this much later, then decide (a storm of changes costs one read; a TV plugged in is seen). */
+    const val SETTLE_MS = 1_000L
+    /** Wayfinder's "AYN's drawer" action this recently: the user may be choosing AYN's bottom screen off in it. */
+    const val DRAWER_GRACE_MS = 60_000L
+    /** Dock gives AYN's screens-off option back about 1 s after the TV goes ([ScreenRules.GIVE_BACK_MS]). */
+    const val UNDOCK_GRACE_MS = 5_000L
+    /** At most this many undos in [UNDO_WINDOW_MS]: AYN putting it back each time is left alone for the rest of the window. */
+    const val UNDO_MAX = 3
+    const val UNDO_WINDOW_MS = 60_000L
+    /** A change to 0 this soon after Wayfinder wrote 0 is Wayfinder's own (the log says so). */
+    const val OWN_WRITE_MS = 3_000L
+
+    /** [mode]: read after the settle (null: unread). [sinceDrawerMs] / [sinceUndockMs] / [sinceLateMs]: null = never.
+     *  [undos]: this window's. [press]: the user's own AYN press asks (fix 2026-12-06a): as in beta3 it undoes it whatever the
+     *  drawer's grace and the loop guard say (R3, F1); the dock still wins. A late AYN press [LATE_DRAWER_MS] before: the
+     *  drawer that press's hold opened doesn't hide the leak it caused (F2). */
+    fun decide(mode: Int?, aynOurs: Boolean, root: Boolean, docked: Boolean, sinceDrawerMs: Long?, sinceUndockMs: Long?,
+               undos: Int, press: Boolean = false, sinceLateMs: Long? = null): Verdict = when {
+        mode == null -> Verdict.UNKNOWN
+        mode != 1 -> Verdict.NOT_OFF
+        !aynOurs -> Verdict.AYN_BUTTON_AYNS          // AYN's own long press is the way back: nothing to undo
+        docked -> Verdict.DOCKED                     // AYN's dock cover may use the same mode: left to AYN and Dock
+        sinceUndockMs != null && sinceUndockMs in 0 until UNDOCK_GRACE_MS -> Verdict.JUST_UNDOCKED
+        !press && sinceDrawerMs != null && sinceDrawerMs in 0 until DRAWER_GRACE_MS &&
+            !(sinceLateMs != null && sinceLateMs in 0 until LATE_DRAWER_MS) -> Verdict.DRAWER
+        !root -> Verdict.NO_ROOT
+        !press && undos >= UNDO_MAX -> Verdict.TOO_MANY
+        else -> Verdict.UNDO
+    }
+
+    /** Fix 2026-12-06a (F1): a verdict that only holds a while is looked at again when it ends (the mode may not change
+     *  again, so no observer call would come): the undock's grace, the loop guard's minute, a system service not up yet
+     *  (a failed probe is tried again after 10 s: [PServiceBridge.isAvailable]; at most [NO_ROOT_TRIES] times). Null: no
+     *  second look (the next change or AYN press decides). [sinceOldestUndoMs]: the oldest undo still in the window. */
+    fun recheckIn(v: Verdict, sinceUndockMs: Long?, sinceOldestUndoMs: Long?, noRootTries: Int): Long? = when (v) {
+        Verdict.JUST_UNDOCKED -> (UNDOCK_GRACE_MS - (sinceUndockMs ?: 0L)).coerceAtLeast(0L) + RECHECK_PAD_MS
+        Verdict.TOO_MANY -> (UNDO_WINDOW_MS - (sinceOldestUndoMs ?: 0L)).coerceAtLeast(0L) + RECHECK_PAD_MS
+        Verdict.NO_ROOT -> if (noRootTries < NO_ROOT_TRIES) NO_ROOT_RECHECK_MS else null
+        else -> null
+    }
+    /** The loop guard's second look ([recheckIn] for [Verdict.TOO_MANY]): one per episode. [used]: second looks taken in
+     *  this episode. [oldestUndoAt]: the oldest undo still in the window (uptime ms). [lookUndoAt]: the time of the last
+     *  second look's own undo, as it went into the window (0: never; reset at an AYN press and at the start). Fix
+     *  2026-12-06b (CHECK nit 6): an episode ends when its second look undoes it or finds it off no more ([lookUsed]), so
+     *  a later episode gets its own look. AYN putting it back after that undo is still the same episode for as long as
+     *  the look's undo is in the window (review 1: stamped at the undo itself, not before it, else the episode's older
+     *  undos leave the window first and AYN gets a new look every minute), so the second looks can't make a loop. */
+    fun guardLook(used: Int, oldestUndoAt: Long?, lookUndoAt: Long): Boolean =
+        used < 1 && (lookUndoAt <= 0L || oldestUndoAt == null || oldestUndoAt > lookUndoAt)
+
+    /** This check is the loop guard's second look and undoes it: its undo's time becomes [guardLook]'s stamp. [used]: as
+     *  before [lookUsed] resets it. */
+    fun stampsLook(recheck: Boolean, v: Verdict, used: Int): Boolean = recheck && v == Verdict.UNDO && used > 0
+
+    /** The second looks used after a check: back to 0 when a second look ([recheck]) ends in [Verdict.UNDO] or
+     *  [Verdict.NOT_OFF] (fix 2026-12-06b); an AYN press resets it too (in [AynModeWatch]). */
+    fun lookUsed(used: Int, recheck: Boolean, v: Verdict): Int =
+        if (recheck && (v == Verdict.UNDO || v == Verdict.NOT_OFF)) 0 else used
+    const val RECHECK_PAD_MS = 100L
+    const val NO_ROOT_RECHECK_MS = 11_000L
+    const val NO_ROOT_TRIES = 3
+    /** Docked or not, the check when the TV goes: right after the undock's grace (a mode the dock left on doesn't change). */
+    const val AFTER_UNDOCK_MS = UNDOCK_GRACE_MS + RECHECK_PAD_MS
+
+    /** The undo times still inside the window at [now] (older ones dropped, in place). */
+    fun inWindow(times: ArrayDeque<Long>, now: Long): Int {
+        while (times.isNotEmpty() && now - times.first() >= UNDO_WINDOW_MS) times.removeFirst()
+        return times.size
+    }
+
+    /** The checks after a late AYN press: AYN counts its ~2 s hold from when the press reached it (up to 500 ms after it
+     *  happened), and the release can come right after the press. */
+    val LATE_RECHECK_MS = longArrayOf(3_000L, 6_000L)
+    /** After a late AYN press, this long the drawer's grace doesn't count: up to its last check and the settle after it. */
+    const val LATE_DRAWER_MS = 6_000L + SETTLE_MS + 1_000L
+
+    /** How late an AYN press reached Wayfinder ([ChordRules.HANDED_ON_MS] or more), or null: on time, or no key time. */
+    fun late(now: Long, eventTime: Long): Long? = (now - eventTime).takeIf { eventTime > 0 && it >= ChordRules.HANDED_ON_MS }
+}
+
+/** 1.5 (GitHub #159): the main thread busy, as a Screen log line: a ping that ran [STALL_LINE_MS] or more late (a lower
+ *  bound: the ping goes every [MainStall.PING_MS]), at most one line per [WINDOW_MS], the next one counting the rest. */
+internal class StallLines {
+    private var lineAt: Long? = null
+    private var more = 0
+
+    /** A ping [late] ms late at [now] (uptime): the line's count of the ones not logged since, or null (no line). [startedAt]
+     *  (uptime; 0: unknown): the service's start. For [QUIET_AFTER_START_MS] after it no line, and none counted: Wayfinder's
+     *  own cold start (a Thor still booting) is not a stall worth a line (rc3 device nit: "busy for 944 ms" after a boot). */
+    fun line(late: Long, now: Long, startedAt: Long = 0L): Int? {
+        if (late < STALL_LINE_MS) return null
+        if (startedAt > 0 && now - startedAt < QUIET_AFTER_START_MS) return null
+        val at = lineAt
+        if (at != null && now - at < WINDOW_MS) { more++; return null }
+        lineAt = now
+        return more.also { more = 0 }
+    }
+
+    companion object {
+        const val STALL_LINE_MS = 500L
+        const val WINDOW_MS = 30_000L
+        const val QUIET_AFTER_START_MS = 10_000L
+    }
+}
+
 /** The screens' covers when something around them changes. */
 object BlackCoverRules {
     /** The screens woke ([android.content.Intent.ACTION_SCREEN_ON]): over the lock screen ([locked]) a cover hid it (GitHub
@@ -182,6 +294,11 @@ object MainWatch {
     private var thread: Thread? = null
     private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     private val pong = Runnable { ranAt = android.os.SystemClock.uptimeMillis() }
+    /** The service's start (uptime ms; 0: not yet): no stall line just after it ([StallLines.QUIET_AFTER_START_MS]). */
+    @Volatile private var startedAt = 0L
+
+    /** The service started (or connected again). Any thread. */
+    fun started() { startedAt = android.os.SystemClock.uptimeMillis() }
 
     fun setActive(on: Boolean) = synchronized(lock) {
         active = on
@@ -189,8 +306,12 @@ object MainWatch {
         lock.notifyAll()
     }
 
+    /** 1.5 (GitHub #159): a ping that ran late, as a Screen log line ([StallLines]). This thread only. */
+    private val stalls = StallLines()
+
     private fun loop() {
         var logged = 0L
+        var lined = 0L
         while (true) {
             synchronized(lock) { while (!active) { postedAt = 0L; lock.wait() } }
             val now = android.os.SystemClock.uptimeMillis()
@@ -201,7 +322,15 @@ object MainWatch {
                     val at = android.os.Looper.getMainLooper().thread.stackTrace.take(12).joinToString("\n  at ")
                     android.util.Log.w(TAG, "main thread ${late} ms late:\n  at $at")
                 }
-            } else if (ranAt >= postedAt) { postedAt = now; main.post(pong) }
+            } else if (ranAt >= postedAt) {
+                // the last ping ran: how late it was (from its post to its run), once per ping
+                if (postedAt > 0 && lined != postedAt) {
+                    lined = postedAt
+                    val d = ranAt - postedAt
+                    stalls.line(d, now, startedAt)?.let { more -> ScreenLog.busy(d, more) }
+                }
+                postedAt = now; main.post(pong)
+            }
             try { Thread.sleep(MainStall.PING_MS) } catch (_: InterruptedException) {}
         }
     }

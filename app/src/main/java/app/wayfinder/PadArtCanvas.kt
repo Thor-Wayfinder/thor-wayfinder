@@ -173,8 +173,10 @@ internal fun PadArtCanvas(
         }
         fun style(sz: Float, color: Color, bold: Boolean) =
             TextStyle(fontSize = (sz * k / density).sp, color = color, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
-        fun label(str: String, cx: Float, cy: Float, sz: Float, color: Color = co.ink, bold: Boolean = true, maxW: Float = 0f) {
-            val l = tm.measureMarked(str, style(sz, color, bold), if (maxW > 0f) (maxW * k).toInt() else Int.MAX_VALUE)
+        // 1.5-beta4 (D#128 P4): [name] = a part's or a button's name on the drawing (kept as printed: L10n.NAME)
+        fun label(str: String, cx: Float, cy: Float, sz: Float, color: Color = co.ink, bold: Boolean = true, maxW: Float = 0f, name: Boolean = false) {
+            val l = tm.measureMarked(str, style(sz, color, bold), if (maxW > 0f) (maxW * k).toInt() else Int.MAX_VALUE,
+                if (name) app.wayfinder.L10n.NAME else null)
             drawMarked(l, Offset(X(cx) - l.size.width / 2f, Y(cy) - l.size.height / 2f), color)
         }
         fun path(p: Path, fill: Color?, stroke: Color, sw: Float) = withTransform({ translate(s.ox, s.oy); scale(k, k, Offset.Zero) }) {
@@ -201,7 +203,7 @@ internal fun PadArtCanvas(
                 // the Thor's Home and Back as 1.3 drew them (36 on its r 28 keys)
                 ArtGlyph.HOUSE -> label("⌂", x, y, 36f * rd / 28f, c)
                 ArtGlyph.BACK -> label("↺", x, y, 36f * rd / 28f, c)
-                ArtGlyph.PS -> label("PS", x, y, rd * .9f, c)
+                ArtGlyph.PS -> label("PS", x, y, rd * .9f, c, name = true)
                 ArtGlyph.XBOX -> {
                     drawCircle(c, .6f * rd * k, Offset(X(x), Y(y)), style = st)
                     line(x - .3f * rd, y - .3f * rd, x + .3f * rd, y + .3f * rd, c); line(x + .3f * rd, y - .3f * rd, x - .3f * rd, y + .3f * rd, c)
@@ -252,7 +254,7 @@ internal fun PadArtCanvas(
         // bumpers L1 / R1: pills on the top edge
         for (c in art.ctls) if (c.shape == ArtShape.Bumper) part(c) {
             rrect(c.x - 95f, c.y - 23f, 190f, 46f, 23f, 6f, .9f, fillOf(c), edgeOf(c))
-            label(name(c), c.x, c.y, 42f, labelColor(c))
+            label(name(c), c.x, c.y, 42f, labelColor(c), name = true)
         }
         // triggers L2 / R2: behind them, a little dome (their rounded top), flat underside
         for (c in art.ctls) if (c.shape == ArtShape.Trigger) part(c) {
@@ -265,7 +267,7 @@ internal fun PadArtCanvas(
                 lineTo(X(x0 + 8f), Y(bot)); quadraticBezierTo(X(x0), Y(bot), X(x0), Y(bot - 8f)); close()
             }
             drawPath(dome, fillOf(c)); drawPath(dome, edgeOf(c).copy(alpha = .9f), style = Stroke(6f * k))
-            label(name(c), c.x, c.y + 4f, 42f, labelColor(c))
+            label(name(c), c.x, c.y + 4f, 42f, labelColor(c), name = true)
         }
         for (p in art.parts) if (p.kind == PartKind.HINGE) rrect(p.x, p.y, p.w, p.h, p.r, 3f, .35f, co.face.copy(alpha = co.face.alpha * .4f))
         path(art.bodyPath(), co.face.copy(alpha = co.face.alpha * .55f), co.ink.copy(alpha = .85f), 7f)
@@ -292,14 +294,14 @@ internal fun PadArtCanvas(
         }
         // the touchpad's and Mute's names (build 18, GC11): inside the touchpad, under Mute
         if (!picture) for (p in art.parts) if ((p.kind == PartKind.TOUCHPAD || p.kind == PartKind.MUTE) && p.label != null)
-            label(p.label, p.labelAt?.x ?: p.x, p.labelAt?.y ?: p.y, p.labelSize, co.ink.copy(alpha = .6f), bold = false)
+            label(p.label, p.labelAt?.x ?: p.x, p.labelAt?.y ?: p.y, p.labelSize, co.ink.copy(alpha = .6f), bold = false, name = true)
         // sticks
         for (c in art.ctls) { val sh = c.shape as? ArtShape.Stick ?: continue; part(c) {
             circle(c.x, c.y, sh.well, 4f, .5f, faceDim)
             if (sh.ring > 0f) drawCircle(co.lightRing, sh.ring * k, Offset(X(c.x), Y(c.y)), style = Stroke(8f * k))
             circle(c.x, c.y, sh.cap, 6f, .9f, litFill(c.targets[0]) ?: co.face, edgeOf(c))
             if (picture && c.targets.drop(1).any { it in done }) drawCircle(co.accent.copy(alpha = .28f), sh.cap * .45f * k, Offset(X(c.x), Y(c.y)))
-            label(name(c), c.x, c.y, sh.cap * 48f / 76f, labelColor(c))
+            label(name(c), c.x, c.y, sh.cap * 48f / 76f, labelColor(c), name = true)
         } }
         // the D-pad, with its arrows (a Joy-Con's: four arrow buttons)
         val dirs = listOf(Triple("DU", 0, -1), Triple("DD", 0, 1), Triple("DL", -1, 0), Triple("DR", 1, 0))
@@ -349,26 +351,26 @@ internal fun PadArtCanvas(
             when {
                 look.sideways -> {}
                 look.names == FaceStyle.PLAYSTATION -> FaceMark.of(Vocab.shown(b, look))?.let { drawFaceMark(it, Offset(X(c.x), Y(c.y)), 1.45f * sh.rd * k, col) }
-                else -> label(Vocab.name(b, look), c.x, c.y, sh.rd * 1.25f, col)
+                else -> label(Vocab.name(b, look), c.x, c.y, sh.rd * 1.25f, col, name = true)
             }
         } }
         // Select / Start / a Home going to the game: their marks (the Thor's names beside them)
         for (c in art.ctls) { val sh = c.shape as? ArtShape.Small ?: continue; part(c) {
             circle(c.x, c.y, sh.rd, 6f, .9f, fillOf(c), edgeOf(c))
             glyph(sh.glyph, c.x, c.y, sh.rd, labelColor(c))
-            sh.label?.let { p -> label(name(c), p.x, p.y, sh.labelSize, bold = false) }
+            sh.label?.let { p -> label(name(c), p.x, p.y, sh.labelSize, bold = false, name = true) }
         } }
         for (p in art.parts) if (p.kind == PartKind.KEY) { circle(p.x, p.y, p.r, 6f, .9f); glyph(p.glyph, p.x, p.y, p.r, co.ink.copy(alpha = .8f)) }
         // SL / SR on a Joy-Con's rail
         for (c in art.ctls) { val sh = c.shape as? ArtShape.Rail ?: continue; part(c) {
             rrect(c.x - sh.w / 2, c.y - sh.h / 2, sh.w, sh.h, sh.w / 2, 5f, .9f, fillOf(c), if (changed(c)) co.accentText else edgeOf(c))
-            label(if (c.id == ArtId.SL) "SL" else "SR", c.x + if (c.x < 890f) 34f else -34f, c.y, 30f, if (changed(c)) co.accentText else co.ink)
+            label(if (c.id == ArtId.SL) "SL" else "SR", c.x + if (c.x < 890f) 34f else -34f, c.y, 30f, if (changed(c)) co.accentText else co.ink, name = true)
         } }
         // Wayfinder's own keys (the Thor's Home / Back, a controller's Home while it is the Thor's): dashed, never selectable
         for (p in art.parts) if (p.kind == PartKind.WAYFINDER) {
             circle(p.x, p.y, p.r, 4f, .5f, dashed = true)
             glyph(p.glyph, p.x, p.y, p.r, co.ink.copy(alpha = .6f))
-            p.label?.let { label(it, p.labelAt?.x ?: p.x, p.labelAt?.y ?: (p.y + 62f), p.labelSize, co.ink.copy(alpha = .6f), bold = false) }
+            p.label?.let { label(it, p.labelAt?.x ?: p.x, p.labelAt?.y ?: (p.y + 62f), p.labelSize, co.ink.copy(alpha = .6f), bold = false, name = true) }
         }
         if (picture) {
             // 1.5-beta3 step G (phase 5, G7): the mini drawing: the motion pill as a shape (its words don't read this small),
@@ -442,7 +444,8 @@ internal fun PadArtCanvas(
         if (mode == ArtMode.ON_BUTTON) {
             val items = art.ctls.filter { it.shape != ArtShape.Gyro }.mapNotNull { c -> tagText(c, r, look)?.let { c to it } }
             fun measure(t: Pair<String, Boolean>, w: Float) =
-                tm.measureMarked(t.first, style(36f, if (t.second) co.onAccent else co.accentText, true), ((w - ArtLabels.PAD) * k).toInt())
+                tm.measureMarked(t.first, style(36f, if (t.second) co.onAccent else co.accentText, true), ((w - ArtLabels.PAD) * k).toInt(),
+                    app.wayfinder.L10n.NAME)                                         // 1.5-beta4 (D#128 P4): "Next", "Ctrl+C" as printed
             val laid = items.map { (_, t) -> measure(t, ArtLabels.MAX_W) }
             val placed = ArtLabels.place(art, items.mapIndexed { i, (c, _) -> c to laid[i].size.width / k + ArtLabels.PAD }, viewBox,
                 pills + listOfNotNull(faceBox))
@@ -461,7 +464,7 @@ internal fun PadArtCanvas(
             if (c.shape == ArtShape.Gyro) continue
             val (text, filled) = tagText(c, r, look) ?: continue
             val tc = if (filled) co.onAccent else co.accentText
-            val l = tm.measureMarked(text, style(36f, tc, true), ((c.tag.maxW - 32f) * k).toInt())
+            val l = tm.measureMarked(text, style(36f, tc, true), ((c.tag.maxW - 32f) * k).toInt(), app.wayfinder.L10n.NAME)
             val box = c.tagBox(l.size.width / k + 32f)
             val pts = c.leader(box)
             if (pts.zipWithNext { p, q -> hypot(q.x - p.x, q.y - p.y) }.sum() > 10f)
@@ -645,7 +648,7 @@ internal fun inspectorText(c: ArtCtl, r: PadRemap, look: PadLook, gyro: GyroPill
         // dev build 16 review (WP5-1): the pill's own words ("Motion → …" / "Motion · off") — "Motion — Motion → …" before
         ArtSrc.PadGyro -> (gyro?.text ?: "Motion · off") to "Turn and tilt the controller to aim"
         ArtSrc.Dpad -> "D-pad" to PadRemap.DIRS.count { r.changedAt(it) }.let { n ->
-            listOfNotNull("$n direction${if (n > 1) "s" else ""} changed".takeIf { n > 0 }, "swapped with the left stick".takeIf { r.dpadStick }, "also the left stick".takeIf { r.dpadAlso })
+            listOfNotNull((if (n == 1) "1 direction changed" else "$n directions changed").takeIf { n > 0 }, "swapped with the left stick".takeIf { r.dpadStick }, "also the left stick".takeIf { r.dpadAlso })
                 .joinToString(" · ").ifEmpty { "Each direction can do something else" }.replaceFirstChar { it.uppercase() } }
         is ArtSrc.Part -> {
             val to = r.part(src.code)?.let { d -> r.partTarget(src.code)?.short(look) ?: PadRemap.partWord(d, look) }

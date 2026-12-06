@@ -31,8 +31,12 @@ enum class ThorAction(val title: String, val description: String) {
     /** 1.3 (GitHub #17): AYN's virtual mouse on / off. 1.5-beta2 (Q9, GitHub D#111): while it's on AYN takes the Thor's
      *  face buttons and D-pad, so a combo ending on one of them can't turn it off; Home and Back reach Wayfinder (the Thor's
      *  own names: AYN's mouse is the Thor's). */
-    AYN_MOUSE("Mouse mode (AYN)", "AYN's virtual mouse on or off; click a stick for the pointer. To turn it off, use " +
+    AYN_MOUSE("AYN's mouse mode", "AYN's virtual mouse on or off; click a stick for the pointer. To turn it off, use " +
         "${ThorButton.HOME.printed} + ${ThorButton.BACK.printed}"),     // 1.5-beta2 (Q9, review): 20 words at most, the why above
+    /** 1.5-beta4 (item 8, GitHub #155, D#111; H9 i a): Wayfinder's own Mouse mode ([MouseMode]): a pointer every
+     *  connected controller moves, the same action again turns it off (any combo, Home + A too). AYN's stays above, renamed
+     *  "AYN's mouse mode" (label only: stored bindings keep the enum name, so combos bound to it keep AYN's). */
+    MOUSE("Mouse mode", MouseModeRules.line(ThorButton.R2.printed, ThorButton.L2.printed)),
     /** 1.5-beta2 (Q1, GitHub D#127, #3): a short Mode press for the game on the pressing controller's own pad (the Thor's
      *  copy: the input layer's virtual press). Android turns a Mode the game ignores into Home (Generic.kcm). */
     GUIDE_BUTTON("Guide button (Xbox / PS)", "A press of the Xbox / PS button for the game (Moonlight, Steam Link). " +
@@ -114,7 +118,7 @@ object ActionRegistry {
         ThorAction.TOGGLE_KEEP_AWAKE, ThorAction.FOCUS_SWITCH_UP, ThorAction.FOCUS_SWITCH_DOWN,
         ThorAction.FOCUS_LOCK_TOGGLE, ThorAction.SCREENSHOT, ThorAction.KEYBOARD,
         ThorAction.BRIGHTER, ThorAction.DIMMER, ThorAction.FPS_COUNTER, ThorAction.QUICK_MENU,
-        ThorAction.GAME_CONTROLS, ThorAction.OPEN, ThorAction.CLOSE_APP, ThorAction.SLEEP, ThorAction.AYN_MOUSE, ThorAction.GUIDE, ThorAction.GYRO_TOGGLE,
+        ThorAction.GAME_CONTROLS, ThorAction.OPEN, ThorAction.CLOSE_APP, ThorAction.SLEEP, ThorAction.AYN_MOUSE, ThorAction.MOUSE, ThorAction.GUIDE, ThorAction.GYRO_TOGGLE,
         ThorAction.TOP_BRIGHTER, ThorAction.TOP_DIMMER, ThorAction.BOTTOM_BRIGHTER, ThorAction.BOTTOM_DIMMER,
         ThorAction.LOUDER, ThorAction.QUIETER, ThorAction.TOP_LOUDER, ThorAction.TOP_QUIETER,
         ThorAction.BOTTOM_LOUDER, ThorAction.BOTTOM_QUIETER,

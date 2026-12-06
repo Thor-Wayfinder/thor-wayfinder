@@ -472,7 +472,7 @@ private fun AddList(ui: PanelUi, layout: PanelLayout, page: Int, spot: Spot, blo
     val first = remember { FocusRequester() }
     var picking by remember { mutableStateOf<String?>(null) }
     val choices = remember(layout, page, spot) {
-        PanelGridRules.addable(layout, page, spot.col, spot.row, PanelShortcuts.CATALOG.keys.toList())
+        PanelGridRules.addable(layout, page, spot.col, spot.row, PanelShortcuts.CATALOG.keys.filter { PanelShortcuts.offered(ctx, it) })
     }
     val sections = remember(choices) { addSections(choices).map { AddSection(it.first, it.second) } }
     fun dismiss() { ui.addAt = null; ui.preview = null; ui.focusTo = spot.key }

@@ -59,13 +59,14 @@ class KeyboardOverlay(private val service: AccessibilityService) {
         hide(); show(d, i, secure)
     }
 
-    /** Show on [displayId] (replacing any other placement). True if it's up. GitHub #153: [half], the lower half only (keys on
-     *  the field's own screen, a TV: the app stays in sight above them, as with the keyboard window); else the whole screen. */
-    fun show(displayId: Int, ime: ThorKeyboardService, secure: Boolean = false, half: Boolean = false): Boolean {
-        if (view != null && this.displayId == displayId) { setSecure(secure); return true }
+    /** Show on [displayId] (replacing any other placement). [KeyboardRules.OverlayResult.UP] if it's up, else why not (1.5-beta4,
+     *  T4). GitHub #153: [half], the lower half only (keys on the field's own screen, a TV: the app stays in sight above them, as
+     *  with the keyboard window); else the whole screen. */
+    internal fun show(displayId: Int, ime: ThorKeyboardService, secure: Boolean = false, half: Boolean = false): KeyboardRules.OverlayResult {
+        if (view != null && this.displayId == displayId) { setSecure(secure); return KeyboardRules.OverlayResult.UP }
         hide()
         this.ime = ime
-        val display = service.getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return false
+        val display = service.getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return KeyboardRules.OverlayResult.NO_DISPLAY
         val ctx = service.createDisplayContext(display)
         val wm = ctx.getSystemService(WindowManager::class.java)
         val owner = ComposeOwner()
@@ -101,7 +102,7 @@ class KeyboardOverlay(private val service: AccessibilityService) {
                 (if (secure) WindowManager.LayoutParams.FLAG_SECURE else 0),
             PixelFormat.TRANSLUCENT,
         ).apply {
-            // 1.5-beta3 (step L): the system blur only behind Glass keys (Plain and Black keys draw none)
+            // 1.5-beta3 (step L, PLAIN_LOOK_PLAN phase 2): the system blur only behind Glass keys (Plain and Black keys draw none)
             if (Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled && app.wayfinder.ui.KeyLooks.blurs(service)) {
                 flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
                 blurBehindRadius = MainActivity.BLUR_RADIUS_PX
@@ -113,10 +114,10 @@ class KeyboardOverlay(private val service: AccessibilityService) {
         return try {
             wm.addView(v, lp)
             view = v; this.wm = wm; this.owner = owner; this.displayId = displayId; this.lp = lp
-            true
+            KeyboardRules.OverlayResult.UP
         } catch (e: Exception) {
             Log.w("ThorKeyboard", "overlay on display $displayId failed: ${e.message}")
-            owner.destroy(); false
+            owner.destroy(); KeyboardRules.overlayRefusal(e.message)
         }
     }
 

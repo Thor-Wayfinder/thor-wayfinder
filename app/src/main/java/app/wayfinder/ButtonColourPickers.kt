@@ -6,8 +6,16 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextOverflow
+import app.wayfinder.ui.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -30,6 +38,9 @@ import app.wayfinder.ui.glyphName
  * (the Xbox-way letters: a PlayStation hand sees ✕ ○ □ △ there), and "Reset button colours" (two presses). The badges are
  * drawn in the names of the controller in hand (the Thor's when a Joy-Con is held sideways: its dots have no colour). Down
  * into the pickers lands on the first, as Your own colours' (B11).
+ * 1.5-beta4 (item 15, H15): Your own has a two-way switch, "Face buttons / Other buttons" ([ButtonColourWords.TABS]): the
+ * other one shows a picker per group of the other buttons, by place on every controller ([Vocab.GROUP_ORDER]: shoulders,
+ * sticks, D-pad, middle), headed by the group's badge and name. One Reset for all eight.
  */
 @Composable
 internal fun ButtonColoursBody() {
@@ -47,6 +58,27 @@ internal fun ButtonColoursBody() {
     val ps = look.names == FaceStyle.PLAYSTATION
     val own = AppSettings.buttonOwn.map { c -> c?.let { TokenArgb.of(it) } }
     val first = remember { FocusRequester() }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    GlassSegmentedControl(ButtonColourWords.TABS, tab, Modifier.fillMaxWidth()) { tab = it }
+    if (tab == 1) {
+        Row(Modifier.fillMaxWidth().focusProperties { enter = { arrivalTo(first) } }.focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Vocab.GROUP_ORDER.forEachIndexed { i, group ->
+                val name = ButtonColourWords.GROUPS[i]
+                // a group never picked starts the wheel from a mid grey (its badges stay neutral until a pick)
+                val argb = AppSettings.buttonOthers.getOrNull(group) ?: TokenArgb.GROUP_START.toInt()
+                ColorPick(name, argb, Modifier.weight(1f).then(if (i == 0) Modifier.focusRequester(first).focusGroup() else Modifier),
+                    head = {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            ButtonGlyph(GROUP_HEADS[group], 30.dp, look = look)
+                            Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }) { AppSettings.setButtonGroupColour(group, it) }
+            }
+        }
+        ConfirmButton(ButtonColourWords.RESET, ButtonColourWords.RESET_CONFIRM, { AppSettings.resetButtonColours() }, size = ButtonSize.COMPACT)
+        return
+    }
     Row(Modifier.fillMaxWidth().focusProperties { enter = { arrivalTo(first) } }.focusGroup(),
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         faces.forEachIndexed { slot, p ->
@@ -58,3 +90,6 @@ internal fun ButtonColoursBody() {
     }
     ConfirmButton(ButtonColourWords.RESET, ButtonColourWords.RESET_CONFIRM, { AppSettings.resetButtonColours() }, size = ButtonSize.COMPACT)
 }
+
+/** 1.5-beta4 (item 15): each group's badge on its picker, by [Vocab.GROUP_ORDER]: L1, L3, the D-pad, Start. */
+private val GROUP_HEADS = listOf(ThorButton.L1, ThorButton.L3, ThorButton.UP, ThorButton.START)

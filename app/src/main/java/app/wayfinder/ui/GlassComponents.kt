@@ -115,7 +115,7 @@ fun GlassScreen(
 ) {
     val g = LocalGlass.current
     val realGlass = LocalRealGlass.current
-    // The aurora animates every frame; with real glass there's nothing to animate. 1.5-beta3 (step L, "Existing
+    // The aurora animates every frame; with real glass there's nothing to animate. 1.5-beta3 (step L, PLAIN_LOOK_PLAN "Existing
     // problems" 1): nor when the aurora can't be seen (blobAlpha 0: Black, Your own colours, Plain) — its ~30 fps clock ran
     // there for nothing, and with Light refraction every panel's lens shader with it
     val still = g.blobAlpha == 0f
@@ -229,7 +229,7 @@ fun Modifier.glassSurface(
         shape,
     )
 
-/** 1.5-beta3 (step L): [glassSurface] in the Plain look — the solid card ([GlassColors.panelFill] is
+/** 1.5-beta3 (step L, PLAIN_LOOK_PLAN phase 2): [glassSurface] in the Plain look — the solid card ([GlassColors.panelFill] is
  *  one colour there) and a solid 1 dp outline ([GlassColors.rimTop] = rimBottom): the glass rim's clear middle would fade even
  *  equal colours. No lens, no light, no outer line (the outline reads against the base). */
 private fun Modifier.plainSurface(g: GlassColors, shape: Shape, raised: Boolean, well: Color): Modifier = this
@@ -630,7 +630,7 @@ fun ControllerTextField(
     // thin bar" off have none: its own word says it is up (else B closed the keys, the next B only left the field)
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     val insetsIme = androidx.compose.foundation.layout.WindowInsets.Companion.isImeVisible
-    // 1.5-beta2: Wayfinder Keyboard serving: its own word only. A window that isn't edge-to-edge (Guide & notes)
+    // 1.5-beta2 (hv obs 2): Wayfinder Keyboard serving: its own word only. A window that isn't edge-to-edge (Guide & notes)
     // kept saying "up" in its insets after B closed the keys, so the typing never ended and the next A did nothing
     val imeShown = if (app.wayfinder.keyboard.ThorKeyboardService.instance != null)
         app.wayfinder.keyboard.ThorKeyboardService.upForOwnField else insetsIme
@@ -773,7 +773,7 @@ fun GlassListRow(
     /** 1.5-beta3 step C review (V1, the mockup's order): marks right after the label (a controller's player badge and
      *  battery); the label is cut before them, never they. Not focusable. */
     afterLabel: (@Composable () -> Unit)? = null,
-    /** 1.5-beta3 step H0: this row's help entry (a ROW of HelpText): a "?" at its end (touch) and the help
+    /** 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN N1): this row's help entry (a ROW of HelpText): a "?" at its end (touch) and the help
      *  button on the row; null = none. */
     help: String? = null,
     onClick: () -> Unit,
@@ -856,7 +856,7 @@ internal object RowRules {
     }
 }
 
-/** 1.5-beta3 step H0: [help] = its section's entry (a SECTION of HelpText): a "?" after the header (touch);
+/** 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN N1): [help] = its section's entry (a SECTION of HelpText): a "?" after the header (touch);
  *  the help button on the section's controls comes from `Modifier.helpScope` on them. */
 @Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier, help: String? = null) {
@@ -923,9 +923,10 @@ fun GlassOption(text: String, selected: Boolean, onClick: () -> Unit, modifier: 
                 captionLines: Int = 1) {
     val g = LocalGlass.current
     val shape = RoundedCornerShape(Radii.Control)
+    val sense = LocalWordSense.current                     // 1.5-beta4 (D#128 P4): TalkBack's words in the same sense
     // build 18 (A3): unselected, an opaque well under its glass — the app or the aurora behind can't tint it "half selected"
     FocusableGlass(onClick = onClick, modifier = modifier.focusProperties { canFocus = focusable }
-        .then(if (showText || picture == null) Modifier else Modifier.semantics { contentDescription = tr(text) }), radius = Radii.Control,
+        .then(if (showText || picture == null) Modifier else Modifier.semantics { contentDescription = tr(text, sense) }), radius = Radii.Control,
         focusRequester = focusRequester, focusId = focusId, contentAlignment = Alignment.Center,
         well = if (selected) Color.Unspecified else g.optionWell, role = role) {
         val start = align == Alignment.Start
@@ -951,7 +952,7 @@ fun GlassOption(text: String, selected: Boolean, onClick: () -> Unit, modifier: 
                     // step M: one line, the row's one size; a name wider than its cell lowers that size for the whole row
                     val base = if (tight) androidx.compose.material3.MaterialTheme.typography.labelMedium
                         else androidx.compose.material3.MaterialTheme.typography.labelLarge
-                    Text(text, color = if (selected) g.onAccent else g.textSecondary,
+                    Text(text, color = if (selected) g.chipInk else g.textSecondary,                        // 1.5-beta4 (R11)
                         style = base.copy(fontSize = androidx.compose.ui.unit.TextUnit(fit.value, androidx.compose.ui.unit.TextUnitType.Sp)),
                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
                         onTextLayout = { r ->
@@ -960,15 +961,15 @@ fun GlassOption(text: String, selected: Boolean, onClick: () -> Unit, modifier: 
                         })
                 }
                 // dev build 15 (WP2): a name with PlayStation's marks draws them as shapes
-                if (fit == null && (showText || picture == null)) GlyphText(text, color = if (selected) g.onAccent else g.textSecondary,
+                if (fit == null && (showText || picture == null)) GlyphText(text, color = if (selected) g.chipInk else g.textSecondary,
                     style = if (tight) androidx.compose.material3.MaterialTheme.typography.labelMedium
                         else androidx.compose.material3.MaterialTheme.typography.labelLarge,
                     // 1.5-beta3 step C: under a picture the words may take two lines ("Stays where you send it" in a narrow tile)
                     maxLines = if (picture != null) 2 else 1, overflow = TextOverflow.Ellipsis)
-                if (caption != null) GlyphText(caption, color = if (selected) g.onAccent.copy(alpha = 0.85f) else g.textSecondary,
+                if (caption != null) GlyphText(caption, color = if (selected) g.chipInk.copy(alpha = 0.85f) else g.textSecondary,
                     style = androidx.compose.material3.MaterialTheme.typography.labelSmall, maxLines = captionLines, overflow = TextOverflow.Ellipsis)
             }
-            if (selected) Icon(androidx.compose.material.icons.Icons.Rounded.Check, null, tint = g.onAccent,
+            if (selected) Icon(androidx.compose.material.icons.Icons.Rounded.Check, null, tint = g.chipInk,
                 modifier = Modifier.align(Alignment.TopEnd)
                     .padding(top = if (tight) 3.dp else 4.dp, end = if (tight) 4.dp else 6.dp).size(if (tight) 12.dp else 14.dp))
         }

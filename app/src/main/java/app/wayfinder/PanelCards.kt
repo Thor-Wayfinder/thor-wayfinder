@@ -227,7 +227,7 @@ object PanelCardRules {
     }
 }
 
-/** 1.5-beta3 (step P): the Details card's readouts. Pure (DetailsCardTest). */
+/** 1.5-beta3 (step P, PANEL_WIDGETS_PLAN idea 2): the Details card's readouts. Pure (DetailsCardTest). */
 object DetailsItems {
     val NAMES = linkedMapOf(
         "cpu" to "CPU", "gpu" to "GPU", "fan" to "Fan", "battery" to "Battery", "power" to "Power", "ram" to "RAM",
@@ -276,38 +276,103 @@ object DetailsItems {
 object MediaNow {
     data class Now(val app: String, val title: String, val artist: String?, val playing: Boolean)
 
-    /** The active session: playing first, else the most recent paused one. Off the main thread. */
-    fun read(): Now? = PServiceBridge.exec(DUMP)?.let { parse(it) }
+    /** The active session: playing first, else the most recent paused one. Off the main thread. b4c device pass: the
+     *  clock a session's `updated=` is written in (elapsedRealtime), read when the dump is back ([reallyPlays]). */
+    fun read(): Now? = PServiceBridge.exec(DUMP)?.let { parse(it, android.os.SystemClock.elapsedRealtime()) }
 
     // pservice returns ONE line of output: the lines are joined on the device with a record
     // separator (0x1e), split here. Titles are media metadata — any app's text: a tab or newline in
     // one could forge a "package=" line (security review 2026-09-25). So: a separator titles don't
     // carry (any 0x1e inside a title is deleted first — pass-2 review), the exact shape of each
-    // line (6-space indent), and a real package name.
-    private const val DUMP = "dumpsys media_session | tr -d '\\036' | grep -E '^      (package=|state=PlaybackState|metadata:)' | tr '\\n' '\\036'"
+    // line, and a real package name. 1.5-beta4 (GitHub #153): any indent, but one record's lines all
+    // carry its "package=" line's indent ([records]): Android 14 and later may indent the dump otherwise.
+    private const val DUMP = "dumpsys media_session | tr -d '\\036' | grep -E '^ +(package=|state=PlaybackState|metadata:)' | tr '\\n' '\\036'"
 
-    /** [read]'s parse of [DUMP]'s one line (pure: MediaNothingTest). */
-    fun parse(out: String): Now? {
-        var pkg: String? = null; var state = -1; var desc: String? = null
-        val found = mutableListOf<Now>()
+    /** One session of [DUMP]'s line: its app, its state (-1: no state line) and its description (null: none read). b4c
+     *  device pass: its state line's speed and update time (elapsedRealtime ms), null when that line is not of [TIMING]'s
+     *  exact shape. */
+    internal data class Record(val pkg: String, val state: Int, val desc: String?, val speed: Float? = null, val updated: Long? = null)
+
+    /** 1.5-beta4 (GitHub #153): the state number of a "state=PlaybackState {state=…," line. Android 13 writes `state=3,`,
+     *  Android 14 and later `state=PLAYING(3),` (PlaybackState.toString): the number is read either way, never the word.
+     *  The Odin 3 runs Android 15: the old pattern read no session there, for any app (the card stayed blank). */
+    private val STATE_NUMBER = "state=PlaybackState \\{state=(?:[A-Z_]+\\((\\d+)\\)|(\\d+)),"
+
+    /** b4c device pass: the speed and update time that follow the state, in the order both Android 13 and 15 print them
+     *  (PlaybackState.toString: position, buffered position, speed, updated). Read only at that exact place: what comes
+     *  after (custom actions' names) is the app's own text. */
+    private val TIMING = Regex("^ +$STATE_NUMBER position=-?\\d+, buffered position=-?\\d+, speed=(-?\\d+\\.\\d+(?:E-?\\d+)?), updated=(-?\\d+),")
+
+    /** [DUMP]'s line as sessions (pure: MediaNowFormatTest). A record starts at a "package=" line of exactly that shape with a
+     *  real package name (any indent); its state and metadata lines must carry the same indent, other lines are not read.
+     *  A "package=" line of any other shape ends the record before it (its lines never go to the session above). */
+    internal fun records(out: String): List<Record> {
+        val pkgLine = Regex("^( +)package=([A-Za-z0-9_.]+)$")
+        val anyPkg = Regex("^ +package=")
+        val stateLine = Regex("^( +)$STATE_NUMBER")
+        val metaLine = Regex("^( +)metadata: size=\\d+, description=(.*)$")
+        val found = mutableListOf<Record>()
+        var indent: String? = null; var pkg: String? = null; var state = -1; var desc: String? = null
+        var speed: Float? = null; var updated: Long? = null
         fun flush() {
-            val p = pkg; val d = desc
-            if (p != null && d != null && d != "null" && (state == 2 || state == 3)) {
-                val parts = d.split(", ")
-                found += Now(p, parts[0], parts.getOrNull(1)?.takeIf { it.isNotBlank() && it != "null" }, state == 3)
-            }
-            pkg = null; state = -1; desc = null
+            pkg?.let { found += Record(it, state, desc, speed, updated) }
+            indent = null; pkg = null; state = -1; desc = null; speed = null; updated = null
         }
-        val pkgLine = Regex("^ {6}package=([A-Za-z0-9_.]+)$")
-        val stateLine = Regex("^ {6}state=PlaybackState \\{state=(\\d+),")
-        val metaLine = Regex("^ {6}metadata: size=\\d+, description=(.*)$")
         for (l in out.split('\u001e')) {
-            pkgLine.find(l)?.let { m -> flush(); pkg = m.groupValues[1].takeIf { Shell.isPkg(it) }; return@let }
-                ?: stateLine.find(l)?.let { m -> state = m.groupValues[1].toIntOrNull() ?: -1 }
-                ?: metaLine.find(l)?.let { m -> desc = m.groupValues[1] }
+            val p = pkgLine.find(l)
+            if (p != null || anyPkg.containsMatchIn(l)) {
+                flush()
+                if (p != null && Shell.isPkg(p.groupValues[2])) { indent = p.groupValues[1]; pkg = p.groupValues[2] }
+                continue
+            }
+            if (pkg == null) continue
+            stateLine.find(l)?.takeIf { it.groupValues[1] == indent }?.let { m ->
+                state = (m.groupValues[2].ifEmpty { m.groupValues[3] }).toIntOrNull() ?: -1
+                TIMING.find(l).let { t -> speed = t?.groupValues?.get(3)?.toFloatOrNull(); updated = t?.groupValues?.get(4)?.toLongOrNull() }
+                return@let
+            } ?: metaLine.find(l)?.takeIf { it.groupValues[1] == indent }?.let { m -> desc = m.groupValues[2] }
         }
         flush()
-        return found.firstOrNull { it.playing } ?: found.firstOrNull()
+        return found
+    }
+
+    /** 1.5-beta4 (GitHub #153): PlaybackState's states of a player at work: playing (3), fast forwarding (4), rewinding (5),
+     *  buffering (6), connecting (8), skipping to the previous (9), the next (10) or a queue item (11). The card shows them as
+     *  playing, so it doesn't blink out while a video buffers. */
+    private val LIVE_STATES = setOf(3, 4, 5, 6, 8, 9, 10, 11)
+
+    /** b4c device pass (media card): a session left in a live state still showed as playing (Spotify buffering, speed
+     *  0, last updated 3 days before; nothing played). A [LIVE_STATES] session plays only when it moves (playing, fast
+     *  forwarding, rewinding: speed not 0) or, for the in-between states (buffering, connecting, skipping), when its state
+     *  changed in the last [FRESH_MS] ([now] and [Record.updated] in elapsedRealtime ms). Not readable (no speed, no update
+     *  time, no [now]): playing, as before. Every app the same way. Pure. */
+    internal fun reallyPlays(r: Record, now: Long?): Boolean = when {
+        r.state !in LIVE_STATES -> false
+        r.state in MOVING_STATES -> (r.speed ?: 1f).let { it > 0f || it < 0f }
+        else -> now == null || r.updated == null || now - r.updated <= FRESH_MS
+    }
+    private val MOVING_STATES = setOf(3, 4, 5)
+    /** How long a buffering, connecting or skipping state counts as playing after it was set. */
+    const val FRESH_MS = 30_000L
+
+    /** [read]'s parse of [DUMP]'s one line (pure: MediaNowParseTest, MediaNowFormatTest). A paused session (2) shows with its
+     *  title only. 1.5-beta4 (GitHub #153): a live one ([LIVE_STATES]) with no title (no metadata, "null", a blank title)
+     *  shows too, with an empty [Now.title] (the card puts the app's name there). The playing one with a title first, then
+     *  any playing one, then the most recent paused one. b4c device pass: a live state that doesn't really play
+     *  ([reallyPlays], at [now]) shows as paused (its title, the play button), as a paused one. */
+    fun parse(out: String, now: Long? = null): Now? {
+        val found = records(out).mapNotNull { r ->
+            val d = r.desc?.takeIf { it != "null" }
+            val parts = d?.split(", ")
+            val title = parts?.get(0)?.takeIf { it.isNotBlank() && it != "null" }
+            val artist = parts?.getOrNull(1)?.takeIf { it.isNotBlank() && it != "null" }
+            when {
+                reallyPlays(r, now) -> Now(r.pkg, title ?: "", if (title != null) artist else null, true)
+                (r.state == 2 || r.state in LIVE_STATES) && title != null -> Now(r.pkg, title, artist, false)
+                else -> null
+            }
+        }
+        return found.firstOrNull { it.playing && it.title.isNotEmpty() } ?: found.firstOrNull { it.playing } ?: found.firstOrNull()
     }
 
     /** Previous / play-pause / next to the active session. Android's media-key route went to the
@@ -339,18 +404,9 @@ object MediaNow {
      *  the panel card's read. */
     fun nothingPlaying(raw: String?): Boolean {
         if (raw == null) return false
-        var pkg: String? = null
-        var live = false
-        val pkgLine = Regex("^ {6}package=([A-Za-z0-9_.]+)$")
-        val stateLine = Regex("^ {6}state=PlaybackState \\{state=(\\d+),")
-        for (l in raw.split('\u001e')) {
-            pkgLine.find(l)?.let { m -> pkg = m.groupValues[1].takeIf { Shell.isPkg(it) }; return@let }
-                ?: stateLine.find(l)?.let { m ->
-                    val st = m.groupValues[1].toIntOrNull() ?: -1
-                    if (pkg != null && st >= 0 && st !in IDLE_STATES) live = true
-                }
-        }
-        return !live
+        // 1.5-beta4 (GitHub #153): [records], so Android 14 and later's `state=PLAYING(3)` is read too (it said "Nothing
+        // playing" after every media press on an Odin 3)
+        return records(raw).none { it.state >= 0 && it.state !in IDLE_STATES }
     }
     /** PlaybackState's none, stopped and error: no player to reach. */
     private val IDLE_STATES = setOf(0, 1, 7)

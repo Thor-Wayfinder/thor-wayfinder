@@ -317,7 +317,7 @@ internal class PanelUi {
     /** A touch drag going on. */
     var drag by mutableStateOf<ArrangeDrag?>(null)
     val sheetOpen: Boolean get() = addAt != null || options != null || topRow || details || choose ||
-        PanelShortcuts.pairsOpen || PanelShortcuts.shotAskOpen
+        PanelShortcuts.pairsOpen || PanelShortcuts.shotAskOpen || ClusterTune.listOpen
 }
 
 /**
@@ -537,6 +537,12 @@ internal fun PagedPanel(first: FocusRequester, header: FocusRequester, close: ()
     var wideFailed by remember { mutableStateOf(false) }
     LaunchedEffect(sideWanted) { wideFailed = !QuickPanelWindow.setWide(sideWanted) && sideWanted }
     DisposableEffect(Unit) { onDispose { QuickPanelWindow.setWide(false) } }
+    // 1.5-beta4 (GitHub #156): ClusterTune's first answer never opens its list over a sheet or while arranging
+    DisposableEffect(ui) {
+        val busy = { sheetUp() || ui.arranging }
+        ClusterTune.panelBusy = busy
+        onDispose { if (ClusterTune.panelBusy === busy) ClusterTune.panelBusy = null }
+    }
     val wide = sheet && QuickPanelWindow.wide
     val inPanel = !sheet || (wideFailed && !wide)
 
@@ -595,6 +601,8 @@ internal fun PagedPanel(first: FocusRequester, header: FocusRequester, close: ()
             if (ui.choose) DetailsSheet(choose = true) { ui.choose = false; if (ui.options == null) ui.focusTo = ArrangeKeys.DETAILS_ID else ui.backToOptions = true }
             if (PanelShortcuts.pairsOpen) PanelPairsDialog(close) { PanelShortcuts.pairsOpen = false }
             if (PanelShortcuts.shotAskOpen) PanelShotSheet(close) { PanelShortcuts.shotAskOpen = false }
+            // 1.5-beta4 (GitHub #156): the ClusterTune tile's list
+            if (ClusterTune.listOpen) PanelClusterTuneSheet { ClusterTune.listOpen = false }
             // Arrange (SPEC 3): B leaves it; with something lifted B puts it back (a layer deeper)
             app.wayfinder.ui.BackLayer(enabled = ui.arranging, onBack = { done() }) {
                 app.wayfinder.ui.BackLayer(enabled = ui.lift != null, onBack = { cancelLift() }) {

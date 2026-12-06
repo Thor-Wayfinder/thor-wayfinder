@@ -103,6 +103,9 @@ object InputMonitor {
      *  button whose job is that button of the copy / a controller's pad ("TU" lines: wfpad, wfhid tagged by ExtPads); code 0
      *  = every one let go (the input layer's engine gone). */
     @Volatile var turboListener: ((Int, Int, Long, Int) -> Unit)? = null
+    /** 1.5-beta4 review: "N -", the helper gave Android's Back for a Thor's Back it could not write into AYN's pad
+     *  ([ButtonEngine.replayWentSoft]). */
+    @Volatile var softBackListener: (() -> Unit)? = null
     /** Input layer: (printed evdev code, 1 = down / 0 = up) of a button the current app's remap
      *  sends to Wayfinder — a keyboard key or a Wayfinder action ([PadRemap]). */
     @Volatile var extListener: ((Int, Int) -> Unit)? = null
@@ -163,6 +166,7 @@ object InputMonitor {
                 }
                 if (p[0] == "P") { PadLayerCtl.onStatus(line.removePrefix("P ")); continue }   // input layer status
                 if (p[0] == "Z") { ExtPadsCtl.onLine(line); continue }                       // external controllers
+                if (p[0] == "N" && p.getOrNull(1) == "-") { softBackListener?.invoke(); continue }   // 1.5-beta4: a Back went as Android's
                 if (p[0] == "B" && p.size == 3) {   // a screen's brightness (answer to "Q")
                     val d = p[1].toIntOrNull(); val v = p[2].toFloatOrNull()
                     if (d != null && v != null) ScreenLevels.onHelperLevel(d, v)

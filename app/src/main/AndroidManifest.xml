@@ -31,6 +31,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
+    <!-- 1.5-beta4 (GitHub #156): the ClusterTune tile calls ClusterTune's app API (its provider). QUERY_ALL_PACKAGES makes it
+         visible today; this keeps it so if that permission ever goes. Nothing new is exported. -->
+    <queries>
+        <provider android:authorities="com.aure.clustertune.api" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"

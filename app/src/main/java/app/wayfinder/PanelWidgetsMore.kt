@@ -342,7 +342,7 @@ private fun PerfWidget(size: CellSize, env: WidgetEnv) {
     fun pill(s: String) = Overlays.pill(s, Overlays.panelOrigin())
     val pickPerf: (Int) -> Unit = { level ->
         if (!arranging) {
-            if (tuner != null) pill(PerfWords.tunerPill(tuner))
+            if (tuner != null) pill(PerfWords.tunerPill(tuner, ClusterTune.apiSeen))
             else { PanelShortcuts.touch("perf"); QuickSettings.setPerformance(ctx, level); again(PerfWords.REREAD_MS, PerfWords.FAN_REREAD_MS) }
         }
     }
@@ -574,7 +574,11 @@ internal object PerfWords {
     const val FAN_REREAD_MS = 2000L
     fun hz(hz120: Boolean): String = if (hz120) "120 Hz" else "60 Hz"
     fun tunerLine(tuner: String): String = "$tuner manages the CPU"
-    fun tunerPill(tuner: String): String = "$tuner manages the CPU: Wayfinder leaves performance to it"
+    /** 1.5-beta4 (H26 a): [ctTile] ClusterTune 1.5 or later answers: the pill points to the ClusterTune tile. */
+    fun tunerPill(tuner: String, ctTile: Boolean = false): String = tunerPillBase(tuner).let { base ->
+        if (ctTile && tuner == "ClusterTune") "$base. $CT_POINTER" else base }
+    private fun tunerPillBase(tuner: String): String = "$tuner manages the CPU: Wayfinder leaves performance to it"
+    const val CT_POINTER = "Add the ClusterTune tile to switch its profiles"
 }
 
 internal object SoundWords {

@@ -28,6 +28,9 @@ object Tuners {
         return cached
     }
 
+    /** 1.5-beta4 (GitHub #156): ClusterTune is installed (with Pulse too: [KNOWN] checks ClusterTune first). */
+    fun clusterTune(ctx: Context) = installed(ctx) == "ClusterTune"
+
     /** Pulse also sets the fan mode and the refresh rate: then those stand down too. */
     fun ownsFanAndHz(ctx: Context) = installed(ctx) == "Pulse"
     /** D-13: the quick panel's Fan / Refresh rate tile pressed with Pulse installed ([what]: "the fan"). */

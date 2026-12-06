@@ -277,10 +277,16 @@ object ExtPadsCtl {
         runCatching { pad.fields.firstOrNull { it.idx == f } }.getOrNull()?.let { Vocab.spareName(it.page, it.usage, pad.kind) }
     }
     /** 1.5-beta2 (GitHub #137): the name of the button [pad]'s mapping moved Home to ("touchpad click" after its PS took Back);
-     *  null = Home on its own Home button, or a field without a known name. */
+     *  null = Home on its own Home button, or a field without a known name (fix round b4i: a numbered button too, unless
+     *  the pad's own Home field is another one: [Vocab.movedHomeName]). */
     private fun movedHome(pad: Pad): String? = ExtRules.mapTargets(pad.mapping)["HO"]?.let { f ->
-        runCatching { pad.fields.firstOrNull { it.idx == f } }.getOrNull()
-            ?.takeIf { !Vocab.homeField(it.page, it.usage, pad.kind) }?.let { Vocab.spareName(it.page, it.usage, pad.kind) }
+        runCatching {
+            val kind = pad.kind
+            val fields = pad.fields.toList()
+            fields.firstOrNull { it.idx == f }?.let { h ->
+                Vocab.movedHomeName(h.page, h.usage, kind, fields.any { it.idx != f && Vocab.homeField(it.page, it.usage, kind) })
+            }
+        }.getOrNull()
     }
     /** Game controls' header on its tab: the positions it has in [gameKey] without a face of its own there. */
     fun usualXbox(key: String, gameKey: String): Boolean {
@@ -300,6 +306,13 @@ object ExtPadsCtl {
     fun liveKeyOfSrc(src: Int): String? = pads["hidraw${src - 1}"]?.takeIf { !it.away }?.key?.takeIf { it.isNotEmpty() }
     /** dev build 18f: [seatPad] is the docked one (the Thor's own buttons are off) — false: by its switch, merged. */
     val seatDocked: Boolean get() = dockedPad() != null
+    /** 1.5-beta4 (item 6, H8 (i) a): the docked controller's face of its own choosing (Nintendo, Xbox or PlayStation,
+     *  [FaceRules.ownWhenDocked]); null = none docked, or Automatic / Like the Thor (the Thor's face). The copy's profile
+     *  carries it ([FaceRules.dockedCopy]); the rename way's reader sends it. */
+    fun dockedOwnFace(): FaceStyle? {
+        val key = dockedPad()?.key?.takeIf { it.isNotEmpty() } ?: return null
+        return appCtx?.let { FaceRules.ownWhenDocked(faceChoice(it, key)) }
+    }
     /** dev build 17 (review G-ENG-1): the controller playing as the Thor's own reader, as a raw source ([press]) — only while
      *  its keys count as the Thor's (it feeds the copy, or plays under the Thor's name); null otherwise. dev build 18f: by its
      *  switch too ([seatPad]). */
@@ -405,7 +418,7 @@ object ExtPadsCtl {
 
     /** Aim with motion: stick (0 off · 1 left · 2 right), sensitivity 1..50, flags (1 invert x · 2 invert y · 4 swap).
      *  dev build 16 (WP4): a data class — its page's value ([gyro]) or one game's / app's ([gyroFor], critique M4). */
-    /** Aim with motion's sensitivity: its range and the value before any change; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    /** Aim with motion's sensitivity: its range and the value before any change; 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
     const val GYRO_MIN = 1
     const val GYRO_MAX = 50
     const val GYRO_DEFAULT = 10
@@ -566,7 +579,9 @@ object ExtPadsCtl {
         val docked = seatPad()?.key                             // dev build 18f: by its switch too — the Thor's controls
         for (p in pads.values.filter { it.key.isNotEmpty() }) {
             val k = p.key
-            val src = PadControls.resolve(ctx, gameKey, k, docked = k == docked)
+            // 1.5-beta4 (item 8, H9 iv a): Mouse mode on, every controller plays the Thor's controls (Mouse mode's), its own
+            // controls back once it ends ([ForegroundAppService]'s toggle calls this again)
+            val src = if (MouseMode.on) PadSource.Thor else PadControls.resolve(ctx, gameKey, k, docked = k == docked)
             // ExtEngine: its own keys / macros / mouse sticks; plain: nothing of the Thor's either; else the Thor's
             when (src) {
                 is PadSource.Own -> ownRemaps[srcOf(p.node)] = PadProfiles.get(src.key).remap ?: PadRemap()

@@ -99,6 +99,18 @@ object ScreenRules {
     const val TYPE_OVERLAY = 4
     const val TYPE_VIRTUAL = 5
 
+    /** 1.5-beta4 (T6): a display's type for the "screens:" log line. */
+    fun typeName(type: Int?): String = when (type) {
+        null -> "unread"
+        SecondDisplay.TYPE_UNKNOWN -> "UNKNOWN"
+        SecondDisplay.TYPE_INTERNAL -> "INTERNAL"
+        TYPE_EXTERNAL -> "EXTERNAL"
+        TYPE_WIFI -> "WIFI"
+        TYPE_OVERLAY -> "OVERLAY"
+        TYPE_VIRTUAL -> "VIRTUAL"
+        else -> type.toString()
+    }
+
     /**
      * [f] as Wayfinder counts it, [top] being the device's main screen (always BUILT_IN).
      * - BUILT_IN: one of the device's own panels ([SecondDisplay.builtIn]). [oneScreenHook] (debug builds only, the test of a
@@ -311,7 +323,7 @@ object Screens {
     /**
      * The one-screen test hook (#153 Q5): a debug build on the Thor acts as a one-screen device (its bottom panel left out).
      * Debug builds only: the property is read by DebugHooks, which exists only in app/src/debug, so a release build has
-     * neither the class nor the property's name, and BuildConfig.DEBUG
+     * neither the class nor the property's name (RELEASE_CHECKLIST: the release dex has no "onescreen" string), and BuildConfig.DEBUG
      * keeps the look-up out of release too. The screens are read again at the next display change.
      */
     fun oneScreenHook(): Boolean = BuildConfig.DEBUG && runCatching {

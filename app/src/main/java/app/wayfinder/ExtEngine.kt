@@ -41,6 +41,8 @@ object ExtEngine {
     /** A connected controller's OWN controls (Game controls → that controller), else the Thor's ([remap]). */
     @Volatile var padRemap: (Int) -> PadRemap? = { null }
     private fun remapOf(src: Int): PadRemap? = if (src > 0) padRemap(src) ?: remap else remap
+    /** 1.5-beta4 (review): controller [src]'s controls now ([remapOf]), for Mouse mode's L3 + R3 hold ([ButtonEngine]). */
+    fun remapFor(src: Int): PadRemap? = remapOf(src)
     /** Build 18 (review, GitHub #81): controller [src]'s hold-to-shift button (§6l, null = none) — what its gate withholds
      *  is no sign of a Home already down ([ButtonEngine.onGated]). */
     fun shiftOf(src: Int): ThorButton? = remapOf(src)?.shift
@@ -121,6 +123,9 @@ object ExtEngine {
     }
     /** A new profile, the layer off: stop macros, release everything. */
     fun releaseAll() { h.post { reset() } }
+    /** 1.5-beta4 (E1): [releaseAll], then [then] on this thread once all of it is let go. Mouse mode's end sends "R" here,
+     *  so every mouse line queued before it (a held click's up, a stick's move) reaches the helper before the device goes. */
+    fun releaseAll(then: () -> Unit) { h.post { reset(); then() } }
 
     /** Home / Back pressed on one controller ([src]): only what IT holds goes — another player's macros, keys and mouse
      *  stick keep going (dev build 14, combos 5: either player's Home stopped the other's). */
@@ -172,8 +177,9 @@ object ExtEngine {
         if (!down && (m[c] ?: 0) == 0) return false
         ref(m, c, down); return true
     }
-    private fun pad(b: ThorButton, down: Boolean, who: Int) {
-        val c = PadRemap.outCode(b) ?: return
+    private fun pad(b: ThorButton, down: Boolean, who: Int) { padCode(PadRemap.outCode(b) ?: return, down, who) }
+    /** One code on the game's pad (a button, a D-pad direction, or 1.5-beta4's Guide = Home's code). */
+    private fun padCode(c: Int, down: Boolean, who: Int) {
         val src = srcOf(who)
         if (!ref(padDown, whoOf(src, c), down)) return
         if (src == 0) InputMonitor.send("G p $c ${if (down) 1 else 0}") else padSink(src, c, if (down) 1 else 0)
@@ -198,6 +204,7 @@ object ExtEngine {
             is RemapTarget.Button -> pad(t.b, down, who)
             is RemapTarget.Buttons -> (if (down) t.bs else t.bs.reversed()).forEach { pad(it, down, who) }
             RemapTarget.None -> {}
+            RemapTarget.Guide -> padCode(PadRemap.HOME_CODE, down, who)      // 1.5-beta4 (H12 a): the Guide, held as the button is
             is RemapTarget.Key -> key(t.code, down, src, t.meta)
             is RemapTarget.Keys -> if (t.inOrder) { if (down) type(t.codes, src) }
                 else (if (down) t.codes else t.codes.reversed()).forEach { key(it, down, src) }

@@ -31,7 +31,7 @@ object Backup {
     const val MAX_BYTES = 2 * 1024 * 1024
 
     /** What a backup holds (the Thor's files; the controllers' group is [BackupRules.PAD_FILES]). Not: runtime state
-     *  (thor_sleep_state, thor_perf), WebView's files. */
+     *  (thor_sleep_state, thor_perf, 1.5: thor_screen_log, the Screen log), WebView's files. */
     val FILES = listOf(
         "thor_settings", "thor_apps", "thor_games", "thor_panel", "thor_deck", "thor_lights",
         "thor_layouts", "thor_keyboard", "thor_audio", "thor_volume", "thor_companion", "thor_sleep", "gyro",

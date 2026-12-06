@@ -1,7 +1,7 @@
 package app.wayfinder
 
 /*
- * 1.5-beta3 step H0: the "?" sheets'
+ * 1.5-beta3 step H0 (phase 0): the "?" sheets'
  * registry. Every card a "?" (or the controller's help button) can open has an entry here; every card that opens nothing
  * says why in [HelpText.noSheet]. Pure Kotlin: HelpTextTest reads it, and the source rules read its literals (rule 9 Never
  * words, curly quotes, no em dash, no typed buttons or places). So: plain string literals only, never a raw string.
@@ -31,7 +31,7 @@ package app.wayfinder
  * placeholder, and its rules that need final words read every entry. A text that changes goes through the same rules.
  */
 
-/** What an entry is. NONE, HIDDEN and LATER are not kinds of entry: they are [HelpText.noSheet]. */
+/** What an entry is (HELP_OVERHAUL_PLAN 2.1). NONE, HIDDEN and LATER are not kinds of entry: they are [HelpText.noSheet]. */
 enum class HelpKind {
     /** A setting card's sheet: its "?" (touch) and the help button on any control in the card. */
     CARD,
@@ -113,7 +113,7 @@ object HelpText {
     /** Where Game controls is drawn: a game's page, over a game, a controller's every-game editor (ExtPadsPage). */
     val GAME_CONTROLS_PAGES: List<String> = listOf(GAME, PLAY, PAD)
 
-    /** Every shipped sheet, by id (as the code is today). */
+    /** Every shipped sheet, by id (HELP_OVERHAUL_PLAN section 3, as the code is today). */
     val entries: Map<String, Help> = listOf(
         // ── 3.1 Controller ──
         card(NavCards.LAYER, "ControllerPage.kt", "ControllerPage.kt#GameControlsWhereCard", "PadLayerCtl.kt#init", "PadLayerCtl.kt#setMode", "PadLayerCtl.kt#need", "PadLayerCtl.kt#appsOwnOn", "PadLayerCtl.kt#isSetUp", "PadLayerCtl.kt#keep", "pref:layer_mode", "pref:layer_mode_before_off", "Words.kt#emergencyOff", seeAlso = listOf(NavCards.FEATURES_GC.id), paras = listOf(
@@ -148,10 +148,11 @@ object HelpText {
             "While Game controls run, games get Wayfinder's copy of the Thor's controller, and AYN's own is usually set aside. Off (the default): games list the copy as “Odin Controller”, like AYN's. On: “Odin Controller (Wayfinder)”, so you can tell the two apart when a game still shows both.",
             "After a change, an emulator that saved your buttons under the other name may ask you to set them up again. It only acts while Game controls are on. The What games see card above shows the name.")),
         // ── 3.3 a controller's page ──
-        own("pad:face", "Face buttons: every app", C, PAD, "FaceStyleControl.kt", "FaceStyleControl.kt#PadFaceCard", "ExtPadsCtl.kt#faceChoice", "ExtPadsCtl.kt#setFaceChoice", "pref:pface_", "FaceStyles.kt#ControllerKind", "ExtPadsCtl.kt#seatPad", paras = listOf(
+        own("pad:face", "Face buttons: every app", C, PAD, "FaceStyleControl.kt", "FaceStyleControl.kt#PadFaceCard", "ExtPadsCtl.kt#faceChoice", "ExtPadsCtl.kt#setFaceChoice", "pref:pface_", "FaceStyles.kt#ControllerKind", "ExtPadsCtl.kt#seatPad", "FaceStyles.kt#ownWhenDocked", paras = listOf(
             "Which of this controller's face buttons confirms and which goes back, in Wayfinder, Android and every game. Automatic (the default): its maker's layout, so PlayStation and Xbox controllers confirm with the bottom button and Nintendo ones with the right one. A controller Wayfinder doesn't know does as the Thor.",
             "Like the Thor: the Thor's style now, shown only where Automatic means something else. Nintendo, Xbox or PlayStation: that layout. It is remembered for this controller.",
-            "On Automatic, a Nintendo controller still takes a game's own face buttons from Game controls. Docked, or while it plays as the Thor's controller, it follows the Thor's style, and the card says which button confirms then.")),
+            // 1.5-beta4 (item 6, H8): docked, its own explicit choice applies; undocked as the Thor's, the choice is greyed
+            "On Automatic, a Nintendo controller still takes a game's own face buttons from Game controls. Docked, Nintendo, Xbox or PlayStation stays its own; Automatic follows the Thor's style. Undocked as the Thor's controller, the choice is greyed. The card says which button confirms.")),
         card(NavCards.PAD_GAMES, "ControllerPage.kt", "ControllerPage.kt#ControllerDetailPage", "PadControls.kt#Mode", "PadControls.kt#thorsCopy", "PadControls.kt#remove", "PadControls.kt#bringBack", "Words.kt#seatGames", paras = listOf(
             "What Game controls do on this controller. Like the Thor's (the default): each game's Game controls work on it too, wherever Game controls work. That is button changes, keys, macros, rapid fire, sticks as a mouse and stick shapes.",
             "Its own: one set of controls for every game, made with Edit its own controls. A game can still have its own for this controller, on its tab in that game's Game controls. Plain: each button is itself in every game.",
@@ -319,10 +320,12 @@ object HelpText {
             "Makes the built-in speakers clearer, louder and wider: the community's Thor speaker tuning, EQ by Joey of Retro Handhelds. It adds {n:SpeakerTune.OUTPUT_GAIN_DB} with a limiter so it doesn't crackle, and a stereo widener. Off by default.",
             "It plays only on the speakers and pauses by itself while headphones, USB audio, Bluetooth or HDMI play. Turning Equalizer off (on by default) leaves only the widener, to hear the difference. Stereo width goes from Off up to {n:SpeakerTune.WIDTH_MAX}, {n:SpeakerTune.WIDTH_DEFAULT} by default.",
             "Turning it on pauses an equalizer app like JamesDSP: switch it back on yourself if you want it again. The widener needs the Thor's system service and restarts the Thor's audio once per restart, with a moment of silence.")),
-        card(NavCards.HEADEQ, "Hub.kt", "HeadphoneEq.kt#Out", "const:HeadphoneEq.BANDS", "const:HeadphoneEq.LOW", "const:HeadphoneEq.HIGH", "const:HeadphoneEq.RANGE_DB", paras = listOf(
-            "Gives each output its own sound: Wired (the headphone jack), USB (headsets and DACs) and Bluetooth. Each one keeps its own EQ, so it follows what you plug in. Editing picks the output to change, and the one playing now has a note mark.",
+        card(NavCards.HEADEQ, "Hub.kt", "HeadphoneEq.kt#Out", "HeadphoneEq.kt#importTo", "EqImport.kt#readFile", "const:HeadphoneEq.BANDS", "const:HeadphoneEq.LOW", "const:HeadphoneEq.HIGH", "const:HeadphoneEq.RANGE_DB", paras = listOf(
+            "Wired (the headphone jack), USB (headsets and DACs) and Bluetooth each keep their own EQ, so it follows what you plug in. Editing picks the one to change; the one playing has a note mark.",
             "EQ picks a preset: Off (the default), More bass, Warm, Clear voices, V-shape or Custom. The curve has {n:HeadphoneEq.BANDS} points from {n:HeadphoneEq.LOW} to {n:HeadphoneEq.HIGH}, each up to {n:HeadphoneEq.RANGE_DB} up or down.",
-            "Drag a point, or press {menu:A}, pick a point with left and right on the D-pad, move it with up and down, then press {menu:A} or {menu:B}. Changing a preset makes it Custom. It never plays on the speakers or over HDMI.")),
+            "Drag a point, or press {menu:A}, pick a point with left and right on the D-pad, move it with up and down, then press {menu:A} or {menu:B}. Changing a preset makes it Custom. It never plays on the speakers or over HDMI.",
+            // 1.5-beta4 item 16 (GitHub D#113, H17)
+            "Import… reads AutoEQ or Equalizer APO text files, and JamesDSP presets (only their EQ). It becomes this output's Custom; moving a point starts from it.")),
         card(NavCards.BOOST, "Hub.kt", "SpeakerTune.kt#BOOST_STEPS", "pref:volume_boost", "const:SpeakerTune.BOOST_STEPS", "const:PanelShortcuts.BOOST_TILE_STEPS", paras = listOf(
             "Makes everything louder than the maximum: {n:SpeakerTune.BOOST_STEPS}, with a limiter so it doesn't crackle. Off by default. It works on every output: the speakers, headphones and Bluetooth.",
             "With the speaker fix playing, the boost is added to the fix; with a headphones EQ, to that EQ. With headphones, start low: it goes past their usual maximum. The quick panel's Volume boost tile steps through {n:PanelShortcuts.BOOST_TILE_STEPS}, then Off.")),
@@ -357,9 +360,10 @@ object HelpText {
         card(NavCards.REFRACTION, "Hub.kt", "Hub.kt#StyleCard", "AppSettings.kt#setRefractionOn", "pref:refraction", "ui/GlassLens.kt#supported", "CardShown.kt#shown", kind = I, parent = NavCards.STYLE, paras = listOf(
             "On (the default): the glass edges catch the light. With Aurora the glass also bends the colours behind its edges; with What's behind, what's behind stays live, so it is blurred, not bent. Off: plain frosted glass.",
             "It needs Android 13 or later and shows while the look draws glass. With Black it is the only glass setting left, since Black's edges still catch the light.")),
-        card(NavCards.BUTTON_COLOURS, "Hub.kt", "ButtonColourPickers.kt#ButtonColoursBody", "Words.kt#ButtonColourWords", "AppSettings.kt#chooseButtonColours", "pref:button_colours", "ui/TokenArgb.kt#faceColour", "ui/TokenArgb.kt#FACE_THOR", "ui/TokenArgb.kt#thorSlot", paras = listOf(
+        card(NavCards.BUTTON_COLOURS, "Hub.kt", "ButtonColourPickers.kt#ButtonColoursBody", "Words.kt#ButtonColourWords", "AppSettings.kt#chooseButtonColours", "pref:button_colours", "ui/TokenArgb.kt#faceColour", "ui/TokenArgb.kt#FACE_THOR", "ui/TokenArgb.kt#thorSlot", "AppSettings.kt#setButtonGroupColour", "FaceStyles.kt#groupSlot", "ui/ControlGlyphs.kt#otherBadge", paras = listOf(
             "How Wayfinder colours the face buttons wherever it draws one as a badge, and on the controller drawings. Coloured (the default) uses the built-in colours: an Xbox controller's green, red, blue and yellow, on the Thor's letters too, and PlayStation's coloured marks. One colour draws them in the text colour, like the other buttons.",
-            "Your own gives one colour wheel and colour code per face button, each headed by that button as your controller names it. A colour goes with its letter or mark, wherever the button names put it, and the letter or mark stays readable on it. Reset button colours, pressed twice, brings back the built-in colours.",
+            "Your own gives a colour wheel and colour code per face button, headed by that button as your controller names it. A colour goes with its letter or mark, wherever the names put it.",
+            "Its Other buttons side colours the shoulders, sticks, D-pad and middle buttons, by place, on every controller. A group never picked looks as before. Reset button colours, pressed twice, resets them all.",
             "Thor rainbow colours them like the Thor's own buttons: red, yellow, blue and green, each by the letter printed on it, whatever names the face buttons use.")),
         card(NavCards.ANIMATE, "Hub.kt", "Hub.kt#AnimateCard", "pref:animate_moves", "ForegroundAppService.kt#performSwapOrSend", "ScreenCapture.kt#isAvailable", paras = listOf(
             "On (the default): a short slide plays when you move or swap an app to the other screen, so you see where it went. It waits until the app has really arrived. Off: apps change screens at once.",
@@ -390,7 +394,7 @@ object HelpText {
             "When the Thor wakes, it turns back on only what it turned off itself: something that was already off stays off. Off (the default): Wi-Fi, Bluetooth and sync stay as they are while it sleeps.",
             "It never acts while docked on an external display, and it needs the Thor's system service. With SleepManager installed, the page says so: use one app for sleep, not both.")),
         own("sleep:wifi", "Wi-Fi", C, HubPage.SLEEP, "SleepPage.kt", "pref:wifi", "Sleep.kt#sleepActions", paras = listOf(
-            "On (the default): Wi-Fi is turned off while the Thor sleeps, and back on when it wakes. If Wi-Fi was already off, it stays off, and in airplane mode Wi-Fi is left alone. Off: Wi-Fi stays on while it sleeps.")),
+            "On (the default): Wi-Fi is turned off while the Thor sleeps, and back on when it wakes, in airplane mode too. If Wi-Fi was already off, it stays off. Off: Wi-Fi stays on while it sleeps.")),
         own("sleep:bt", "Bluetooth", C, HubPage.SLEEP, "SleepPage.kt", "pref:bluetooth", "Sleep.kt#sleepActions", paras = listOf(
             "Off (the default): Bluetooth stays on while the Thor sleeps. On: it is turned off while the Thor sleeps, and back on when it wakes, if it was on. While Bluetooth is off, a Bluetooth controller or earbuds can't reach the Thor, so leave this off if you wake it with a Bluetooth controller.")),
         own("sleep:tailscale", "Tailscale", C, HubPage.SLEEP, "SleepPage.kt", "pref:tailscale", "Sleep.kt#sendTailscale", paras = listOf(
@@ -425,6 +429,11 @@ object HelpText {
             "With the cable on, Wayfinder can't see the lid move: plug it in with the lid open. Android may still turn the screens off once as it clicks on. While the lid reads closed, the power button may not wake the Thor: unplug the cable or wake it another way. It needs the lid sensor, read through the Thor's system service.")),
         own("sleep:undock", "Sleep when undocked", C, HubPage.SLEEP, "SleepPage.kt", "pref:display_gone", "Sleep.kt#displayListener", paras = listOf(
             "On: unplugging the Thor from a dock or TV, its last external display, puts it to sleep like a press on the power button. Off (the default): it stays awake when you unplug it. It needs the Thor's system service.")),
+        // 1.5-beta4 (2026-12-05): written from WifiScanGuard.kt (design A)
+        card(NavCards.WIFI_GUARD, "SleepPage.kt", "SleepPage.kt#SleepWifiGuardCard", "pref:wifi_guard", "WifiScanGuard.kt#WifiScanRules", "WifiScanGuard.kt#WifiScanWatch", "WifiScanGuard.kt#restartReceiver", "const:WifiScanRules.TICK_MS", "const:WifiScanRules.FOLLOW_MS", paras = listOf(
+            "Near some Wi-Fi 7 routers, a bug can leave Android's Wi-Fi scanner stuck. It then keeps one core busy and the Thor hot, even asleep, until the Thor restarts.",
+            "On (the default): Wayfinder checks the scanner every minute while the Thor runs, screen off included, and when the screen comes on. If it looks busy, it checks again after {s:WifiScanRules.FOLLOW_MS}. If it stays stuck, Wayfinder moves it to a small core so the Thor stays cool, and a notification offers Restart, which fixes it. It never restarts the Thor by itself.",
+            "Off: nothing is checked. It needs the Thor's system service, and what it did shows in the log on this page.")),
         own("sleep:stats", "Standby", S, HubPage.SLEEP, "SleepPage.kt", "Sleep.kt#SleepEngine", "const:SleepEngine.MIN_STATS_MS", "const:SleepEngine.STATS_DAYS", "const:SleepEngine.SESSION_MIN_MS", paras = listOf(
             "How fast the battery drains while the Thor sleeps. The last sleep shows how long it lasted, the battery it used and how much of it was deep sleep.",
             "The figures come from sleeps of {h:SleepEngine.MIN_STATS_MS} or more off the charger, in the last {n:SleepEngine.STATS_DAYS} days. They give the average drain per hour, how long a full battery would last asleep, and the best and the worst sleep. A sleep shorter than {min:SleepEngine.SESSION_MIN_MS}, or on the charger, isn't counted.",
@@ -447,9 +456,14 @@ object HelpText {
         own("lights:colour", "Colour", S, HubPage.LIGHTS, "LightsPage.kt", "LightsPage.kt#SwatchRows", "LightsPage.kt#WheelAndCode", "LightsPage.kt#WheelBesideCode", "ui/ColorControls.kt#ColorWheel", "ui/ColorControls.kt#HexColorField", "const:LightsPage.PALETTE", paras = listOf(
             "Pick one of the {n:LightsPage.PALETTE} colours made to look right on the rings, use the wheel, or type a colour code. With the wheel focused, point the right stick at a colour: its direction picks the colour, and how far you push makes it stronger.",
             "Or press {menu:A} on the wheel and steer with the D-pad or the left stick. Left and right go around the wheel, up makes the colour stronger and down paler. {menu:A} or {menu:B} finishes. The line under the wheel says what the buttons do now.")),
-        card(NavCards.LIGHTS_FOLLOW, "LightsPage.kt", "LightsPage.kt#LightsBrightness", "lights/StickLights.kt#LightProfile", "const:StickLights.FOLLOW_MS", paras = listOf(
-            "Brightness sets how bright the rings are, from very dim to full, for every effect but AYN's own and Off. Follow the screens' brightness, on: the rings dim and brighten with the screens, checked every {s:StickLights.FOLLOW_MS}. The slider then sets how bright they are with the screens at full.",
-            "They follow the brighter screen; a screen Wayfinder turned off doesn't count. Off (the default): the rings stay at the slider's brightness.")),
+        card(NavCards.LIGHTS_FOLLOW, "LightsPage.kt", "LightsPage.kt#LightsBrightness", "lights/StickLights.kt#LightProfile", "lights/LightSettings.kt#read", "const:StickLights.FOLLOW_MS", paras = listOf(
+            "Brightness sets how bright the rings are, from very dim to full, for every effect but AYN's own and Off. Follow the screens' brightness, on (the default on a new install): the rings dim and brighten with the screens, checked every {s:StickLights.FOLLOW_MS}. The slider then sets how bright they are with the screens at full.",
+            "They follow the brighter screen; a screen Wayfinder turned off doesn't count. Off: the rings stay at the slider's brightness. An update keeps the choice you had.")),
+        // 1.5-beta4 item 14 (GitHub D#154)
+        card(NavCards.LIGHTS_LOW, "LightsPage.kt", "LightsPage.kt#LowBatteryCard", "Words.kt#LowBatteryWords", "lights/LightSettings.kt#chooseLowOn", "lights/LightSettings.kt#chooseLowLevel", "pref:low_on", "pref:low_level", "lights/LightAlert.kt#LowBatteryRule", "lights/LightAlert.kt#AlertBlink", "lights/StickLights.kt#alertOn", "lights/StickLights.kt#holdAlert", "ForegroundAppService.kt#lowWatch", "const:LightAlert.LOW_DEFAULT", "const:LightAlert.BURST_COUNT", "const:LightAlert.BURST_REST_MS", "const:LightAlert.HOLD_MS", paras = listOf(
+            "On (the default, at {n:LightAlert.LOW_DEFAULT}): when the battery is at or below the level you pick and the Thor isn't plugged in, the stick rings blink red: {n:LightAlert.BURST_COUNT} blinks, then a {s:LightAlert.BURST_REST_MS} rest. Plugging in stops it, and your own lights come back as you set them, AYN's own included. Off: the rings stay as you set them.",
+            "It shows while a screen is on, both screens dark included, and Do Not Disturb doesn't mute it. It lights rings you or AYN turned off too. It needs Stick lights on in Features and Wayfinder running.",
+            "While you pick lights on a lights page, it waits {s:LightAlert.HOLD_MS} so you can see your choice.")),
         own("lights:split", "Each stick its own side", C, HubPage.LIGHTS, "LightsPage.kt", "LightsPage.kt#LightsColumn", "lights/StickLights.kt#LightProfile", paras = listOf(
             "For Screen colour. On: the left ring shows the colour of the left half of the screen, the right ring the right half. Off (the default): both rings show the main colour of the whole screen.")),
         own("lights:from", "Colour from", C, HubPage.LIGHTS, "LightsPage.kt", "LightsPage.kt#LightsColumn", "lights/StickLights.kt#LightProfile", paras = listOf(
@@ -477,6 +491,14 @@ object HelpText {
         card(NavCards.KB_NUMBERS, "KeyboardPage.kt", "KeyboardPage.kt#KeyboardPage", "keyboard/KeyboardSettings.kt#numberRow", "pref:number_row", "keyboard/KeyboardSettings.kt#chooseNumberRow", "keyboard/KeyboardLayouts.kt#hintFor", paras = listOf(
             "Off, the default: the numbers are on the ?123 page. Or hold a key of the top row and let go to type the small digit on it. On: a row of keys from 1 to 0 sits above the letters, on the letters page only. The small digits on the top row go, and holding those keys gives their accents instead.",
             "On the same screen the keyboard is a little taller while this is on, so the letter keys keep their size. With the controller, the key lit when the keys open is still the middle one of the letters. Up from the number row reaches the buttons above the keys. A change shows at once.")),
+        // 1.5-beta4 (batch 7, swipe typing, GitHub D#123; H14)
+        card(NavCards.KB_SWIPE, "KeyboardPage.kt", "keyboard/KeyboardSettings.kt#swipe", "pref:swipe", "keyboard/KeyboardSettings.kt#chooseSwipe", "keyboard/KeyboardUi.kt#glideGestures", "keyboard/Glide.kt#GlideDecoder", "keyboard/KeyboardController.kt#glided", "keyboard/KeyboardController.kt#glideLayout", seeAlso = listOf(NavCards.KB_SWIPE_BLOCK.id), paras = listOf(
+            "On, the default: slide a finger across the letters and the word goes in when you lift. A tap still types one letter, and holding a key still gives its accents. The controller types as before.",
+            "Swiped words get their spaces by themselves, and punctuation goes right after the word. The other words your swipe could be show above the keys until the next key: tap one to put it in instead. Backspace right after a swipe deletes the whole word.",
+            "Swipe reads a word list for each language and learns nothing. It is not in Japanese, Chinese, Korean, Ukrainian, Arabic or Hebrew, nor in password and number boxes.")),
+        card(NavCards.KB_SWIPE_BLOCK, "KeyboardPage.kt", "keyboard/KeyboardSettings.kt#swipeBlock", "pref:swipe_block", "keyboard/KeyboardSettings.kt#chooseSwipeBlock", "keyboard/Glide.kt#decode", "keyboard/WordList.kt#parse", seeAlso = listOf(NavCards.KB_SWIPE.id), paras = listOf(
+            "On, the default: swipe never offers a swear word, not even among the other words above the keys. Off: a swear word goes in only when your swipe matches it best, and never shows among the other words.",
+            "Slurs never come from swipe, whatever this says. Typing letter by letter types any word, as before.")),
         card(NavCards.KB_LOOK, "KeyboardPage.kt", "KeyboardPage.kt#KeyLookCard", "keyboard/KeyboardSettings.kt#keyStyle", "pref:kb_style", "ui/KeyboardLook.kt#KeyLook", "ui/KeyboardLook.kt#keyboardColoursFor", "ui/KeyboardLook.kt#blurs", seeAlso = listOf(NavCards.STYLE.id), paras = listOf(
             "How the keys of Wayfinder Keyboard and Keyboard & mouse look; each picture shows real keys in your colours. Plain, the default (after an update too): solid keys with no gloss. Glass: see-through keys with a gloss; on the other screen and on Keyboard & mouse the game behind them is blurred, when Android allows it. Black keys: black keys on a black board for OLED screens, with only the letters and the accent in colour.",
             "Appearance's Style doesn't change the keys, but with the app on Plain and High contrast on, in {place:appearance}, Plain and Black keys get it too. Keyboard & mouse's Guide tab keeps the app's own look. A change reaches open keys at once.")),
@@ -486,19 +508,20 @@ object HelpText {
         card(NavCards.KB_CLEAR, "KeyboardPage.kt", "KeyboardPage.kt#KeyClearRow", "keyboard/KeyboardSettings.kt#keyClear", "pref:kb_clear", "ui/KeyboardLook.kt#seeThrough", "ui/TokenArgb.kt#faceFloor", "const:TokenArgb.CLEAR_MAX", "const:TokenArgb.CLEAR_STEP", kind = I, parent = NavCards.KB_LOOK, paras = listOf(
             "How much of the game shows through the keys, up to {n:TokenArgb.CLEAR_MAX}, in steps of {n:TokenArgb.CLEAR_STEP}. Off, the default: the keys cover the game behind them.",
             "The letters, Enter and Shift, and the controller's ring stay solid. Each key keeps enough of its colour for its letters to stay readable over a white, black or busy game. With Glass keys on the other screen and on Keyboard & mouse, what shows through is blurred; otherwise it is sharp. It works with any key colours on the other screen's keys and on Keyboard & mouse, but not on the Guide tab.")),
-        own("keyboard:languages", "Languages", S, HubPage.KEYBOARD, "KeyboardPage.kt", "KeyboardPage.kt#LanguageTile", "keyboard/KeyboardSettings.kt#toggleLayout", "keyboard/KeyboardSettings.kt#setLayouts", "pref:layouts", "keyboard/KeyboardLayouts.kt#defaultLayoutIds", "keyboard/KeyboardLayouts.kt#newLayoutsInDefaults", "pref:new_layouts_default", "keyboard/KeyboardUi.kt#composingLine", "const:Layouts.ALL", seeAlso = listOf(NavCards.LANGUAGE.id), paras = listOf(
+        own("keyboard:languages", "Languages", S, HubPage.KEYBOARD, "KeyboardPage.kt", "KeyboardPage.kt#LanguageTile", "keyboard/KeyboardSettings.kt#toggleLayout", "keyboard/KeyboardSettings.kt#setLayouts", "pref:layouts", "keyboard/KeyboardLayouts.kt#defaultLayoutIds", "keyboard/KeyboardLayouts.kt#installSinceOf", "pref:install_since", "keyboard/Hangul2Set.kt#Hangul2Set", "keyboard/KeyboardUi.kt#composingLine", "const:Layouts.ALL", seeAlso = listOf(NavCards.LANGUAGE.id), paras = listOf(
             "The languages Wayfinder Keyboard types, {n:Layouts.ALL} in all. The ones you use come first, in the order the globe key steps through them; press one to turn it off. Add a language lists the others.",
-            "At first you get your device's languages plus English (US), Japanese or Chinese among them only on a new install. Change language with the globe key, {btn:SELECT}, or by holding Space.",
-            "Japanese turns romaji into kana and Chinese turns pinyin into characters. {btn:L1} or {btn:R1} picks a word, and so does a digit of the number row while it shows. In Japanese {menu:Y} converts and {btn:START} puts the word in; in Chinese {menu:Y} puts it in. Not offered: Traditional Chinese, Korean, Indic and Vietnamese.")),
+            "At first you get your device's languages plus English (US), Japanese, Chinese or Korean among them only on a new install. Change language with the globe key, {btn:SELECT}, or by holding Space.",
+            "Japanese turns romaji into kana and Chinese turns pinyin into characters. {btn:L1} or {btn:R1} picks a word, and so does a digit of the number row while it shows. In Japanese {menu:Y} converts and {btn:START} puts the word in; in Chinese {menu:Y} puts it in.",
+            "Korean builds each syllable as you type; Shift gives ㄲ ㄸ ㅃ ㅆ ㅉ ㅒ ㅖ. Not offered: Traditional Chinese, Indic and Vietnamese.")),
         card(NavCards.KB_PADS, "DeckEditor.kt", "DeckEditor.kt#DeckEditorSection", "deck/DeckSettings.kt#autoPick", "pref:auto_pick", "deck/DeckSettings.kt#padFor", "deck/DeckSettings.kt#choose", "pref:per_app", "pref:last_pad", "deck/DeckPads.kt#recommendedPad", "deck/DeckShown.kt#open", paras = listOf(
             "On, the default: Keyboard & mouse opens on the pad that fits the app in front. RetroArch gets the Emulator pad, streaming apps the Trackpad, PC emulators such as GameNative the PC keys, video apps the Video pad and music apps the Media pad; any other app goes by the kind it declares, else the PC keys. Pick another pad in an app and that app keeps your choice.",
             "Off: it always opens on the last pad you used; the choices made for each app are kept for when you turn it back on. Either way, a pad hidden in Which pads show is never opened: the last pad you used opens instead, or the first one shown.")),
         card(NavCards.KB_SHOWN, "DeckEditor.kt", "DeckEditor.kt#PadsShownCard", "deck/DeckShown.kt#togglePad", "deck/DeckShown.kt#open", "deck/DeckShown.kt#tabs", "deck/DeckShown.kt#next", "deck/DeckShown.kt#oneMode", "pref:pads_hidden", "pref:modes_hidden", paras = listOf(
             "Which pads and trackpad modes Keyboard & mouse shows: all of them, the default. Press a pad's tile to hide its tab, and again to show it. A hidden pad leaves the tabs and {btn:L1} and {btn:R1} skip it; an app that would open on it opens on the last pad you used, or the first one shown, and keeps its own pick for later. The Guide tab always stays.",
             "Trackpad modes work the same way: the trackpad's mode button steps through the ones shown, and with one left it stays in that mode. At least one pad and one mode always stay shown. While My pad is hidden, its buttons can still be made below.")),
-        card(NavCards.KB_SPEED, "DeckEditor.kt", "DeckEditor.kt#DeckEditorSection", "deck/DeckSettings.kt#pointerSpeed", "pref:pointer_speed", "deck/PointerSpeed.kt#PointerSpeed", "const:PointerSpeed.MIN", "const:PointerSpeed.MAX", "const:PointerSpeed.DEFAULT", paras = listOf(
+        card(NavCards.KB_SPEED, "DeckEditor.kt", "DeckEditor.kt#DeckEditorSection", "deck/DeckSettings.kt#pointerSpeed", "pref:pointer_speed", "deck/PointerSpeed.kt#PointerSpeed", "const:PointerSpeed.MIN", "const:PointerSpeed.MAX", "const:PointerSpeed.DEFAULT", "MouseMode.kt#remap", paras = listOf(
             "How far the pointer moves for a finger on Keyboard & mouse's trackpad, in Mouse and Touch. {n:PointerSpeed.MIN} is the slowest and {n:PointerSpeed.MAX} the fastest; {n:PointerSpeed.DEFAULT}, the default, is the speed it always had. The plus and minus beside the trackpad change the same setting.",
-            "Direct has no speed: there the trackpad is the game's screen, one to one. A stick set to Mouse in Game controls has its own Pointer speed, on the same scale.")),
+            "Direct has no speed: there the trackpad is the game's screen, one to one. A stick set to Mouse in Game controls has its own Pointer speed, on the same scale. Mouse mode's pointer moves at this speed.")),
         card(NavCards.KB_MYPAD, "DeckEditor.kt", "DeckEditor.kt#DeckEditorSection", "DeckEditor.kt#AddCustomKey", "DeckEditor.kt#parseCombo", "DeckEditor.kt#CustomKeyRow", "deck/DeckSettings.kt#custom", "pref:custom", "deck/VirtualInput.kt#type", kind = S, paras = listOf(
             "Your own buttons for the My pad tab of Keyboard & mouse. Each one either types a text you save, or presses keys, like a PC game's quick save. Pick Types text or Presses keys, give it a name, then write the text or the keys. With none made yet, examples are one press away.",
             "Write keys with a plus between them: Ctrl, Alt, Shift or Win, then one key, such as Esc, Enter, Tab, Space, an arrow, PgUp, F1 to F12, a letter or a digit (Ctrl+Z, Alt+Enter). A button with no name takes the start of what you wrote. Delete asks twice. A text skips the letters a PC keyboard can't type, such as é or emoji.")),
@@ -541,11 +564,14 @@ object HelpText {
         card(NavCards.FEATURES_GC, "Hub.kt", "Hub.kt#FeaturesPage", "PadLayerCtl.kt#appsOwnOn", "PadLayerCtl.kt#Mode", "Features.kt#gameControls", "Features.kt#justScreens", "Features.kt#everything", seeAlso = listOf(NavCards.LAYER.id), paras = listOf(
             "Game controls give each game its own buttons, sticks, gyro and macros, opened with {combo:GAME_CONTROLS} in a game. This card's row says where they work now: Everywhere, Games you set up, or Off when they work nowhere. It says Apps set to On when they work nowhere but an app has its own set to On.",
             "Press the row to change it at {path:layer}, its one place. A new install starts with Games you set up (the default); an update keeps its choice, or Everywhere from a version that had none. Just switching screens sets Nowhere; Everything brings back where they ran before, or Games you set up.")),
-        own("features:deck", "Keyboard & mouse", C, HubPage.FEATURES, "Hub.kt", "Features.kt#enableDeck", "Features.kt#allows", "pref:feat_deck", "SearchIndex.kt#search", "Features.kt#justScreens", "ScreenGate.kt#TV_KEYS_MOUSE", seeAlso = listOf(NavCards.KB_PADS.id), paras = listOf(
+        own("features:deck", "Keyboard & mouse", C, HubPage.FEATURES, "Hub.kt", "Features.kt#enableDeck", "Features.kt#allows", "pref:feat_deck", "SearchIndex.kt#search", "Features.kt#justScreens", "ScreenGate.kt#TV_KEYS_MOUSE", "MouseMode.kt#MouseMode", "MouseMode.kt#MouseModeRules", "ButtonEngine.kt#clicksDown", seeAlso = listOf(NavCards.KB_PADS.id), paras = listOf(
             "Keyboard & mouse puts keys, a trackpad and the game's guide on the other screen, opened with {combo:KEYBOARD} in a game or with its quick panel tile. On (the default): its combo and its tile work; the combo also needs More combos on.",
             "Off: its combo does nothing, its tile is hidden and Search leaves its action out. Your pads, pointer speed and own buttons are kept, with their settings on {path:keyboard:deck}. Just switching screens turns it off and Everything turns it back on.",
             // GitHub #153: the deck needs the other screen (ScreenGate KEYBOARD, ShortcutReasons deck)
-            "It needs two screens, and says so with one screen or on a TV. A USB or Bluetooth keyboard and mouse work as usual.")),
+            // 1.5-beta4 (item 8, H9 iii a): there its combo turns Mouse mode on and off instead (ScreenGate's redirect)
+            "It needs two screens. With one screen or on a TV, {combo:KEYBOARD} turns Mouse mode on and off instead. A USB or Bluetooth keyboard and mouse work as usual.",
+            // 1.5-beta4 (2026-12-03): Mouse mode's controls and its stick-click hold
+            "In Mouse mode {btn:R2} clicks (held, it drags) and {btn:L2} right clicks. Holding {btn:L3} and {btn:R3} for {s:MouseModeRules.HOLD_MS} turns it on or off on any controller; a tap stays the game's.")),
         own("features:lights", "Stick lights", C, HubPage.FEATURES, "Hub.kt", "Features.kt#enableLights", "pref:feat_lights", "CardShown.kt#pageShown", "GamePage.kt#GameAppSections", paras = listOf(
             "On (the default): Wayfinder drives the lights around the sticks, with its effects, its colours and each game's own lights. Off: Wayfinder leaves AYN's own lights alone, and Stick lights leaves the More page, Search and the games' pages. Your light settings are kept for when you turn it back on.")),
         // ── 3.17 Help & status ──
@@ -562,13 +588,18 @@ object HelpText {
             "Game controls work through the input layer: a copy of the Thor's controller that Wayfinder gives to games in place of AYN's own, so it can change their buttons. This row shows its state.",
             "Working means games get the copy; compatibility mode means AYN's controller didn't restart and stays, hidden from games. “off: press to turn it on” means {path:layer} is set to Nowhere. “off for this app” means it doesn't run for the app that has the controller. Stopped gives the reason.",
             "A press on a stopped layer tries again, and from Nowhere it goes back to where it ran before, or Everywhere. For an app it is off for, a press changes nothing.")),
-        own("help:others", "Other apps on this Thor", S, HubPage.HELP, "Hub.kt", "OtherApps.kt#detected", "OtherApps.kt#toWarn", "Tuners.kt#installed", paras = listOf(
+        own("help:others", "Other apps on this Thor", S, HubPage.HELP, "Hub.kt", "OtherApps.kt#detected", "OtherApps.kt#toWarn", "Tuners.kt#installed", "ClusterTune.kt#press", paras = listOf(
             "Shown only when another app does the same job as a part of Wayfinder. Handled means Wayfinder steps aside by itself. With ClusterTune it leaves the CPU alone, and with Pulse also the GPU, the fan and the refresh rate. With SleepManager, its sleep actions and lid guard stay off unless you turn them on.",
+            "With ClusterTune 1.5 or later, the quick panel's ClusterTune tile switches its profiles.",
             "Can conflict means both would act: Mjolnir on the Home button, BiFrost on the stick lights, OdinTools on performance and the fan. These are listed only while they are active, not just installed, and BiFrost only while Stick lights isn't on AYN's own. Each row opens the page where you choose.")),
-        own("help:black", "Bottom screen stays black", C, HubPage.HELP, "Hub.kt", "ForegroundAppService.kt#repairBottom", "ForegroundAppService.kt#toggleSecondScreen", "ForegroundAppService.kt#onRawDoubleTap", "BlackScreen.kt#BottomRepair", paras = listOf(
-            "Double tap a black bottom screen to turn it back on. It works whatever made it black: Wayfinder's own blank, AYN's bottom screen off mode, its panel's power cut by another app or tool, or a brightness near zero. All but the first need the Thor's system service, which reads the touches.",
+        own("help:black", "Bottom screen stays black", C, HubPage.HELP, "Hub.kt", "ForegroundAppService.kt#repairBottom", "ForegroundAppService.kt#toggleSecondScreen", "ForegroundAppService.kt#onRawDoubleTap", "BlackScreen.kt#BottomRepair", "AynModeWatch.kt#AynModeWatch", paras = listOf(
+            "Double tap a black bottom screen to turn it back on. It works whatever made it black: Wayfinder's own blank, AYN's bottom screen off mode, its panel's power cut by another app or tool, or a brightness near zero. All but the first need the Thor's system service, which reads the touches. While {path:panel:ayn} is on, AYN's bottom screen off mode is undone as it comes on, unless you just chose it in AYN's drawer.",
             "Turn it back on does the same, touch or no touch, and a brightness near zero goes back to a low level you can see. Still dark? A pop-up on the top screen says to lock the Thor and wake it.",
             "“Bottom screen off / on” does the same while the screen is dark. If only one app stays black, move it to the top screen and back.")),
+        // 1.5 (GitHub #159): the Screen log
+        card(NavCards.HELP_SCREEN_LOG, "Hub.kt", "Hub.kt#ScreenLogCard", "ScreenLog.kt#ScreenLog", "AynModeWatch.kt#AynModeWatch", "const:ScreenLogRules.MAX_LINES", paras = listOf(
+            "What the screens did lately: sleep and wake, each screen going off and on, Wayfinder's own blank and why, AYN's own bottom screen off and what Wayfinder did about it. It keeps the last {n:ScreenLogRules.MAX_LINES} lines on this Thor. It never records what is on the screens, only the name of an app whose rule turned the bottom screen off.",
+            "Copy report copies the Thor's model, Wayfinder's version, the settings that matter here and the whole log, ready to paste into a bug report. It can name apps you use, so read it before you post it.")),
         card(NavCards.BACKUP, "Hub.kt", "Hub.kt#BackupSection", "Backup.kt#FILES", "Backup.kt#make", "ProfileShare.kt#save", "ProfileShare.kt#send", "const:Backup.MAX_BYTES", kind = R, paras = listOf(
             "Back up now saves one file in Download / Wayfinder, named with the date and time. Send a backup… makes the same file and hands it to another app, like Drive or mail.",
             "A backup holds your combos, app and game controls, your controllers' settings and their own controls, the quick panel, the keyboards, stick lights, app pairs, sound, sleep, your Guide notes and pins, and Wayfinder's other settings. It never holds what changes by itself, like the sleep state or the performance in use, nor what the Guide's sites saved.",
@@ -590,7 +621,7 @@ object HelpText {
         card(NavCards.GUIDE_COPIES, "Hub.kt", "GuideCache.kt#copies", "GuideCache.kt#dropCopies", "Hub.kt#HelpPage", kind = R, paras = listOf(
             "A pinned Guide page keeps an offline copy, so it opens without the internet. This removes every copy to free space, after a second press; the row says how many there are, and with none a press does nothing.",
             "The pins and your notes stay, and each copy is saved again the next time its page loads online.")),
-        // ── More › Language (1.5-beta3 step K, F28) ──
+        // ── More › Language (1.5-beta3 step K, F28; HELP_OVERHAUL_PLAN H-2) ──
         card(NavCards.LANGUAGE, "Hub.kt", "Hub.kt#LanguagePage", "AppLanguage.kt#pick", "AppLanguage.kt#languages", paras = listOf(
             "The language of Wayfinder's own words. English (the default) stays until you pick another, whatever the Thor's own language is. Each language is listed in its own name; one marked Partial shows English where its words are missing.",
             "Android's Settings, under Apps, Wayfinder, Language, sets the same choice. The keyboards' typing languages are set on the Keyboard page.")),
@@ -622,10 +653,10 @@ object HelpText {
         // ── Game controls (1.5-beta3 b3zb 2026-11-29): the sheets Y opens there (GameKeys'
         // rule: the focused row's, else the open panel's, else the drawing's part's, else the page's), on a game's page, over a
         // game and in a controller's every-game editor (gc(): GAME_CONTROLS_PAGES). Reset is X held (GameKeys.RESET_HOLD_MS) ──
-        gc(GameKeys.Sheet.PAGE, "Game controls", C, "RemapScreen.kt", "RemapScreen.kt#GameControls", "PanelSlot.kt#legend", "GameKeys.kt#RESET_HOLD_MS", "const:GameKeys.RESET_HOLD_MS", seeAlso = listOf(NavCards.LAYER.id), paras = listOf(
+        gc(GameKeys.Sheet.PAGE, "Game controls", C, "RemapScreen.kt", "RemapScreen.kt#GameControls", "PanelSlot.kt#legend", "GamePageRules.kt#doorWords", "GameKeys.kt#RESET_HOLD_MS", "const:GameKeys.RESET_HOLD_MS", seeAlso = listOf(NavCards.LAYER.id), paras = listOf(
             "Gives this game, or this whole app, its own buttons, sticks, gyro and macros while it has the controller. The drawing is the controller, with each change beside its part.",
             "Walk the drawing with the D-pad: {menu:A} opens a part, and {menu:Y} on any control explains it. To reset a part, hold {menu:X} for {s:GameKeys.RESET_HOLD_MS}: a ring fills, and letting go sooner cancels. In a panel, hold {menu:X} anywhere, or its Reset.",
-            "With two controllers or more, {btn:L1} and {btn:R1} pick another one. Change a button finds a part when you press it; {btn:HOME} cancels.",
+            "With two controllers or more, {btn:L1} and {btn:R1} pick another one. Change a button finds a part when you press it; {btn:HOME} cancels. Except on a controller's own controls, the button under the drawing goes down to the app's own settings: Lights and more lands on its stick lights, More settings at their top.",
             "Nothing is changed at first (the default): every control works as usual. Changes do nothing where Game controls are off for this app.")),
         gc(GameKeys.Sheet.FACE, "Face buttons", C, "RemapScreen.kt#GameFacePills", "RemapScreen.kt#setFace", "GameTabs.kt#faceOptions", "GameTabs.kt#faceLabel", paras = listOf(
             "Which face button positions this game gets. Usual (the default) keeps the positions this controller has everywhere else. The other choice swaps them for this game only: Xbox when Usual is Nintendo, Nintendo when it is Xbox, PlayStation on a PlayStation controller.",
@@ -640,7 +671,7 @@ object HelpText {
         // ── a part's panel ──
         gc(GameKeys.Sheet.BIND, "What a button becomes", C, "RemapScreen.kt#BindPopup", "ButtonPickers.kt#ListenRow", "ButtonPickers.kt#BadgePicker", "ButtonPanel.kt#BindPick", "const:GameKeys.LISTEN_MS", "const:GameKeys.RESET_HOLD_MS", paras = listOf(
             "What this button does in this game. Choose Press the new button, then within {s:GameKeys.LISTEN_MS} press the button it should become; {btn:HOME} cancels, and {btn:BACK} makes it Android's Back.",
-            "Or pick a kind under Becomes, with {menu:A}, {btn:L1} or {btn:R1}: Button (another button, several at once, or Nothing), Key, Mouse, Touch, Action (a Wayfinder action) or Macro.",
+            "Or pick a kind under Becomes, with {menu:A}, {btn:L1} or {btn:R1}: Button (another button, several at once, the Guide button (Xbox / PS) on any button but {btn:A} and {btn:B}, or Nothing), Key, Mouse, Touch, Action (a Wayfinder action) or Macro.",
             "As usual is the default. To reset it, hold {menu:X} anywhere in the panel, or its Reset, for {s:GameKeys.RESET_HOLD_MS}; letting go sooner cancels.")),
         gc(GameKeys.Sheet.FIRES, "How it fires", I, "RemapScreen.kt#BindPopup", "PadRemap.kt#Fire", "ShiftRules.kt#fires", "ExtEngine.kt#turboHz", "ExtEngine.kt#LONG_MS", "const:PadRemap.TURBO_HZ", "const:ExtEngine.LONG_MS", parent = GameKeys.Sheet.BIND, paras = listOf(
             "One press (the default): as you press it. Rapid: {n:PadRemap.TURBO_HZ} presses a second while you hold it. Stays on: one press turns it on, the next turns it off.",
@@ -747,7 +778,7 @@ object HelpText {
             "A game inside it can have its own: in that game, Game settings, then Performance.")),
     ).associateBy { it.id }
 
-    /** Ids that open nothing, each with its reason (NONE, HIDDEN, LATER): [HelpNotes]. */
+    /** Ids that open nothing, each with its reason (NONE, HIDDEN, LATER of HELP_OVERHAUL_PLAN 2.1): [HelpNotes]. */
     val noSheet: Map<String, String> get() = HelpNotes.noSheet
     /** Pages with no sheet at all, each with its reason (H-1): [HelpNotes]. */
     val noSheetPages: Map<String, String> get() = HelpNotes.noSheetPages
@@ -758,9 +789,10 @@ object HelpText {
     /** Digits a text may type, each with its reason (everything else comes from a constant: {n:} {s:} {min:}). */
     val ALLOWED_NUMBERS: Map<String, String> get() = HelpNotes.ALLOWED_NUMBERS
 
-    /** The named numbers as a text reads them ({n:Obj.NAME}). */
+    /** The numbers of HELP_OVERHAUL_PLAN 2.4 as a text reads them ({n:Obj.NAME}). */
     val NUMBERS: Map<String, () -> String> = mapOf(
         "AutoBackup.KEEP" to { AutoBackup.KEEP.toString() },
+        "ScreenLogRules.MAX_LINES" to { ScreenLogRules.MAX_LINES.toString() },          // 1.5 (GitHub #159)
         "Backup.MAX_BYTES" to { "${Backup.MAX_BYTES / (1024 * 1024)} MB" },
         "TokenArgb.CLEAR_MAX" to { "${app.wayfinder.ui.TokenArgb.CLEAR_MAX} %" },
         "TokenArgb.CLEAR_STEP" to { "${app.wayfinder.ui.TokenArgb.CLEAR_STEP} %" },
@@ -786,6 +818,8 @@ object HelpText {
         "SleepEngine.LID_TRIES" to { SleepEngine.LID_TRIES.toString() },
         "SleepEngine.HOT_C" to { "${trimmed(SleepEngine.HOT_C)} °C" },
         "LightsPage.PALETTE" to { LIGHT_PALETTE_SIZE.toString() },
+        "LightAlert.LOW_DEFAULT" to { "${app.wayfinder.lights.LightAlert.LOW_DEFAULT} %" },       // 1.5-beta4 (D#154)
+        "LightAlert.BURST_COUNT" to { app.wayfinder.lights.LightAlert.BURST_COUNT.toString() },
         "AppSettings.FPS_STEP" to { "${AppSettings.FPS_STEP} %" },
         "HeadphoneEq.BANDS" to { HeadphoneEq.FREQS.size.toString() },
         "ScreenLevels.STEP_PCT" to { "${ScreenLevels.STEP_PCT} %" },
@@ -835,6 +869,8 @@ object HelpText {
         "ScreenRecorder.LIMIT_MS" to { ScreenRecorder.LIMIT_MS },
         "DisplayBlanker.SECOND_TAP_MS" to { DisplayBlanker.SECOND_TAP_MS },
         "StickLights.FOLLOW_MS" to { app.wayfinder.lights.StickLights.FOLLOW_MS },
+        "LightAlert.BURST_REST_MS" to { app.wayfinder.lights.LightAlert.BURST_REST_MS },            // 1.5-beta4 (D#154)
+        "LightAlert.HOLD_MS" to { app.wayfinder.lights.LightAlert.HOLD_MS },
         "Held.RECENTS" to { Held.RECENTS.maxMs },
         // step H1
         "WizardHolds.SKIP_HOLD_MS" to { WizardHolds.SKIP_HOLD_MS },
@@ -850,6 +886,9 @@ object HelpText {
         "GameKeys.RECORD_MS" to { GameKeys.RECORD_MS },
         "ExtEngine.LONG_MS" to { ExtEngine.LONG_MS },
         "TouchTaps.PICK_MS" to { TouchTaps.PICK_MS },
+        "MouseModeRules.HOLD_MS" to { MouseModeRules.HOLD_MS },                // 1.5-beta4 (2026-12-03): Mouse mode's hold
+        "WifiScanRules.TICK_MS" to { WifiScanRules.TICK_MS },                  // 1.5-beta4 (the Wi-Fi scanner guard)
+        "WifiScanRules.FOLLOW_MS" to { WifiScanRules.FOLLOW_MS },              // 1.5-beta4: its follow-up look
     )
 
     private fun trimmed(f: Float): String = if (f == f.toInt().toFloat()) f.toInt().toString() else f.toString()
@@ -859,8 +898,9 @@ object HelpText {
     private fun orList(items: List<String>): String =
         if (items.size <= 1) items.joinToString() else items.dropLast(1).joinToString(", ") + " or " + items.last()
 
-    /** What a token looks like: `{kind:arg}`, or `{emergency}`. */
-    val TOKEN = Regex("\\{(btn|hold|menu|key|keymenu|combo|path|place|n|s|min|h):([A-Za-z0-9_.:*-]+)\\}|\\{emergency\\}|\\{ifhome\\}")
+    /** What a token looks like: `{kind:arg}`, or `{emergency}` (1.5-beta4: one definition, PoCheck's, which checks a
+     *  translation keeps them). */
+    val TOKEN = PoCheck.HELP_TOKEN
 
     /** The words for an action no combo is set for (never typed in a text: `{combo:…}` says it). H0 review: no brackets (one
      *  inside a sentence's brackets nested them). */
@@ -875,12 +915,17 @@ object HelpText {
      *  [COMBO_OFF]; none: null ([NO_COMBO]). */
     fun liveCombo(a: ThorAction, look: PadLook): String? = Say.combo(a, look) ?: COMBO_OFF.takeIf { !Features.allows(a) }
 
-    /** Two combo tokens in a row: `{combo:A} and {combo:B}` (or "or"). */
-    private val COMBO_PAIR = Regex("\\{combo:([A-Z0-9_]+)\\} (and|or) \\{combo:([A-Z0-9_]+)\\}")
-    /** A sentence for controllers with a Home button of their own ([PadLook.noHome] false): the marker to its end. */
-    private val IF_HOME_SENTENCE = Regex("\\{ifhome\\}.*?[.!?](\\s+|$)")
+    /** 1.5-beta4 (D#128 P2): the most letters a joiner between two combos has ("and", "or", "oder", 和, 或). */
+    const val JOINER_MAX = 4
+
+    /** Two combo tokens in a row: `{combo:A} and {combo:B}` (or "or"). 1.5-beta4 (D#128 P2): whatever the language, the
+     *  joiner is a short word or none, no punctuation ("and", "or", "et", 和, 或): up to [JOINER_MAX] letters. */
+    private val COMBO_PAIR = Regex("\\{combo:([A-Z0-9_]+)\\}(\\s*[\\p{L}\\p{N}]{0,$JOINER_MAX}\\s*)\\{combo:([A-Z0-9_]+)\\}")
+    /** A sentence for controllers with a Home button of their own ([PadLook.noHome] false): the marker to its end.
+     *  1.5-beta4 (D#128 P2): a sentence also ends at a full-width 。！？ (no space after it). */
+    private val IF_HOME_SENTENCE = Regex("\\{ifhome\\}.*?([.!?](\\s+|$)|[。！？]\\s*)")
     /** What comes before a sentence's first word. */
-    private val SENTENCE_START = Regex("(^|[.!?]\\s+)$")
+    private val SENTENCE_START = Regex("(^|[.!?]\\s+|[。！？]\\s*)$")
 
     fun has(id: String?): Boolean = id != null && id in entries
 
@@ -913,28 +958,40 @@ object HelpText {
 
     /** [text] with its tokens resolved; a token that names nothing stays as typed (the test catches it). H0 review: a Home-less
      *  controller leaves out the `{ifhome}` sentences; two combos in a row with the same fallback say it once; a fallback that
-     *  starts a sentence starts with a capital. */
-    fun renderText(text: String, look: PadLook, comboOf: (ThorAction) -> String? = { liveCombo(it, look) }): String {
-        val homed = (if (look.noHome) IF_HOME_SENTENCE.replace(text, "") else text).trimEnd()
+     *  starts a sentence starts with a capital.
+     *  1.5-beta4 (D#128 P2): in the app's language ([tr], L10n's lookup): the paragraph AS WRITTEN (tokens and all, what the
+     *  template holds) is looked up first, then its tokens go in, each one's words looked up on their own (a combo's fallback,
+     *  a button's words, a path piece by piece, a time). [key:…] tokens stay tokens (badges). English: [tr] gives the text
+     *  itself, the same words as before. */
+    fun renderText(text: String, look: PadLook, comboOf: (ThorAction) -> String? = { liveCombo(it, look) },
+                   tr: (String) -> String = { L10n.t(it) }): String {
+        val own = tr(text)
+        val homed = (if (look.noHome) IF_HOME_SENTENCE.replace(own, "") else own).trimEnd()
         val paired = COMBO_PAIR.replace(homed) { m ->
             val one = resolve("combo", m.groupValues[1], look, comboOf)
             val two = resolve("combo", m.groupValues[3], look, comboOf)
             when {
                 one == null || two == null -> m.value
-                one == two && one == NO_COMBO -> atStart(homed, m.range.first, NO_COMBOS)
-                one == two && one == COMBO_OFF -> atStart(homed, m.range.first, COMBOS_OFF)
-                else -> atStart(homed, m.range.first, "$one ${m.groupValues[2]} $two")
+                one == two && one == NO_COMBO -> atStart(homed, m.range.first, tr(NO_COMBOS))
+                one == two && one == COMBO_OFF -> atStart(homed, m.range.first, tr(COMBOS_OFF))
+                else -> atStart(homed, m.range.first, tr(one) + m.groupValues[2] + tr(two))
             }
         }
         return TOKEN.replace(paired) { m ->
             when (m.value) {
-                "{emergency}" -> Say.emergencyOff(look)
+                "{emergency}" -> tr(Say.emergencyOff(look))
                 "{ifhome}" -> ""
-                else -> resolve(m.groupValues[1], m.groupValues[2], look, comboOf)
-                    ?.let { if (m.groupValues[1] == "combo") atStart(paired, m.range.first, it) else it } ?: m.value
+                else -> {
+                    val kind = m.groupValues[1]
+                    resolve(kind, m.groupValues[2], look, comboOf)?.let { if (kind in AS_IS) it else tr(it) }
+                        ?.let { if (kind == "combo") atStart(paired, m.range.first, it) else it } ?: m.value
+                }
             }
         }
     }
+
+    /** Tokens whose words are not looked up: a button's badge token ([Say.key]) and a number. */
+    private val AS_IS = setOf("key", "keymenu", "n")
 
     /** [words] put at [at] in [text]: a capital when they start a sentence (a combo's fallback: "a combo you set…"). */
     private fun atStart(text: String, at: Int, words: String): String =
@@ -942,11 +999,12 @@ object HelpText {
 
     /** Entry [id]'s paragraphs in [look]'s names (none: no such entry; a paragraph a Home-less controller leaves out whole:
      *  not there). */
-    fun render(id: String, look: PadLook, comboOf: (ThorAction) -> String? = { liveCombo(it, look) }): List<String> =
-        entries[id]?.paras?.map { renderText(it, look, comboOf) }?.filter { it.isNotBlank() }.orEmpty()
+    fun render(id: String, look: PadLook, comboOf: (ThorAction) -> String? = { liveCombo(it, look) },
+               tr: (String) -> String = { L10n.t(it) }): List<String> =
+        entries[id]?.paras?.map { renderText(it, look, comboOf, tr) }?.filter { it.isNotBlank() }.orEmpty()
 }
 
-/** 1.5-beta3 step H0: the option hints (a line that changes while an unselected option has
+/** 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN question 3): the option hints (a line that changes while an unselected option has
  *  the focus) break "nothing appears because the focus arrived"; the sheets say every option now. Off behind this one
  *  switch, the code kept: true brings them back. */
 internal object HelpFlags {

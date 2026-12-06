@@ -212,8 +212,13 @@ object AppSettings {
         private set
 
     fun setAynButtonOursOn(on: Boolean) {
+        val back = on && !aynButtonOurs
         aynButtonOurs = on
         if (::prefs.isInitialized) prefs.edit().putBoolean("ayn_button_ours", on).apply()
+        // 1.5 (GitHub #159, a review finding): given back, AYN's bottom screen off left on while the button was AYN's is looked at
+        // now, through the watch's one gated path (the drawer's grace, the dock, the loop guard), not at the next AYN press.
+        // A restore needs none: it restarts Wayfinder ([Backup.restartApp]), and the start checks it
+        if (back) runCatching { AynModeWatch.check(AynModeWatch.Source.BUTTON_BACK) }
     }
 
     /** 1.3 (GitHub #13) — Recents' controller hint: 0 full · 1 compact (symbols, no title) · 2 off; and where:
@@ -313,7 +318,7 @@ object AppSettings {
         private set
     var fpsY by mutableStateOf(0)
         private set
-    /** One press of the frame rate's Across / Down steppers (%); 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    /** One press of the frame rate's Across / Down steppers (%); 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
     const val FPS_STEP = 10
     fun setFpsAt(x: Int, y: Int) {
         fpsX = x.coerceIn(0, 100); fpsY = y.coerceIn(0, 100)
@@ -477,14 +482,26 @@ object AppSettings {
         buttonOwn = buttonOwn.toMutableList().also { it[slot] = c }
         if (::prefs.isInitialized) prefs.edit().putInt("button_c$slot", c).apply()
     }
-    /** The four picks removed: Your own shows the built-in colours again. */
+    /** 1.5-beta4 (item 15, H15): Your own's picks for the other buttons' groups ([Vocab.GROUP_ORDER]: shoulders, sticks,
+     *  D-pad, middle), null = neutral as before. In thor_settings ("button_g0".."button_g3"; absent = neutral): backups carry them. */
+    var buttonOthers by mutableStateOf(listOf<Int?>(null, null, null, null))
+        private set
+    fun setButtonGroupColour(group: Int, argb: Int) {
+        if (group !in 0..3) return
+        val c = argb or 0xFF000000.toInt()
+        buttonOthers = buttonOthers.toMutableList().also { it[group] = c }
+        if (::prefs.isInitialized) prefs.edit().putInt("button_g$group", c).apply()
+    }
+    /** Every pick removed, the face buttons' and the groups' (H15: one Reset for all eight): Your own looks as before. */
     fun resetButtonColours() {
         buttonOwn = listOf(null, null, null, null)
-        if (::prefs.isInitialized) prefs.edit().also { e -> for (i in 0..3) e.remove("button_c$i") }.apply()
+        buttonOthers = listOf(null, null, null, null)
+        if (::prefs.isInitialized) prefs.edit().also { e -> for (i in 0..3) { e.remove("button_c$i"); e.remove("button_g$i") } }.apply()
     }
     /** Button colours for the theme builder (ui/GlassTheme.kt glassColorsFor): every window's badges read it. */
     fun buttonColours(): app.wayfinder.ui.ButtonColours =
-        app.wayfinder.ui.ButtonColours(buttonColourMode, buttonOwn.map { it?.let { c -> app.wayfinder.ui.TokenArgb.of(c) } })
+        app.wayfinder.ui.ButtonColours(buttonColourMode, buttonOwn.map { it?.let { c -> app.wayfinder.ui.TokenArgb.of(c) } },
+            others = buttonOthers.map { it?.let { c -> app.wayfinder.ui.TokenArgb.of(c) } })
             // 1.5-beta3 (panel rework SPEC 6.3): Thor rainbow goes by the printed letter. The swap for the controller in hand is
             // made where a badge is drawn (ButtonGlyph, MarkBadge, the overlays' drawables: forLook), never in the theme (final
             // review: the theme then followed the hand, and every window was built again at each switch of controller)
@@ -552,6 +569,8 @@ object AppSettings {
         buttonColourMode = prefs.getInt("button_colours", 0).coerceIn(0, app.wayfinder.ui.ButtonColours.LAST)   // 1.5-beta3: 3 = Thor rainbow
         if (buttonColourMode == 0 && prefs.contains("button_colours")) prefs.edit().remove("button_colours").apply()   // an old 0 left by a test build
         buttonOwn = (0..3).map { i -> if (prefs.contains("button_c$i")) prefs.getInt("button_c$i", 0) or 0xFF000000.toInt() else null }
+        // 1.5-beta4 (item 15): new keys, absent = no group picks (an update looks as before)
+        buttonOthers = (0..3).map { i -> if (prefs.contains("button_g$i")) prefs.getInt("button_g$i", 0) or 0xFF000000.toInt() else null }
         // 1.5-beta3 (step L): new keys, absent = Glass, no High contrast, Wayfinder blue (an update looks as before)
         plainLook = prefs.getBoolean("plain_look", false)
         highContrast = prefs.getBoolean("high_contrast", false)
@@ -608,6 +627,9 @@ internal object AynLockRules {
     const val OURS = "ayn_lock_by_us"
 
     fun mayClear(armedByUs: Boolean, userChoice: Boolean): Boolean = armedByUs || userChoice
+
+    /** 1.5-beta4 (O-Y-2): [cmd] writes AYN's lock (the pads say hello first, [HelloRules]). */
+    fun isWrite(cmd: String): Boolean = cmd.startsWith("settings put system $KEY ")
 
     /** The Controller page's line: on, and not Wayfinder's. */
     fun thorsOwn(on: Boolean, armedByUs: Boolean): Boolean = on && !armedByUs

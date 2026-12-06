@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.wayfinder.lights.LightAlert
 import app.wayfinder.lights.LightMode
 import app.wayfinder.lights.LightProfile
 import app.wayfinder.lights.LightSettings
@@ -102,6 +103,7 @@ fun LightsPage(myDisplayId: Int, pkg: String?, onBack: () -> Unit) {
     }
     fun save(np: LightProfile) {
         p = np; unsaved = np
+        StickLights.holdAlert()                                // 1.5-beta4 (D#154): the choice shows, the alert waits
         StickLights.apply(ctx, if (useGlobal) usual else np)   // live preview
     }
     LaunchedEffect(unsaved) { if (unsaved != null) { delay(250); persist() } }
@@ -111,6 +113,8 @@ fun LightsPage(myDisplayId: Int, pkg: String?, onBack: () -> Unit) {
     val found = remember { StickLights.recheck() }
     val locked = StickLights.locked
     val drives = found && !locked
+    // 1.5-beta4 (D#154): a low battery alert waits while the page is open, so its lights show (it comes back by itself)
+    LaunchedEffect(pkg) { StickLights.holdAlert() }
 
     SubPage(myDisplayId, if (appLabel != null) "Stick lights · $appLabel" else NavPages.title(HubPage.LIGHTS),
         if (pkg == null) "The rings around the sticks, for every app"
@@ -126,6 +130,7 @@ fun LightsPage(myDisplayId: Int, pkg: String?, onBack: () -> Unit) {
             checked = useGlobal, onChecked = { on ->
                 useGlobal = on; unsaved = null      // stored at once (with the latest change, when it's its own again)
                 Profiles.update(pkg) { it.copy(lights = if (on) null else p) }
+                StickLights.holdAlert()
                 StickLights.apply(ctx, if (on) usual else p)
             },
         help = "lights:usual")
@@ -161,7 +166,23 @@ fun LightsPage(myDisplayId: Int, pkg: String?, onBack: () -> Unit) {
         // build 18 (B12 / B19, MORE-D15): where one game's own lights are — at the end, after the cards (the page opened on it,
         // a sentence pointing elsewhere). Review B12: Game controls' Performance — an app's page from the Hub no longer has a
         // Stick lights row (GC12)
+        // 1.5-beta4 item 14 (GitHub D#154): the low battery alert, global page only (never in a profile)
+        if (drives && pkg == null) LowBatteryCard()
         if (drives && pkg == null) Caption("To give one game its own lights: ${Say.path(NavCards.GC_LIGHTS)}.")
+    }
+}
+
+/** 1.5-beta4 item 14 (GitHub D#154): "Alerts" › Blink on low battery (on by default at LightAlert.LOW_DEFAULT) and
+ *  its level, one of LightAlert.LOW_CHOICES. A registry card: Search and the Y help find it. */
+@Composable
+private fun LowBatteryCard() {
+    val on = LightSettings.lowOn
+    val pct = LightSettings.lowLevel
+    Column(Modifier.fillMaxWidth().helpScope(NavCards.LIGHTS_LOW.id), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeader(LowBatteryWords.HEADER, help = NavCards.LIGHTS_LOW.id)
+        SettingCard(NavCards.LIGHTS_LOW, LowBatteryWords.line(on, pct), checked = on, onChecked = { LightSettings.chooseLowOn(it) })
+        if (on) GlassSegmentedControl(LightAlert.LOW_CHOICES.map { LowBatteryWords.choice(it) }, LightAlert.LOW_CHOICES.indexOf(pct),
+            Modifier.fillMaxWidth(), collapse = false, label = LowBatteryWords.LEVEL) { LightSettings.chooseLowLevel(LightAlert.LOW_CHOICES[it]) }
     }
 }
 

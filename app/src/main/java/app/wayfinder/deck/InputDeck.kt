@@ -967,9 +967,15 @@ private fun DeckKeyCap(st: DeckState, k: DeckKey, modifier: UiModifier, lit: Boo
         badge?.let { Box(UiModifier.align(Alignment.TopEnd).padding(3.dp)) { app.wayfinder.ui.ButtonGlyph(it, size = 16.dp, look = app.wayfinder.ButtonNames.lookOfSrc(0)) } }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             val label = if (st.shiftOn && k.shifted != null) k.shifted else if (st.shiftOn && k.label.length == 1) k.label.uppercase() else k.label
-            Text(label, color = if (latched) g.onAccent else g.textPrimary, fontSize = if (label.length <= 2) 22.sp else 16.sp,
+            // 1.5-beta4 (D#128 P4, H6 a): a key's own name as printed, in every language; the numpad's captions are keys too
+            if (k.labelIsKeyName) app.wayfinder.ui.NameText(label, color = if (latched) g.onAccent else g.textPrimary,
+                fontSize = if (label.length <= 2) 22.sp else 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            else Text(label, color = if (latched) g.onAccent else g.textPrimary, fontSize = if (label.length <= 2) 22.sp else 16.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = 1)
-            k.caption?.let { Text(it, color = if (latched) g.onAccent else g.textTertiary, fontSize = 11.sp, maxLines = 1) }
+            k.caption?.let {
+                if (st.padId == PAD_NUMPAD) app.wayfinder.ui.NameText(it, color = if (latched) g.onAccent else g.textTertiary, fontSize = 11.sp, maxLines = 1)
+                else Text(it, color = if (latched) g.onAccent else g.textTertiary, fontSize = 11.sp, maxLines = 1)
+            }
         }
     }
     }

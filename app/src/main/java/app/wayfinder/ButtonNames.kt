@@ -110,11 +110,14 @@ object ButtonNames {
         // b18n (N3-ui 3, b18w w2): a controller away (its pad kept 30 minutes) or gone speaks no more — the Thor's names (the
         // header's Back read ○ with both pads away, until the next Thor press); so does a seated one away
         if (src > 0) ExtPadsCtl.liveKeyOfSrc(src)?.let { return ExtPadsCtl.padLook(it) }
-        ExtPadsCtl.seatPadHere()?.let { return ExtPadsCtl.padLook(it.key).copy(xbox = thorXbox()) }   // (dev build 18f: by its switch too)
+        ExtPadsCtl.seatPadHere()?.let { return ExtPadsCtl.padLook(it.key).copy(xbox = seatXbox()) }   // (dev build 18f: by its switch too)
         return thorOwn()
     }
     /** The positions the Thor's pad sends now: a game's layout, else AYN's style. */
     private fun thorXbox(): Boolean = (if (PadLayerCtl.active) PadLayerCtl.layoutOverride else null)?.let { it == 'x' } ?: aynXbox
+    /** 1.5-beta4 (item 6): the positions the controller playing as the Thor's sends: docked with a face of its own, that face
+     *  (the copy's "L=" says it too; the rename way has no copy), else the Thor's ([thorXbox]). */
+    private fun seatXbox(): Boolean = ExtPadsCtl.dockedOwnFace()?.xboxPositions ?: thorXbox()
     /** The Thor's own buttons as they send now — never a docked controller's names. */
     private fun thorOwn(): PadLook = thorLook.copy(xbox = thorXbox())
 
@@ -124,6 +127,8 @@ object ButtonNames {
     fun xboxOut(dev: android.view.InputDevice?, src: Int): Boolean {
         if (src > 0) return ExtPadsCtl.keyOfSrc(src)?.let { ExtPadsCtl.outXbox(it) } ?: false
         (if (PadLayerCtl.active) PadLayerCtl.layoutOverride else null)?.let { return it == 'x' }
+        // 1.5-beta4 (item 6): docked the rename way with a face of its own, the reader sends that face (no copy, no "L=")
+        if (ExtPadsCtl.order == "dock") ExtPadsCtl.dockedOwnFace()?.let { return it.xboxPositions }
         if (dev != null && dev.vendorId == 0x2020 && dev.productId == 0x0112) return true
         return ExtPadsCtl.order == "dock" && aynXbox
     }

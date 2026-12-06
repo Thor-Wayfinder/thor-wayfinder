@@ -54,6 +54,8 @@ internal class FieldSink(
     private val entered: (EnterAction) -> Unit,
     /** The time now (ms), on either thread. */
     private val clock: () -> Long = { SystemClock.uptimeMillis() },
+    /** Waits [Long] ms on the typing thread ([settle]). */
+    private val pause: (Long) -> Unit = { SystemClock.sleep(it) },
 ) : KeySink {
 
     companion object {
@@ -63,6 +65,8 @@ internal class FieldSink(
         /** 1.5-beta2 (GitHub #129, lost key): how recent a key must be to be sent again after the box restarted, and a key
          *  still queued to go to the new connection (Chrome restarts its box 0.5-0.9 s after it gets the keys). */
         const val RESEND_MS = 1500L
+        /** fix round b4h: [settle]'s wait after the field answered, a few frames (60 Hz: 17 ms each). */
+        const val SETTLE_MS = 80L
         /** The most text kept of what is before the cursor, and of keys not yet seen in the field. */
         private const val KEEP_CHARS = 200
         private const val KEEP_KEYS = 32
@@ -285,6 +289,12 @@ internal class FieldSink(
     /** A key tapped into the field (the text cursor's arrows), in order with the typing. */
     fun key(code: Int) = send { tap(it, code); unknown(it) }
 
+    /** fix round b4h (D#158): [KeySink.settle]. On the typing thread, after the text just sent: one question to the field
+     *  (it answers once it has handled what came before: everything is in order), then [SETTLE_MS] for a field that applies
+     *  its text on its next frame (a Compose box: a key before that moved its cursor on the old text). Only after a composed
+     *  syllable or word went in right before a cursor key; plain typing never waits. */
+    override fun settle() = send { ic -> ic.getTextBeforeCursor(1, 0); pause(SETTLE_MS) }
+
     /** Ctrl+←/→: a word at a time ([code]: the arrow), in order with the typing. */
     fun wordJump(code: Int) {
         val t = SystemClock.uptimeMillis()
@@ -389,6 +399,61 @@ internal class FieldSink(
                     typed(ic, listOf(Edit(null), Edit(". ")))
                 }
             } else { ic.commitText(" ", 1); typed(ic, listOf(Edit(" "))) }
+        }
+        edited()
+    }
+
+    /** 1.5-beta4 (swipe typing): a glided word, its space decided on the typing thread from the character before the cursor
+     *  ([KeyboardRules.glideSpace]), in order with the typing. */
+    override fun glide(word: String, spaceFirst: Boolean) {
+        send { ic ->
+            // fix round b4i (review): read after a glide too: the box may have changed since (the app's own Send emptied it)
+            val before = ic.getTextBeforeCursor(1, 0)
+            seen(ic, before, 1)
+            val t = if (KeyboardRules.glideSpace(before ?: "", spaceFirst)) " $word" else word
+            ic.commitText(t, 1); typed(ic, listOf(Edit(t)))
+        }
+        edited()
+    }
+
+    /** fix round b4i (review): [KeySink.glideCapsLater]: a text box that wants sentence (or word) capitals, not a password,
+     *  whose text before the cursor ends a sentence with no space after it ([KeyboardRules.sentenceEnd]): read on the
+     *  typing thread, [answer] on the main thread. Else no, at once. */
+    override fun glideCapsLater(answer: (Boolean) -> Unit) {
+        val info = editor()
+        val ic = connection()
+        val caps = InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+        if (info == null || ic == null || (info.inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT ||
+            (info.inputType and caps) == 0 || password()) { answer(false); return }
+        send(ic) { f ->
+            val before = f.getTextBeforeCursor(1, 0)
+            seen(f, before, 1)
+            val yes = KeyboardRules.sentenceEnd(before ?: "")
+            main(Runnable { answer(yes) })
+        }
+    }
+
+    /** 1.5-beta4 (swipe typing): [KeySink.replaceLast] on the typing thread: the text before the cursor is read there and the
+     *  glided word [old] replaced in one batch only while it still ends with it (nothing selected); else [text] is typed, or
+     *  one character deleted as Backspace does. */
+    override fun replaceLast(old: String, text: String) {
+        if (connection() == null) return
+        send { ic ->
+            val before = if (old.isEmpty()) null else ic.getTextBeforeCursor(old.length, 0)
+            if (before != null) seen(ic, before, old.length)
+            if (before?.toString() == old && ic.getSelectedText(0).isNullOrEmpty()) {
+                val n = old.codePointCount(0, old.length)
+                ic.beginBatchEdit()
+                ic.deleteSurroundingTextInCodePoints(n, 0)
+                if (text.isNotEmpty()) ic.commitText(text, 1)
+                ic.endBatchEdit()
+                typed(ic, List(n) { Edit(null) } + (if (text.isNotEmpty()) listOf(Edit(text)) else emptyList()))
+            } else if (text.isNotEmpty()) { ic.commitText(text, 1); typed(ic, listOf(Edit(text))) }
+            else when (deleteIn(ic)) {
+                Deleted.CHAR -> typed(ic, listOf(Edit(null)))
+                Deleted.NOTHING -> {}
+                else -> unknown(ic)
+            }
         }
         edited()
     }

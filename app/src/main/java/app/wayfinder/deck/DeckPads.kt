@@ -35,6 +35,11 @@ data class DeckKey(
     val careful: Boolean = false,
 )
 
+/** 1.5-beta4 (D#128 P4, H6 a): its label is the key's own name as printed ("Esc", "Tab", "Del", a modifier's "Ctrl"),
+ *  kept in every language; a label for what it does in an app ("Menu" on F1, "Pause" on P, "Save") is a word, translated. */
+val DeckKey.labelIsKeyName: Boolean get() = modifier != null || (action == DeckAction.NONE && text == null && meta == 0 && code != 0 &&
+    app.wayfinder.RemapTarget.keyName(code).let { n -> label == n || label in n.split(' ') || (label.length >= 3 && n.startsWith(label)) })
+
 data class DeckPad(val id: String, val name: String, val rows: List<List<DeckKey>>) {
     val isTrackpad get() = id == PAD_TRACKPAD
 }

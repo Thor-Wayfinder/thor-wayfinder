@@ -25,7 +25,7 @@ object ButtonPanelRules {
      *  picker's; a key or several the keyboard's; Back is the one action the Button picker offers (the Action picker
      *  leaves it out, as before). Nothing set: the button as usual, a Button. */
     fun kindOf(t: RemapTarget?): BindPick = when (t) {
-        null, RemapTarget.None, is RemapTarget.Button, is RemapTarget.Buttons -> BindPick.BUTTON
+        null, RemapTarget.None, RemapTarget.Guide, is RemapTarget.Button, is RemapTarget.Buttons -> BindPick.BUTTON
         is RemapTarget.Key, is RemapTarget.Keys -> BindPick.KEY
         is RemapTarget.Mouse -> BindPick.MOUSE
         is RemapTarget.Touch -> BindPick.TOUCH

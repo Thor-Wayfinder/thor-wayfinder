@@ -94,7 +94,7 @@ typedef struct {
     // 1 precise centre · 2 fast; [0] left, [1] right. Triggers: start / full at % (both).
     int dz[2], oz[2], cv[2];
     int tlo, thi;
-    // hold-to-shift (2026-09-26): this PRINTED button, held, works like Home /
+    // hold-to-shift (INPUT_LAYER_PLAN §6l, 2026-09-26): this PRINTED button, held, works like Home /
     // Back's gate for this profile — nothing reaches the game, presses go to Wayfinder (its "With
     // Shift" layer); pressed alone it reaches the game as a short tap on release. 0 = none (default).
     int shift;
@@ -112,6 +112,10 @@ typedef struct {
     // Wayfinder's combos name) → the controls its combos take second that the key filter can't hide (WF_CH_*). The app sends
     // it from the combos in force for the app in front. 0 = none (default).
     unsigned char chord[WF_NK];
+    // 1.5-beta4 (Mouse mode, 2026-12-03: the right trigger clicks, the left one right clicks; `tp=1`): a trigger whose
+    // job is Wayfinder's (WF_EXT) is said pressed by its pull as well as by its key ([wf_pull_ext]): the Thor's L2 / R2 set
+    // to AYN's "Analog" send no key at all. 0 = by its key only (default).
+    int trig_pull;
 } wf_map;
 
 typedef struct {
@@ -238,7 +242,7 @@ static inline int wf_dir_on(int hx, int hy, int dir) {
 /* ---- 1.5-beta3 D-10: the combos' hold -------------------------------------------------------------------------------
    A combo's second button is hidden by the app's key filter (its key), never its analog pull or a stick: with L1 + R2 the
    pull reached the game. AnalogShield's 1 px window took the joystick's motion, and with it the game's window focus, for as
-   long as L1 was held (RetroArch paused, every other press went to that window: recorded on the Thor). Instead, while a source
+   long as L1 was held (RetroArch paused, every other press went to that window, recorded on the Thor). Instead, while a source
    whose job on the copy is a modifier of such combos is held, the layer holds back only those controls: L2 / R2 (key and
    pull) and a flicked stick (its two axes), released / centred for the game and echoed to Wayfinder ("J" lines), as the
    gate does with everything; the modifier and every other control keep reaching the game. Like the gate: a control in use
@@ -461,6 +465,33 @@ static inline int wf_vpress(wf_state *s, int code, int v) {
     return 0;
 }
 
+/** 1.5-beta4 (O-Y-2, H10 A "player 1 speaks first"): the axis a pad's hello moves, the L2 trigger's analog
+ *  (ABS_BRAKE), else R2's (ABS_GAS); -1 = the pad has neither. Before AYN's lock write AYN injects `input keyevent 60` from
+ *  "Virtual" (~130 to 660 ms after), and RetroArch deals its ports by each device's FIRST event in a run: the pads saying
+ *  hello first keep player 1. A trigger moved by a hair for one frame, not a button: every Android button but L1 / R1 /
+ *  L2 / R2 has a fallback in Generic.kcm (BUTTON_1..16 and C / Z: DPAD_CENTER, a click in a launcher), and those four are
+ *  bound by every emulator. The probe that proved the cure was a D-pad press, a motion event like this one. */
+static inline int wf_hello_axis(const wf_state *s) {
+    int gas = -1;
+    for (int i = 0; i < s->na; i++) {
+        if (s->axes[i] == WF_BRAKE) return WF_BRAKE;
+        if (s->axes[i] == WF_GAS) gas = WF_GAS;
+    }
+    return gas;
+}
+
+/** The hello's one-frame value of an axis at [v] in [mn]..[mx]: moved toward the middle by 2 x [fuzz] + 1 counts (the input
+ *  core keeps a change of less than 2 x fuzz back, input_defuzz_abs_event), within the range. 1 of 32767 on the Thor's
+ *  triggers: no game or menu acts on it. [v] itself when the range has no room. */
+static inline int wf_hello_value(int v, int mn, int mx, int fuzz) {
+    if (mx <= mn) return v;
+    long d = 2L * (fuzz < 0 ? 0 : fuzz) + 1;
+    long n = (long)v * 2 < (long)mn + mx ? v + d : v - d;
+    if (n < mn) n = mn;
+    if (n > mx) n = mx;
+    return (int)n;
+}
+
 /**
  * After [wf_event] for a key, with the profile: a press the game would get (not during a
  * gate, not consumed) flips a TOGGLE button's latch and starts a TURBO button's clock.
@@ -648,6 +679,46 @@ static inline int wf_ext_event(const wf_state *s, const wf_map *m, int printed, 
     if (s->shift && printed == s->shift) return 0;
     if (value == 0) return 1;
     return value == 1 && !s->gated && !s->ckey[printed] && !wf_chord_holds(s, wf_unit_key(printed));   // D-10: the combo's
+}
+
+/**
+ * 1.5-beta4 (Mouse mode, 2026-12-03: right trigger = left click, left trigger = right click; `tp=1`): a trigger whose
+ * job is Wayfinder's is said pressed ("X <L2|R2> 1") by its key OR its pull, with hysteresis on the pull: pressed from
+ * [WF_PULL_ON] % of its travel, let go under [WF_PULL_OFF] %, so a slow pull never flickers and a held click drags. The
+ * Thor's L2 / R2 set to AYN's "Analog" send no key; with a key too ("Both", AYN's default; "Digital") the earlier of the two
+ * presses and the later of the two lets go. As a key's ([wf_ext_event]): a press needs no gate, nothing consumed and no
+ * combo holding it back; a release is always said. A trigger already held when it becomes Wayfinder's (a new map, a state
+ * made again) waits for its rest first: no click from a trigger held before. Never the shift button. State-based like
+ * [wf_shift_ext]: call it after every event and every map; it writes up to 2 (code, value) pairs into [codes] / [vals] and
+ * returns how many. Its key's own "X" lines are left out ([wf_pull_owns]). wfpad only: wfhid's L2 / R2 already come from
+ * the pull at 30 % / 20 % on a pad whose triggers are axes (wfhid_core.h HX_TRIG_ON / HX_TRIG_OFF). Pure.
+ */
+#define WF_PULL_ON 30
+#define WF_PULL_OFF 20
+typedef struct { unsigned char pull[2], said[2], rest[2]; } wf_pull_said;
+/** The pull [v] of an axis [mn]..[mx] counts as pressed: from [WF_PULL_ON] %, or, [was] pressed, down to [WF_PULL_OFF] %. */
+static inline int wf_pull_hyst(int was, int v, int mn, int mx) {
+    long long span = (long long)mx - mn; if (span <= 0) return 0;
+    long long d = ((long long)v - mn) * 100;
+    return was ? d >= span * WF_PULL_OFF : d >= span * WF_PULL_ON;
+}
+/** Trigger key [p] (WF_L2 / WF_R2) is said by [wf_pull_ext], never as a key ([wf_ext_event]). */
+static inline int wf_pull_owns(const wf_map *m, int p) {
+    return m->trig_pull && (p == WF_L2 || p == WF_R2) && m->keymap[p] == WF_EXT;
+}
+static inline int wf_pull_ext(const wf_state *s, const wf_map *m, wf_pull_said *ps, int *codes, int *vals) {
+    int n = 0;
+    for (int i = 0; i < 2; i++) {
+        int k = i ? WF_R2 : WF_L2, a = i ? WF_GAS : WF_BRAKE;
+        int mine = wf_pull_owns(m, k) && !(s->shift && k == s->shift);
+        ps->pull[i] = (unsigned char)(mine && wf_pull_hyst(ps->pull[i], s->abs[a], s->info[a].minimum, s->info[a].maximum));
+        int held = s->key[k] || ps->pull[i];
+        if (!mine) ps->rest[i] = 0; else if (!held) ps->rest[i] = 1;
+        int want = mine && held && (ps->said[i] ||
+            (ps->rest[i] && !s->gated && !s->ckey[k] && !s->cabs[a] && !wf_chord_holds(s, wf_unit_key(k))));
+        if (want != ps->said[i]) { codes[n] = k; vals[n++] = want; ps->said[i] = (unsigned char)want; }
+    }
+    return n;
 }
 
 /** 1.5-beta3 O-TRA2: the copy was written ([emit]): nothing it holds is fresh any more ([wf_take_fresh]). */
@@ -1110,6 +1181,7 @@ static inline int wf_parse(wf_map *out, const wf_state *s, const char *line) {
         else if (!strcmp(k, "xl")) m.inv_lx = (int)n;
         else if (!strcmp(k, "xr")) m.inv_rx = (int)n;
         else if (!strcmp(k, "td")) m.trig_digital = (int)n;
+        else if (!strcmp(k, "tp")) m.trig_pull = (int)n;      // 1.5-beta4 (Mouse mode): [wf_pull_ext]; wfhid ignores it
         else if (!strcmp(k, "bg")) m.back_free = (int)n;
         else if (!strcmp(k, "apl")) m.app_stick[0] = (int)n;
         else if (!strcmp(k, "apr")) m.app_stick[1] = (int)n;

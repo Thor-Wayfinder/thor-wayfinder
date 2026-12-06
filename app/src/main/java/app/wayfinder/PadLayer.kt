@@ -159,6 +159,11 @@ object PadLayer {
         proc?.let { runCatching { synchronized(it) { it.outputStream.write("$line\n".toByteArray()); it.outputStream.flush() } } }
     }
 
+    /** 1.5-beta4 (O-Y-2): the copy says hello (wfpad's "y": a 1-step nudge of a trigger and back, nothing a game acts on)
+     *  so a game that deals its players by who speaks first ([ExtPads]'s hello round, before each AYN lock write) gives
+     *  the copy its place. Nothing while the copy isn't running. */
+    internal fun hello() { if (copyRunning) toWfpad("y") }
+
     private fun quitWfpad() = toWfpad("q")
     /** 1.5-beta2 (GitHub #102): [keep] = a planned restart ("q k"): AYN's pad stays set aside — listed again in between, it
      *  would take the number the copy frees (the player order) and GameNative's player 1 (~320 ms after a hot-plug).
@@ -232,6 +237,9 @@ object PadLayer {
         }
         return null
     }
+    /** 1.5-beta4 (Reddit, Back as Guide): AYN's pad node, for a plain Back written into it ([RootInjector], "N"); null while
+     *  the layer runs (the copy is the pad then, AYN's is held) or when it has no /dev/input node. */
+    fun aynNode(): String? = if (running) null else resolveOriginal()?.first?.takeIf { it.startsWith("/dev/input/") }
     private val CONTROLLER = Regex("(?i)controller|gamepad|xbox")
     private val NODE = Regex("^event[0-9]{1,4}$")
 

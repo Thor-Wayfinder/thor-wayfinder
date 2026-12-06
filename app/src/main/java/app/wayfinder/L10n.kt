@@ -13,7 +13,8 @@ package app.wayfinder
  *   values it captures are looked up too, and the translation puts them back where it wants them ({1}, {2}: numbered, so
  *   a translation can change the word order). A translation can choose a form by a number: {1, plural, one{# app} other{# apps}}
  *   (the language's rules: [PluralRules], from CLDR's plural rules).
- * - A list made with " · " that matches no entry is translated piece by piece (a list, not a sentence).
+ * - A list made with " · " (or a path made with " › ") that matches no entry is translated piece by piece (a list, not a
+ *   sentence).
  * - Button names and "Wayfinder" are never translated ([L10n.KEPT]); a translation must keep them ([PoCheck]).
  * - Bad entries are dropped before use ([PoCheck]: placeholders, links, control and bidi characters, scripts): a bad file
  *   can't break the app, it shows English where it is wrong.
@@ -231,6 +232,10 @@ object PoCheck {
     private val LATIN_WORD = Regex("[A-Za-z][A-Za-z0-9'+-]*")
     /** Names a translation keeps as they are, when the English has them. */
     val KEPT_IN_TEXT = listOf("Wayfinder", "AYN", "L1", "R1", "L2", "R2", "L3", "R3")
+    /** 1.5-beta4 (D#128 F7): [KEPT_IN_TEXT] as whole words, compiled once (not per entry at every start). */
+    private val KEPT_RX = KEPT_IN_TEXT.map { it to Regex("\\b${Regex.escape(it)}\\b") }
+    /** 1.5-beta4 (D#128 P2): a help text's tokens (HelpText reads them AFTER the lookup, so a translation keeps each one). */
+    val HELP_TOKEN = Regex("\\{(btn|hold|menu|key|keymenu|combo|path|place|n|s|min|h):([A-Za-z0-9_.:*-]+)\\}|\\{emergency\\}|\\{ifhome\\}")
 
     fun bidi(c: Char) = c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069'
     fun control(c: Char) = (c < ' ' && c != '\n' && c != '\t') || c in '\u007F'..'\u009F'
@@ -264,18 +269,23 @@ object PoCheck {
             val en = rx.findAll(english).map { it.value }.toSet()
             if (rx.findAll(s).any { it.value !in en }) out += Finding(english, "$what the English doesn't have")
         }
-        for (k in KEPT_IN_TEXT) if (Regex("\\b${Regex.escape(k)}\\b").containsMatchIn(english) && k !in s)
+        for ((k, rx) in KEPT_RX) if (k in english && rx.containsMatchIn(english) && k !in s)
             out += Finding(english, "“$k” must stay as it is")
         if (Say.KEY_OPEN in english) {
-            val tokens = Regex("${Say.KEY_OPEN}[A-Z0-9_]+${Say.KEY_CLOSE}")
-            if (tokens.findAll(english).map { it.value }.toList().sorted() != tokens.findAll(s).map { it.value }.toList().sorted())
+            if (KEY_TOKEN.findAll(english).map { it.value }.toList().sorted() != KEY_TOKEN.findAll(s).map { it.value }.toList().sorted())
                 out += Finding(english, "a button token changed")
+        }
+        // 1.5-beta4 (D#128 P2): a help text's tokens ({btn:HOME}, {combo:…}, {emergency}, {ifhome}) each kept once, none added
+        if ('{' in english || '{' in s) {
+            if (HELP_TOKEN.findAll(english).map { it.value }.toList().sorted() != HELP_TOKEN.findAll(s).map { it.value }.toList().sorted())
+                out += Finding(english, "a help token changed (keep each {kind:…} as it is, once)")
         }
         val script = script(lang)
         if (script != null) {
-            val englishWords = LATIN_WORD.findAll(english).map { it.value.lowercase() }.toSet()
+            val englishWords = wordForms(english)
             val bare = PLACEHOLDER_USE.replace(s, " ")
-            for (ch in bare) if (!script(ch) && !common(ch)) {
+            // 1.5-beta4 (D#128 P1): a character the English itself has (› ‹ ⏩ é) is allowed
+            for (ch in bare) if (!script(ch) && !common(ch) && ch !in english) {
                 out += Finding(english, "a character outside the language's script: '$ch' (U+%04X)".format(ch.code)); break
             }
             LATIN_WORD.findAll(bare).map { it.value }.firstOrNull { it.lowercase() !in englishWords && it != "plural" && it !in PLURAL_WORDS }
@@ -285,6 +295,34 @@ object PoCheck {
         return out
     }
     private val PLURAL_WORDS = setOf("zero", "one", "two", "few", "many", "other")
+    private val KEY_TOKEN = Regex("${Say.KEY_OPEN}[A-Z0-9_]+${Say.KEY_CLOSE}")
+
+    /**
+     * 1.5-beta4 (D#128 P1): the Latin words a translation may keep from [english], lower case: each word, and its forms the
+     * English grammar added that another language drops: without a possessive ("Thor's" → thor), without a plural s / es
+     * ("DACs" → dac, "cookies" → cookie; not "ss", a stem of 3 letters or more), and each part of a hyphenated word
+     * ("V-shape" → v, shape). A word the English doesn't have in any form still fails.
+     */
+    fun wordForms(english: String): Set<String> {
+        val out = HashSet<String>()
+        fun add(w: String) {
+            if (w.isEmpty()) return
+            out += w
+            if (w.length >= 4 && w.endsWith("s") && !w.endsWith("ss")) out += w.dropLast(1)
+            if (w.length >= 5 && w.endsWith("es") && !w.endsWith("ses")) out += w.dropLast(2)
+        }
+        for (m in LATIN_WORD.findAll(english)) {
+            val w = m.value.lowercase()
+            val bare = when {
+                w.endsWith("'s") -> w.dropLast(2)
+                w.endsWith("'") -> w.dropLast(1)
+                else -> w
+            }
+            add(w); add(bare)
+            if ('-' in bare) for (part in bare.split('-')) add(part)
+        }
+        return out
+    }
 
     /** The characters a CJK translation may use besides the common ones; null = any (a Latin-script language). */
     private fun script(lang: String): ((Char) -> Boolean)? = when (lang.replace('_', '-').substringBefore('-').lowercase()) {
@@ -346,8 +384,14 @@ internal class PoPattern(val english: String, val translated: String) {
         }
     }
 
+    /** 1.5-beta4 (D#128 F5): a value and one word ("{1} seconds", "{1} left"): it never takes a list or a path as its value
+     *  ("Controller › Where Game controls work" is not "{1} work"); such a text is translated piece by piece instead. */
+    val short: Boolean = order.size == 1 && WORD.matches(pieces.joinToString("").trim())
+
     /** The values [text] holds by number, or null when it doesn't match. */
     fun match(text: String): Map<Int, String>? {
+        // (the separator is looked for in the whole text: "Controller {1}" would take "› Where…" as its value)
+        if (short && Catalogue.LIST_SEP.containsMatchIn(text) && !Catalogue.LIST_SEP.containsMatchIn(english)) return null
         val m = regex.matchEntire(text) ?: return null
         return order.withIndex().associate { (i, n) -> n to m.groupValues[i + 1] }
     }
@@ -391,7 +435,8 @@ class Catalogue(val lang: String, entries: List<PoEntry>) {
     }
 
     fun translate(text: String): String {
-        if (text.isEmpty() || L10n.isKept(text)) return text
+        // 1.5-beta4 (D#128 P4): names joined ("Ctrl+C", "Home + Options") are never a word of their own
+        if (text.isEmpty() || L10n.isKept(text) || L10n.isNameCombo(text)) return text
         exact[text]?.let { return it }
         synchronized(cache) { cache[text] }?.let { return it }
         val r = pattern(text, 0) ?: list(text) ?: text
@@ -401,7 +446,11 @@ class Catalogue(val lang: String, entries: List<PoEntry>) {
         return r
     }
 
-    fun inContext(context: String, text: String): String = inContext[context + '\u0004' + text] ?: translate(text)
+    /** [text] in [context] (a msgctxt entry first); 1.5-beta4 (D#128 P4): [L10n.NAME] keeps a name as printed, any other text
+     *  is looked up as usual. */
+    fun inContext(context: String, text: String): String =
+        if (context == L10n.NAME) (if (L10n.isName(text)) text else translate(text))
+        else inContext[context + '\u0004' + text] ?: translate(text)
 
     /** [one] / [other] chosen by [n] (an entry with msgid_plural), or English's choice. */
     fun plural(n: Long, one: String, other: String): String {
@@ -409,8 +458,10 @@ class Catalogue(val lang: String, entries: List<PoEntry>) {
         return (forms.getOrNull(PluralRules.index(lang, n)) ?: forms.last()).replace("{1}", n.toString())
     }
 
+    /** 1.5-beta4 (D#128 F8): a value that is a list or a path ("2 steps · repeats", "Controller › Battery") piece by piece. */
     private fun value(v: String, depth: Int): String =
-        if (L10n.isKept(v)) v else exact[v] ?: (if (depth < 2) pattern(v, depth + 1) else null) ?: v
+        // 1.5-beta4 (D#128 P4): a name in a finished text ("Pressed Options", "Key Next") stays as printed
+        if (L10n.isKept(v) || L10n.isName(v)) v else exact[v] ?: (if (depth < 2) pattern(v, depth + 1) ?: list(v, depth + 1) else null) ?: v
 
     private fun pattern(text: String, depth: Int): String? {
         val words = PoPattern.WORD.findAll(text).map { it.value }.toSet()
@@ -426,15 +477,31 @@ class Catalogue(val lang: String, entries: List<PoEntry>) {
         return Formats.format(p.translated, raw.mapValues { value(it.value, depth) }, raw, lang)
     }
 
-    /** "speaker fix · linked volume": each piece on its own, when one of them has an entry. */
-    private fun list(text: String): String? {
-        val parts = text.split(" · ")
-        if (parts.size < 2) return null
-        val out = parts.map { exact[it] ?: pattern(it, 1) ?: it }
-        return if (out == parts) null else out.joinToString(" · ")
+    /** "speaker fix · linked volume": each piece on its own, when one of them has an entry. 1.5-beta4 (D#128 F8): a path
+     *  ("Controller › Where Game controls work") too, wherever it shows; each separator stays where it was. */
+    private fun list(text: String, depth: Int = 1): String? {
+        val seps = LIST_SEP.findAll(text).map { it.value }.toList()
+        if (seps.isEmpty()) return null
+        val parts = LIST_SEP.split(text)
+        var changed = false
+        val out = StringBuilder()
+        for ((i, piece) in parts.withIndex()) {
+            // 1.5-beta4 (D#128 P4): a name as a piece ("Ctrl › Next": keys typed in order) stays as printed
+            if (L10n.isName(piece)) { out.append(piece); seps.getOrNull(i)?.let { out.append(it) }; continue }
+            val own = exact[piece] ?: pattern(piece, depth)
+            // 1.5-beta4 (D#128 P3): a piece the code adds with its separator (" · repeats", " · off": a lower-case word alone
+            // is no entry) is found with it; its translation then holds the separator
+            val withSep = if (own == null && i > 0) (seps[i - 1] + piece).let { exact[it] ?: pattern(it, depth) } else null
+            if (withSep != null) { out.setLength(out.length - seps[i - 1].length); out.append(withSep); changed = true }
+            else { out.append(own ?: piece); if (own != null) changed = true }
+            seps.getOrNull(i)?.let { out.append(it) }
+        }
+        return if (changed) out.toString() else null
     }
 
     companion object {
+        /** What joins a list's pieces (" · ") or a path's steps (" › "). */
+        val LIST_SEP = Regex(" [·›] ")
         const val CACHE = 1024
         /** [po]'s translations into [lang], the bad entries dropped ([PoCheck]). */
         fun of(lang: String, po: String, known: Set<String>? = null): Catalogue = Catalogue(lang, PoCheck.accepted(lang, Po.parse(po).entries, known))
@@ -504,6 +571,49 @@ object L10n {
     fun isKept(s: String) = s in KEPT || s in keptNames
     /** The languages' own names ("English", "简体中文"): shown as they are, whatever the language. */
     fun keepNames(names: Collection<String>) { keptNames = names.toSet() }
+
+    /**
+     * 1.5-beta4 (D#128 P4, H6 a): other controllers' button names and keyboard key names as printed ("Options",
+     * "Square", "Next", "Delete", "Esc"), like [KEPT]'s A, B and Home: never translated where they are drawn as names (a
+     * badge, a key cap, a key in a button's mapping: the [NAME] sense, ui.NameText) nor inside a finished text (a pattern's
+     * value, a list's piece, names joined by "+" or " › "). The same word drawn alone anywhere else is the ordinary word
+     * ("Delete" a button, "Square" a panel size): its entry translates it, no context needed. NamesTest: every name the code
+     * makes is here, in [KEPT] or one character.
+     */
+    val NAMES: Set<String> = setOf(
+        // other controllers' buttons (Vocab.name, the badges, PlayStation's marks read aloud)
+        "PS", "Xbox", "Capture", "Options", "Create", "Share", "View", "Menu", "Mute", "Cross", "Circle", "Square", "Triangle",
+        "SL", "SR", "LB", "RB", "LT", "RT", "ZL", "ZR", "LS", "RS", "L", "R", "−", "+",
+        // keyboard keys (RemapTarget's names, the key picker's caps, the deck's PC keys and numpad)
+        "Esc", "Enter", "Space", "Tab", "Backspace", "⌫ Bksp", "⌫", "Delete", "Del", "Ins", "End", "PgUp", "PgDn", "Ctrl", "Shift",
+        "Alt", "Win", "Caps", "PrtSc", "ScrLk", "Pause", "NumLk", "Num", "Num /", "Num *", "Num −", "Num +", "Num .", "Num Enter",
+        "Vol −", "Vol +", "Prev", "Play", "Next", "Stop", "Web ◀", "Web ▶",
+    ) + (1..12).map { "F$it" } + (0..9).map { "Num $it" }
+    /** The sense a drawing path gives a name ([t] with a context, ui.NameText): a name in [NAMES] stays as printed, any other
+     *  text is looked up as usual. Not a translator's context (no msgctxt entry: never in [CONTEXTS]). */
+    const val NAME = "name"
+    private val NAME_JOIN = Regex(" ?\\+ ?| › ")
+    /** [s] is a name as printed ([NAMES]) or names joined ([isNameCombo]). */
+    fun isName(s: String): Boolean = s in NAMES || isNameCombo(s)
+    /** Names joined by "+" or " › " ("Ctrl+C", "Home + Options", "Ctrl › Next"): each part a name, a kept name or one
+     *  character. Never an ordinary word, so never looked up. */
+    fun isNameCombo(s: String): Boolean {
+        if ('+' !in s && '›' !in s) return false
+        val parts = s.split(NAME_JOIN)
+        return parts.size > 1 && parts.all { p -> p in NAMES || isKept(p) || (p.length == 1 && !p[0].isWhitespace()) }
+    }
+
+    /** 1.5-beta4 (D#128 P4): a context the template doesn't give (PotExtractor writes one msgctxt entry per word). */
+    const val STEADINESS = "gyro steadiness"
+    /**
+     * 1.5-beta4 (D#128 P4): the words with two meanings, by the context their drawing path gives ([t] with a context,
+     * ui.WordSense): "Light" is the light theme, and in [STEADINESS] the gyro's light steadiness. Each is one msgctxt entry in
+     * the template (with [CONTEXT_NOTES]' note); a word not given its context is its plain entry. Keep it short: a name
+     * is never here ([NAMES]).
+     */
+    val CONTEXTS: Map<String, Set<String>> = mapOf(STEADINESS to setOf("Light"))
+    /** What each context means, for the translator (the template's note). */
+    val CONTEXT_NOTES: Map<String, String> = mapOf(STEADINESS to "the gyro's steadiness: Off, Light, Strong, Most (not the light theme)")
 
     val language: String get() = cat?.lang ?: ENGLISH
     val english: Boolean get() = cat == null

@@ -48,14 +48,16 @@ internal object ScreenGate {
             ThorAction.TOGGLE_TOP_SCREEN -> if (docked && ending) Verdict.Go else no(ScreenWords.ONE_TOP, ScreenWords.TV_TOP)
             // one screen: it blanks the only screen and a tap wakes it. On a TV: refused (decision Q3), except its end (b3zc)
             ThorAction.BOTH_DARK -> if (docked && !ending) Verdict.Refuse(ScreenWords.TV_BOTH_DARK) else Verdict.Go
-            ThorAction.KEYBOARD -> no(ScreenWords.ONE_KEYS_MOUSE, ScreenWords.TV_KEYS_MOUSE)
+            // 1.5-beta4 (item 8, H9 iii a): where Keyboard & mouse can't open (one screen, a TV), its combo (Home + Y)
+            // turns Wayfinder's Mouse mode on / off instead: a pointer the controller moves, on the screen the user sees
+            ThorAction.KEYBOARD -> Verdict.Redirect(ThorAction.MOUSE)
             // never a home started on a TV by its display: Android's own Home on the controller's screen
             ThorAction.HOME_TOP, ThorAction.HOME_BOTH -> Verdict.Redirect(ThorAction.HOME_HERE)
             ThorAction.BRIGHTER, ThorAction.DIMMER, ThorAction.TOP_BRIGHTER, ThorAction.TOP_DIMMER ->
                 if (docked && mainIsTv) Verdict.Refuse(ScreenWords.TV_BRIGHTNESS) else Verdict.Go
             // the screen the user sees: these act there already (the controller's screen, the screen worked out at the moment)
             ThorAction.CLEAR_BACKGROUND, ThorAction.CLOSE_APP, ThorAction.RECENTS, ThorAction.BACK, ThorAction.SCREENSHOT,
-            ThorAction.TOGGLE_KEEP_AWAKE, ThorAction.SLEEP, ThorAction.GUIDE, ThorAction.AYN_MOUSE, ThorAction.GUIDE_BUTTON,
+            ThorAction.TOGGLE_KEEP_AWAKE, ThorAction.SLEEP, ThorAction.GUIDE, ThorAction.AYN_MOUSE, ThorAction.MOUSE, ThorAction.GUIDE_BUTTON,
             ThorAction.MEDIA_PLAY_PAUSE, ThorAction.MEDIA_NEXT, ThorAction.MEDIA_PREVIOUS, ThorAction.GYRO_TOGGLE,
             ThorAction.RECORD_SCREEN, ThorAction.AYN_DRAWER, ThorAction.SWIPE_UP, ThorAction.SWIPE_DOWN, ThorAction.SWIPE_LEFT,
             ThorAction.SWIPE_RIGHT, ThorAction.HOME_HERE, ThorAction.QUICK_MENU, ThorAction.LOUDER, ThorAction.QUIETER,

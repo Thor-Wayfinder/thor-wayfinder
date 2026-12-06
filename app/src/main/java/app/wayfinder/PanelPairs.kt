@@ -133,3 +133,43 @@ internal fun PanelShotSheet(closePanel: () -> Unit, onClose: () -> Unit) {
         }
     }
 }
+
+/**
+ * 1.5-beta4 (GitHub #156, H25 b): the ClusterTune tile's list. Every profile in ClusterTune's order (Stock last), the
+ * applied one marked (by id); A applies it and closes, B closes. One line above the list only when it matters (Auto Tune,
+ * or ClusterTune's own setting for this game). The calls are [ClusterTune]'s (on its worker).
+ */
+@Composable
+internal fun PanelClusterTuneSheet(onClose: () -> Unit) {
+    val g = LocalGlass.current
+    val ctx = LocalContext.current
+    val first = remember { FocusRequester() }
+    val ps = ClusterTune.profiles
+    val st = ClusterTune.state
+    val list = ps?.list.orEmpty()
+    val now = ClusterTuneRules.applied(list, st)
+    GlassSheet(onDismiss = onClose, modifier = Modifier.fillMaxWidth(0.92f), first = if (list.isEmpty()) null else first, contentPadding = 0.dp) {
+        Column(Modifier.padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            app.wayfinder.ui.ModalHeader("ClusterTune", onClose, subtitle = ClusterTuneRules.note(st))
+            when {
+                ps == null -> Text(ClusterTuneRules.READING, color = g.textTertiary, style = MaterialTheme.typography.bodyMedium)
+                list.isEmpty() -> Text(ClusterTuneRules.NONE, color = g.textTertiary, style = MaterialTheme.typography.bodyMedium)
+            }
+            val focusOn = now ?: list.firstOrNull()?.id
+            for (p in list) androidx.compose.runtime.key(p.id) {
+                FocusableGlass(
+                    onClick = { ClusterTune.apply(ctx, p.id) { Overlays.pill(it, Overlays.panelOrigin()) } },
+                    modifier = Modifier.fillMaxWidth(), radius = app.wayfinder.ui.Radii.Row,
+                    focusRequester = if (p.id == focusOn) first else null,
+                ) {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        // ClusterTune's own name (the user's, maybe): drawn as it is, never looked up in a translation
+                        app.wayfinder.ui.UserText(p.name, color = g.textPrimary, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (p.id == now) Text(ClusterTuneRules.NOW, color = g.accent, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+}

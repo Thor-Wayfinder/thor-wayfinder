@@ -163,7 +163,7 @@ fun ShortcutGridEditor(columns: Int = 4, cellHeight: Dp = 72.dp) {
             placed = place)
         if (chosen.isEmpty()) Text("Empty: add some below.", color = g.textTertiary, style = MaterialTheme.typography.bodyMedium)
         for (group in PanelShortcuts.Group.values()) {
-            val rest = PanelShortcuts.CATALOG.filter { it.value.group == group && it.key !in chosen }.keys.toList()
+            val rest = PanelShortcuts.CATALOG.filter { it.value.group == group && it.key !in chosen && PanelShortcuts.offered(ctx, it.key) }.keys.toList()
             if (rest.isEmpty()) continue
             Text("Add: ${group.title}", color = g.textPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
             AvailableGrid(rest, columns, cellHeight, add = { save(chosen + it) }, select = pick,

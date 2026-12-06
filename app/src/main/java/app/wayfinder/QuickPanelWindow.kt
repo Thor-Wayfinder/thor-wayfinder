@@ -185,6 +185,9 @@ object QuickPanelWindow {
         PanelShortcuts.startPanel(ForegroundAppService.panelApp())
         // 1.5-beta3 (SPEC 2.1): the pages (they load the cards too)
         if (PanelPages.ON) PanelPages.load(ctx) else PanelCards.load(ctx)
+        // 1.5-beta4 (GitHub #156): ClusterTune's state, read on its worker (a call only if its tile, pressed once, is on the
+        // panel: after the pages loaded)
+        ClusterTune.panelOpened(ctx)
         val cr = ctx.contentResolver
         startPerf = runCatching { Settings.System.getInt(cr, "performance_mode") }.getOrDefault(0)
         startFan = runCatching { Settings.System.getInt(cr, "fan_mode") }.getOrDefault(4)
@@ -199,7 +202,7 @@ object QuickPanelWindow {
         // full-screen form on the top). The density stays d's own (the display's, either way).
         val m = android.util.DisplayMetrics().also { @Suppress("DEPRECATION") d.getRealMetrics(it) }
         val sheet = (ScreenSize.real(service, display)?.x ?: m.widthPixels) / m.density > 700
-        // 1.5-beta3 (step L): no window blur in the Plain look (nothing of it would show)
+        // 1.5-beta3 (step L, PLAIN_LOOK_PLAN phase 2): no window blur in the Plain look (nothing of it would show)
         val blur = !sheet && android.os.Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled && !AppSettings.plainLook
         val owner = PanelOwner()
         val root = Root(ctx, back = {
@@ -316,6 +319,7 @@ object QuickPanelWindow {
             view = null; wm = null; owner = null; displayId = null
             wide = false; sheetForm = false; request = null; PanelKeys.shoulder = null; PanelKeys.start = null; PanelKeys.drop = null
             MainActivity.quickPanelShown(false)
+            ClusterTune.panelClosed()
             ForegroundAppService.quickPanelClosed()
         } finally { closing = false }
     }
@@ -362,14 +366,20 @@ private fun PanelBody(first: FocusRequester, header: FocusRequester, close: () -
     // 1.5-beta3 (step P, phase 0): one sampler for the header and the Details card
     val stats = rememberPanelStats()
     var detailsSheet by remember { mutableStateOf(false) }
+    // Edit mode arranges the shortcut tiles in place (like a home screen); B / Done leaves it.
+    var editing by remember { mutableStateOf(false) }
+    // 1.5-beta4 (GitHub #156): ClusterTune's first answer never opens its list over a sheet or while arranging
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val busy = { detailsSheet || editing }
+        ClusterTune.panelBusy = busy
+        onDispose { if (ClusterTune.panelBusy === busy) ClusterTune.panelBusy = null }
+    }
     androidx.compose.runtime.CompositionLocalProvider(LocalPanelStats provides stats) {
     GlassScreen(span = app.wayfinder.ui.AuroraSpan.BOTTOM) { Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            // Edit mode arranges the shortcut tiles in place (like a home screen); B / Done leaves it.
-            var editing by remember { mutableStateOf(false) }
             // build 18 (E2, pF09): leaving edit mode (B, Done) puts the focus back on Arrange — it was lost off screen
             val arrangeFocus = header
             val wasEditing = remember { booleanArrayOf(false) }
@@ -406,6 +416,8 @@ private fun PanelBody(first: FocusRequester, header: FocusRequester, close: () -
         if (PanelShortcuts.pairsOpen) PanelPairsDialog(close) { PanelShortcuts.pairsOpen = false }
         // build 18 (GitHub #71): the Screenshot tile asks which screen
         if (PanelShortcuts.shotAskOpen) PanelShotSheet(close) { PanelShortcuts.shotAskOpen = false }
+        // 1.5-beta4 (GitHub #156): the ClusterTune tile's list
+        if (ClusterTune.listOpen) PanelClusterTuneSheet { ClusterTune.listOpen = false }
     } }
     }
 }
@@ -622,14 +634,17 @@ internal fun MediaCard(live: Boolean = true, modifier: Modifier = Modifier.fillM
         n?.app?.let { p -> runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(p, 0)).toString() }.getOrDefault(p) }
     }
     fun press(code: Int) { MediaNow.key(ctx, code); tick++ }
+    // 1.5-beta4 (GitHub #153): a player at work with no title ([MediaNow.parse]): its app's name in the title's place
+    val title = n?.let { it.title.ifEmpty { appLabel ?: it.app } }
     GlassPanel(modifier, radius = Radii.Card) { CellCentre {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
-                Text((n?.title ?: "No music or video") + if (small && n?.artist != null) " · ${n.artist}" else "",
+                Text((title ?: "No music or video") + if (small && n?.artist != null) " · ${n.artist}" else "",
                     color = if (n == null) g.textTertiary else g.textPrimary,   // build 18 (E10, V04)
                     style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                if (n != null && !small) Text(listOfNotNull(n.artist, appLabel).joinToString(" · "), color = g.textSecondary,
+                if (n != null && !small && (n.title.isNotEmpty() || n.artist != null))
+                    Text(listOfNotNull(n.artist, appLabel.takeIf { n.title.isNotEmpty() }).joinToString(" · "), color = g.textSecondary,
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             // its own controls always work (media keys don't reach playback on another device)

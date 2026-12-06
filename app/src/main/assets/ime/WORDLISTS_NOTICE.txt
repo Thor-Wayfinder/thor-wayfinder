@@ -1,0 +1,49 @@
+Wayfinder swipe typing word lists: notice
+=========================================
+
+Files: wl_en, wl_fr, wl_es, wl_pt_br, wl_de, wl_it, wl_sv, wl_fi, wl_no, wl_da, wl_pl, wl_tr, wl_ru and wl_el
+(.txt.gz in the source repository; the Android build stores them as .txt in the APK, with the same text).
+
+These files are NOT covered by Wayfinder's licence (PolyForm Strict 1.0.0). They are modified from FrequencyWords
+(below) and, our changes included, licensed under the Creative Commons Attribution-ShareAlike 4.0 International
+licence (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/, full text in assets/THIRD_PARTY_NOTICES.txt).
+You may copy, change and share them under CC BY-SA 4.0, including the copies inside the Wayfinder app. You may also
+copy and share this notice with them. Nothing in Wayfinder's licence limits those rights. They are not encrypted.
+
+Source
+- Title: FrequencyWords, 2018 lists (content/2018/<lang>/<lang>_50k.txt; the "no" list for wl_no)
+- Creator: Hermit Dave
+- Source: https://github.com/hermitdave/FrequencyWords, commit 525f9b560de45753a5ea01069454e72e9aa541c6
+- Licence: CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), as stated in the FrequencyWords README.
+  The repository's notice: "Copyright (c) 2016 Hermit Dave" (its LICENSE file, MIT, covers its code, not used here).
+- The counts come from the OpenSubtitles2018 corpus of OPUS, made from http://www.opensubtitles.org/ : P. Lison and
+  J. Tiedemann, 2016, "OpenSubtitles2016: Extracting Large Parallel Corpora from Movie and TV Subtitles", in
+  Proceedings of the 10th International Conference on Language Resources and Evaluation (LREC 2016).
+
+What we changed
+Lower-cased (Turkish with its own rule), filtered (digits, punctuation pieces, other scripts, mojibake, stutters,
+letters the keyboard layout cannot type), merged (case and accent duplicates), joined (English contractions, French and
+Italian elisions, from the lists' own pieces), slurs removed, re-ranked, cut to the words kept, offensive words
+flagged (o), shipped as a ranked list without the counts. The details and the checksums of the inputs are in
+SOURCES.txt, next to this file.
+
+Flags
+The "o" flags partly come from the List of Dirty, Naughty, Obscene, and Otherwise Bad Words (LDNOOBW) by Shutterstock
+and its contributors, Copyright (c) 2012-2020 Shutterstock, Inc.,
+https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words, commit
+5faf2ba42d7b1c0977169ec3611df25a3c08eb13, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/,
+full text in assets/THIRD_PARTY_NOTICES.txt). Changes: only its one-word entries, only those found in a list (the
+English entries in every list), a few words with an ordinary everyday sense in that language left unflagged, used as
+flags. The other flags were written for Wayfinder; in these files they are under CC BY-SA 4.0 with the words.
+
+Slurs
+Slurs are not in these files: they were removed, in every language (a slur of one language is removed from the other
+lists too, unless it is an ordinary word there). The list of words removed started from LDNOOBW and was completed for
+Wayfinder; it is not published.
+
+No endorsement
+Hermit Dave, the OPUS project, OpenSubtitles and the LDNOOBW authors do not endorse Wayfinder.
+
+No warranty
+The word lists are provided "as is", without warranties of any kind, as section 5 of CC BY-SA 4.0 (and of CC BY 4.0)
+says.

@@ -39,6 +39,8 @@ object PServiceBridge {
 
     fun probed(): Boolean = checked
     fun cachedAvailable(): Boolean = checked && available
+    /** 1.5 (GitHub #159, the Screen report): asked at least once (it answered, or a probe failed). */
+    fun tried(): Boolean = checked || lastFail >= 0
 
     fun probeAsync() {
         if (checked) return
@@ -88,7 +90,11 @@ object PServiceBridge {
      */
     private val execLock = Any()
 
-    fun exec(cmd: String): String? = synchronized(execLock) { execLocked(cmd) }
+    fun exec(cmd: String): String? {
+        // 1.5-beta4 (O-Y-2): every write of AYN's screen lock, from anywhere, is preceded by the pads' hello ([HelloRules])
+        if (AynLockRules.isWrite(cmd)) InputMonitor.send("E hello")
+        return synchronized(execLock) { execLocked(cmd) }
+    }
 
     private fun execLocked(cmd: String): String? {
         val binder = service() ?: return null

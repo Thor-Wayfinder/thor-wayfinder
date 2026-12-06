@@ -522,9 +522,13 @@ static const wf_state *resync_state(int fd) {
 
 /** 1.3: before the source state is thrown away (pad rebuilt, events dropped): a release for every button
  *  and D-pad direction Wayfinder plays that is down now, so no keyboard key stays held. */
+static wf_pull_said pullsaid;
 static void ext_release(void) {
     // b19: never the shift button (its press is never said: fx/wfmap.h [wf_ext_event]; its lone tap is [shift_tap_say]'s)
     for (int i = 0; i < S.nk; i++) { int p = S.keys[i]; if (S.key[p] && M.keymap[p] == WF_EXT && !(S.shift && p == S.shift)) out("X %d 0", p); }
+    // 1.5-beta4 (Mouse mode): a trigger said pressed by its pull alone ([pull_say]; its key held: said just above)
+    for (int i = 0; i < 2; i++) { int k = i ? WF_R2 : WF_L2; if (pullsaid.said[i] && !(S.key[k] && M.keymap[k] == WF_EXT)) out("X %d 0", k); }
+    memset(&pullsaid, 0, sizeof pullsaid);        // a trigger still held waits for its rest before it clicks again
     static const int DIRS[4] = { WF_HAT_UP, WF_HAT_DOWN, WF_HAT_LEFT, WF_HAT_RIGHT };
     for (int i = 0; i < 4; i++) if (M.keymap[DIRS[i]] == WF_EXT && wf_dir_on(S.abs[WF_HX], S.abs[WF_HY], DIRS[i])) out("X %d 0", DIRS[i]);
 }
@@ -545,6 +549,14 @@ static void turbo_say(void) {
 static wf_tap_said tapsaid;
 static void shift_tap_say(void) {
     int c[2], v[2], n = wf_shift_ext(&S, &M, &tapsaid, c, v);
+    for (int i = 0; i < n; i++) out("X %d %d", c[i], v[i]);
+}
+
+/* 1.5-beta4 (Mouse mode, 2026-12-03: the triggers click; profile `tp=1`): a trigger whose job is Wayfinder's, said
+   pressed by its key or its pull, the pull with hysteresis (fx/wfmap.h [wf_pull_ext]): AYN's "Analog" L2 / R2 send no key.
+   After every event and in every emit (a profile, a state made again). [ext_release] lets go of what it said. */
+static void pull_say(void) {
+    int c[2], v[2], n = wf_pull_ext(&S, &M, &pullsaid, c, v);
     for (int i = 0; i < n; i++) out("X %d %d", c[i], v[i]);
 }
 
@@ -581,6 +593,7 @@ static void emit(void) {
     shift_tap_say();
     chord_say();                                  // 1.5-beta3 D-10
     wf_fresh_sent(&S);                            // 1.5-beta3 O-TRA2: a frame went: what it pressed is the copy's now
+    pull_say();                                   // 1.5-beta4 (Mouse mode): the triggers' clicks
     if (hfd >= 0) {                               // the UHID copy: whole reports, each when it changes something
         S.now_ms = now_us() / 1000;
         wf_out n; wf_compute(&S, &M, &n);
@@ -629,7 +642,7 @@ static void source_rest(void) { ext_release(); wf_state_rest(&S); emit(); }
 
 /* b18n review: AYN's pad went with what it held KEPT (S and the copy as they were, [lose_source]) — until its next pad is
    read ([find_source]: a resync, in the order the keys went down) or until this time ([source_gone]). 0 = nothing kept. AYN
-   re-makes its pad in about 3 ms (a controller-style switch, a per-game layout);
+   re-makes its pad in about 3 ms (a controller-style switch, a per-game layout: THOR_PLATFORM_NOTES "Controller numbers");
    the keep only bounds the case where no pad comes back (AYN's pad turned off): then everything is let go, as before. */
 #define KEEP_US 1000000L
 static long kept_until_us = 0;
@@ -860,7 +873,9 @@ static void engine_event(int type, int code, int value) {
         for (int i = 0; i < fn; i++) out("J %d %d %d", ft[i], fc[i], fv[i]);
     }
     chord_say();                                  // 1.5-beta3 D-10: a modifier just went down: where the held-back stick is
-    if (type == EV_KEY && wf_ext_event(&S, &M, p, value)) out("X %d %d", p, value);
+    // 1.5-beta4 (Mouse mode): a trigger said by its pull too is said by [pull_say] alone
+    if (type == EV_KEY && !wf_pull_owns(&M, p) && wf_ext_event(&S, &M, p, value)) out("X %d %d", p, value);
+    if (type == EV_KEY || (type == EV_ABS && (code == WF_GAS || code == WF_BRAKE))) pull_say();
     if (type == EV_ABS && (code == WF_HX || code == WF_HY)) {   // 1.3: D-pad directions Wayfinder plays
         int dc[4], dv[4], dn = wf_dir_ext(&S, &M, code, hat_old, value, dc, dv);
         for (int j = 0; j < dn; j++) out("X %d %d", dc[j], dv[j]);
@@ -981,6 +996,41 @@ static int rescale(int a, int v) {
     return (int)(r < t->minimum ? t->minimum : r > t->maximum ? t->maximum : r);
 }
 
+/** 1.5-beta4 (O-Y-2, H10 A "player 1 speaks first"): "y", the copy says hello. Its L2 trigger (else R2) moved by a
+ *  hair for one frame and back ([wf_hello_axis], [wf_hello_value]): two frames a game reads as nothing, but an event of
+ *  the copy, so a RetroArch that hasn't heard from it yet gives it its port now, before the "Virtual" key AYN injects after
+ *  each lock write takes port 1. Written outside the engine (the state, the gates and [OUT] are untouched): what the copy
+ *  showed is written again right after. Nothing without a copy, or with no trigger axis. */
+static void hello(void) {
+    int a = wf_hello_axis(&S);
+    if (a < 0 || (hfd < 0 && ufd < 0)) return;
+    if (out_full || (hfd >= 0 && !hlast_ok)) emit();     // a fresh copy: its whole state first
+    if (hfd >= 0 && !hlast_ok) return;
+    wf_out n = OUT;
+    n.abs[a] = wf_hello_value(OUT.abs[a], S.info[a].minimum, S.info[a].maximum, hfd >= 0 ? 0 : S.info[a].fuzz);
+    if (n.abs[a] == OUT.abs[a]) return;
+    long wnow = now_us();
+    if (hfd >= 0) {                                       // the UHID copy (hid-generic: no fuzz on its axes)
+        if (wfu_settle_first(copy_made_us, copy_write_us, wnow)) settle_uhid();
+        struct uhid_event e; memset(&e, 0, sizeof e);
+        e.type = UHID_INPUT2;
+        e.u.input2.size = (unsigned short)wfu_report(&HL, n.key, WF_NK, n.abs, WF_NA, e.u.input2.data);
+        if (write(hfd, &e, sizeof e) < 0 && errno != EAGAIN) out("E write: %s", strerror(errno));
+        e.u.input2.size = (unsigned short)HL.replen; memcpy(e.u.input2.data, hlast, (size_t)HL.replen);
+        if (write(hfd, &e, sizeof e) < 0 && errno != EAGAIN) out("E write: %s", strerror(errno));
+    } else {                                              // the uinput copy: the axis and back, a SYN_REPORT each
+        struct input_event ev[6];
+        int z = wfu_settle_first(copy_made_us, copy_write_us, wnow) ? wfu_settle(ev) : 0;
+        memset(ev + z, 0, 4 * sizeof *ev);
+        ev[z].type = EV_ABS; ev[z].code = (unsigned short)a; ev[z].value = n.abs[a];
+        ev[z + 1].type = EV_SYN; ev[z + 1].code = SYN_REPORT;
+        ev[z + 2].type = EV_ABS; ev[z + 2].code = (unsigned short)a; ev[z + 2].value = OUT.abs[a];
+        ev[z + 3].type = EV_SYN; ev[z + 3].code = SYN_REPORT;
+        if (write(ufd, ev, (size_t)(z + 4) * sizeof *ev) < 0 && errno != EAGAIN) out("E write: %s", strerror(errno));
+    }
+    copy_write_us = now_us();
+}
+
 /** One command line from the helper. Returns 0 to quit. */
 static int command(char *line) {
     // 1.5-beta2 (GitHub #102): "q k" = quit, AYN's node left aside (the helper's next wfpad takes it: a planned restart)
@@ -1016,6 +1066,8 @@ static int command(char *line) {
         }
         return 1;
     }
+    // 1.5-beta4 (O-Y-2): y — the copy says hello ([hello]), before AYN's lock write
+    if (line[0] == 'y' && line[1] == 0) { hello(); return 1; }
     // p <code> <0|1> — a virtual press from Wayfinder (macros, combos…); "p 0 0" = release all
     if (line[0] == 'p' && line[1] == ' ') {
         int code = -1, v = -1;

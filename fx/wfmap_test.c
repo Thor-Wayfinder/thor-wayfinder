@@ -1430,6 +1430,137 @@ int main(int argc, char **argv) {
         #undef SENT
     }
 
+    // ── 1.5-beta4 (O-Y-2, H10 A): the hello's axis and value (fx/wfpad.c and fx/wfhid.c "y") ──
+    {
+        pad(0);
+        CHECK(wf_hello_axis(&S) == WF_BRAKE, "hello: the L2 trigger's analog (%d)", wf_hello_axis(&S));
+        wf_state g = S; g.na = 0;
+        for (int i = 0; i < S.na; i++) if (S.axes[i] != WF_BRAKE) g.axes[g.na++] = S.axes[i];
+        CHECK(wf_hello_axis(&g) == WF_GAS, "hello: R2's when the pad has no L2 analog");
+        g.na = 0; for (int i = 0; i < S.na; i++) if (S.axes[i] != WF_BRAKE && S.axes[i] != WF_GAS) g.axes[g.na++] = S.axes[i];
+        CHECK(wf_hello_axis(&g) == -1, "hello: none without a trigger axis");
+        CHECK(wf_hello_value(0, 0, 32767, 0) == 1, "hello: a trigger at rest moves by 1 (%d)", wf_hello_value(0, 0, 32767, 0));
+        CHECK(wf_hello_value(32767, 0, 32767, 0) == 32766, "hello: a trigger pulled to the end moves back by 1");
+        CHECK(wf_hello_value(20000, 0, 32767, 0) == 19999 && wf_hello_value(100, 0, 32767, 0) == 101, "hello: toward the middle");
+        CHECK(wf_hello_value(0, 0, 255, 4) == 9, "hello: past the input core's fuzz filter (2 x fuzz + 1)");
+        CHECK(wf_hello_value(0, 0, 0, 0) == 0 && wf_hello_value(5, 5, 5, 0) == 5, "hello: no room, no move");
+        CHECK(wf_hello_value(0, 0, 2, 9) == 2, "hello: kept within the range");
+        // the hello is written outside the engine: the copy's frame is the same before and after
+        pad(0); frame(); wf_out before = O; frame();
+        CHECK(!memcmp(&before, &O, sizeof O), "hello: the engine's frame untouched");
+    }
+
+    // ── 1.5-beta4 (GitHub D#127, H12 a): a Thor button held as the Guide (MODE 0x13c) on the copy ──
+    {
+        pad(0); frame();
+        CHECK(wf_parse(&M, &S, "k0x13e=316") == 0 && M.keymap[0x13e] == 0x13c, "Guide: R3 → MODE parses (the copy has MODE)");
+        wf_state_map(&S, &M);
+        key(0x13e, 1); frame();
+        CHECK(O.key[0x13c] && !O.key[0x13e], "Guide: R3 held = MODE down on the copy, R3 not");
+        key(0x13e, 0); frame();
+        CHECK(!O.key[0x13c] && !O.key[0x13e], "Guide: R3 let go = MODE up");
+        key(WF_HOME, 1); key(0x13e, 1); frame();
+        CHECK(!O.key[0x13c], "Guide: under Home it is withheld (Home + R3 is Wayfinder's)");
+        key(0x13e, 0); key(WF_HOME, 0); frame();
+        CHECK(!O.key[0x13c], "Guide: ...and never comes after Home");
+        // a profile switch while it is held: the new profile's R3 (nothing remapped) — MODE let go
+        key(0x13e, 1); frame(); CHECK(O.key[0x13c], "Guide: held again");
+        wf_map m2; CHECK(wf_parse(&m2, &S, "") == 0, "Guide: an empty profile parses");
+        M = m2; memset(S.latch, 0, sizeof S.latch); memset(S.vkey, 0, sizeof S.vkey); wf_state_map(&S, &M); S.gated = wf_gate(&S); frame();
+        CHECK(!O.key[0x13c], "Guide: a profile switch mid-hold lets MODE go");
+        key(0x13e, 0); frame();
+        CHECK(!wf_app_button(0x13c), "Guide: MODE is not a button the app counts");
+        // Home and Back themselves stay Wayfinder's: never a Guide source; a Guide target only where the pad has MODE
+        CHECK(wf_parse(&M, &S, "k0x66=316") != 0, "Guide: Home can't become it");
+        wf_state nm = S; nm.nk = 0;
+        for (int i = 0; i < S.nk; i++) if (S.keys[i] != 0x13c) nm.keys[nm.nk++] = S.keys[i];
+        CHECK(wf_parse(&M, &nm, "k0x13e=316") != 0, "Guide: refused on a pad without MODE");
+    }
+
+    // ── 1.5-beta4 (Mouse mode, 2026-12-03): the triggers click, by key or pull (`tp=1`, wf_pull_ext) ──
+    {
+        int c[2], v[2], n;
+        wf_pull_said ps;
+        // the hysteresis: pressed from 30 % of the travel, let go under 20 %
+        CHECK(!wf_pull_hyst(0, 9830, 0, 32767) && wf_pull_hyst(0, 9831, 0, 32767), "pull: pressed from 30 %%");
+        CHECK(wf_pull_hyst(1, 6554, 0, 32767) && !wf_pull_hyst(1, 6553, 0, 32767), "pull: held down to 20 %%");
+        CHECK(!wf_pull_hyst(0, 76, 0, 255) && wf_pull_hyst(0, 77, 0, 255) && !wf_pull_hyst(1, 50, 0, 255), "pull: any range (0..255)");
+        CHECK(!wf_pull_hyst(0, 5, 0, 0) && !wf_pull_hyst(1, 5, 5, 5), "pull: no axis, never");
+        CHECK(!wf_pull_hyst(0, -32767 + 19000, -32767, 32767) && wf_pull_hyst(0, -32767 + 20000, -32767, 32767), "pull: a centred range");
+        // the token
+        pad(0);
+        CHECK(wf_parse(&M, &S, "k0x138=0xfffe k0x139=0xfffe tp=1") == 0 && M.trig_pull == 1, "pull: tp=1 parses");
+        { wf_map m2; CHECK(wf_parse(&m2, &S, "tp=2") != 0, "pull: tp=2 refused"); }
+        CHECK(wf_pull_owns(&M, WF_L2) && wf_pull_owns(&M, WF_R2) && !wf_pull_owns(&M, WF_A), "pull: owns L2 / R2 given to Wayfinder");
+        wf_state_map(&S, &M); memset(&ps, 0, sizeof ps);
+        n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: at rest, nothing");
+        // AYN's "Analog": no key, only the pull
+        ab(WF_GAS, 12000); n = wf_pull_ext(&S, &M, &ps, c, v);
+        CHECK(n == 1 && c[0] == WF_R2 && v[0] == 1, "pull: R2 pulled 37 %% = pressed (no key)");
+        ab(WF_GAS, 8000); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: back to 24 %%, still held (drag)");
+        ab(WF_GAS, 10000); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: 31 %% again, no second press");
+        ab(WF_GAS, 6000); n = wf_pull_ext(&S, &M, &ps, c, v);
+        CHECK(n == 1 && c[0] == WF_R2 && v[0] == 0, "pull: under 20 %% = let go");
+        ab(WF_GAS, 9000); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: 27 %% from rest, not yet");
+        ab(WF_GAS, 0); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: rest");
+        // the game gets neither the trigger's key nor its pull
+        key(WF_L2, 1); ab(WF_BRAKE, 30000); frame();
+        CHECK(!O.key[WF_L2] && O.abs[WF_BRAKE] == 0, "pull: L2 given to Wayfinder: the game gets nothing");
+        n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 1 && c[0] == WF_L2 && v[0] == 1, "pull: L2 key + pull = one press");
+        // "Digital": the key alone, the pull at rest
+        ab(WF_BRAKE, 0); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: key still down: held");
+        key(WF_L2, 0); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 1 && c[0] == WF_L2 && v[0] == 0, "pull: key up, pull at rest: let go");
+        // "Both": the key early, the pull later; let go once neither holds it
+        key(WF_L2, 1); ab(WF_BRAKE, 1500); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 1 && v[0] == 1, "pull: AYN's key at 5 %% presses");
+        ab(WF_BRAKE, 15000); key(WF_L2, 0); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: key let go at 46 %%: the pull holds it");
+        ab(WF_BRAKE, 7000); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: 21 %%: held");
+        ab(WF_BRAKE, 0); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 1 && c[0] == WF_L2 && v[0] == 0, "pull: rest: let go");
+        // both at once, in order L2 then R2
+        ab(WF_BRAKE, 20000); ab(WF_GAS, 20000); n = wf_pull_ext(&S, &M, &ps, c, v);
+        CHECK(n == 2 && c[0] == WF_L2 && c[1] == WF_R2 && v[0] == 1 && v[1] == 1, "pull: both triggers, two presses");
+        ab(WF_BRAKE, 0); ab(WF_GAS, 0); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 2 && !v[0] && !v[1], "pull: both let go");
+        // under Home: Wayfinder's (Home + R2), never a click, even after Home, until the trigger rests
+        key(WF_HOME, 1); ab(WF_GAS, 20000); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: under Home, no click");
+        key(WF_HOME, 0); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: Home let go, trigger still held: no click");
+        ab(WF_GAS, 0); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: rest");
+        ab(WF_GAS, 20000); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 1 && v[0] == 1, "pull: a new pull clicks");
+        // held across Home: the click stays down until let go (a release is always said)
+        key(WF_HOME, 1); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: Home over a held click: still held");
+        ab(WF_GAS, 0); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 1 && v[0] == 0, "pull: let go under Home: said");
+        key(WF_HOME, 0);
+        // a map that drops it lets go; a trigger held as it becomes Wayfinder's waits for its rest
+        ab(WF_BRAKE, 20000); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 1 && v[0] == 1, "pull: L2 held");
+        { wf_map plain; CHECK(wf_parse(&plain, &S, "") == 0, "pull: plain map");
+          n = wf_pull_ext(&S, &plain, &ps, c, v); CHECK(n == 1 && c[0] == WF_L2 && v[0] == 0, "pull: a map without it lets go");
+          n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: back to it with L2 still held: no click");
+          ab(WF_BRAKE, 0); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 0, "pull: rest");
+          ab(WF_BRAKE, 20000); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 1 && v[0] == 1, "pull: then it clicks");
+          ab(WF_BRAKE, 0); n = wf_pull_ext(&S, &M, &ps, c, v); CHECK(n == 1 && v[0] == 0, "pull: and lets go"); }
+        // without tp=1: nothing said by the pull, the key's own X lines stay ([wf_ext_event])
+        { wf_map old; CHECK(wf_parse(&old, &S, "k0x138=0xfffe") == 0 && !old.trig_pull, "pull: no tp, off");
+          wf_pull_said q; memset(&q, 0, sizeof q);
+          ab(WF_BRAKE, 30000); n = wf_pull_ext(&S, &old, &q, c, v); CHECK(n == 0 && !wf_pull_owns(&old, WF_L2), "pull: off, nothing");
+          CHECK(wf_ext_event(&S, &old, WF_L2, 1), "pull: off, the key's own press as before");
+          ab(WF_BRAKE, 0); }
+        // a trigger kept as itself (not Wayfinder's) is never said
+        { wf_map own; CHECK(wf_parse(&own, &S, "tp=1") == 0, "pull: tp alone parses");
+          wf_pull_said q; memset(&q, 0, sizeof q); wf_pull_ext(&S, &own, &q, c, v);
+          ab(WF_GAS, 30000); n = wf_pull_ext(&S, &own, &q, c, v); frame();
+          CHECK(n == 0 && !wf_pull_owns(&own, WF_R2), "pull: R2 the game's, never said"); ab(WF_GAS, 0); }
+        // a pad without trigger axes: the key alone
+        { wf_state keep = S; S.info[WF_GAS].minimum = S.info[WF_GAS].maximum = 0;
+          wf_pull_said q; memset(&q, 0, sizeof q); wf_pull_ext(&S, &M, &q, c, v);
+          S.abs[WF_GAS] = 30000; n = wf_pull_ext(&S, &M, &q, c, v); CHECK(n == 0, "pull: no axis, a value means nothing");
+          key(WF_R2, 1); n = wf_pull_ext(&S, &M, &q, c, v); CHECK(n == 1 && v[0] == 1, "pull: no axis, the key clicks");
+          key(WF_R2, 0); n = wf_pull_ext(&S, &M, &q, c, v); CHECK(n == 1 && v[0] == 0, "pull: and lets go");
+          S = keep; }
+        // the shift button is never one
+        { wf_map sh; CHECK(wf_parse(&sh, &S, "k0x139=0xfffe sh=0x139 tp=1") == 0, "pull: shift on R2 parses");
+          wf_state_map(&S, &sh); wf_pull_said q; memset(&q, 0, sizeof q); wf_pull_ext(&S, &sh, &q, c, v);
+          ab(WF_GAS, 30000); n = wf_pull_ext(&S, &sh, &q, c, v); CHECK(n == 0, "pull: the shift button, never said");
+          ab(WF_GAS, 0); wf_state_map(&S, &M); }
+    }
+
     printf("%s: %d checks, %d failed\n", fails ? "FAILED" : "OK", checks, fails);
     return fails != 0;
 }

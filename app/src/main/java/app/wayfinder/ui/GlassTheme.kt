@@ -98,7 +98,7 @@ data class GlassColors(
     // 1.5-beta3 (Plain look): no glass — solid cards and a solid 1 dp outline, no lens, no
     // light bevel, no gloss on a selected fill (glassSurface, modalSurface, selectedFill and the keys read it)
     val plain: Boolean = false,
-    // 1.5-beta3: the light bevel (glassLight) is drawn — off in Plain and in Your own
+    // 1.5-beta3 (PLAIN_LOOK_PLAN "Existing problems" 3): the light bevel (glassLight) is drawn — off in Plain and in Your own
     // colours, which promised "no glass" but kept the bevel while Light refraction was on
     val bevel: Boolean = true,
     // b3za (GSL-203): a colour set's accent as a button's words on a dark side ([accentInk]); null = the accent itself
@@ -134,6 +134,12 @@ val PRIMARY_RING = 2.dp
 // keep every page's g.surfaceOverlay, g.keyFill(…) as it was.
 /** The dim behind popups and sheets. */
 val GlassColors.modalDim: Color get() = Color(TokenArgb.MODAL_DIM)
+/** 1.5-beta4 (R11, 2026-12-03): the words and check on a SELECTED option's fill ([selectedFill]), by contrast
+ *  ([TokenArgb.chipInk]): [GlassColors.onAccent] wherever it reads, else white or #0A0C14 only when that one reads at
+ *  4.5 : 1 (Wayfinder blue in Dark and Black, white read at 2.9 : 1; Plain Light's flat #0A84FF, white 3.65, dark 5.35).
+ *  Glass Light's blue keeps white: on its gradient dark words would read 3.86, no better. */
+val GlassColors.chipInk: Color get() =
+    Color(TokenArgb.chipInk(TokenArgb.of(onAccent.toArgb()), TokenArgb.of(accent.toArgb()), TokenArgb.of(accent2.toArgb())))
 /** Keyboard overlay and input deck base. */
 val GlassColors.surfaceOverlay: Color get() = surfaces.surfaceOverlay
 /** The IME's base; the guide's "couldn't load" screens. */
@@ -465,7 +471,7 @@ fun glassColorsFor(look: Look): GlassColors {
         // 1.5-beta3 (token pass): the boards, fills and keys follow their background's light or dark, as the extension tokens did
         surfaces = surfacesFor(!lightBg, (if (lightBg) l else d).base),
         faces = look.faces,
-        // 1.5-beta3 (step L): fully flat — no light bevel (it drew while Light refraction was on,
+        // 1.5-beta3 (step L, PLAIN_LOOK_PLAN problem 3): fully flat — no light bevel (it drew while Light refraction was on,
         // a switch this theme hides)
         bevel = false,
     ).let { plainOf(it, look, null) }

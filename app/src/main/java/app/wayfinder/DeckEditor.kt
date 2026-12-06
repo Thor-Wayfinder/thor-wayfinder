@@ -73,7 +73,8 @@ fun ColumnScope.DeckEditorSection() {
     PadsShownCard()
     // b18h (GitHub #49 "a tad too sensitive", #99): the trackpad's Pointer speed, Mouse and Touch — 5 = the speed it always
     // had; the deck has the same stepper beside its pad. Not Direct (the pad is the game's screen, 1:1)
-    SettingCard(NavCards.KB_SPEED, "How far the pointer goes for a finger on the trackpad, in Mouse and Touch") {
+    // 1.5-beta4 (item 8): Mouse mode's stick moves at it too (MouseMode.remap)
+    SettingCard(NavCards.KB_SPEED, "How far the pointer goes for a finger on the trackpad, in Mouse and Touch, and in Mouse mode") {
         app.wayfinder.ui.Stepper(Say.POINTER_SCALE, "${DeckSettings.pointerSpeed}",
             { DeckSettings.choosePointerSpeed(PointerSpeed.step(DeckSettings.pointerSpeed, faster = false)) },
             { DeckSettings.choosePointerSpeed(PointerSpeed.step(DeckSettings.pointerSpeed, faster = true)) })

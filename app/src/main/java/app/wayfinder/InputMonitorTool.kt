@@ -67,6 +67,8 @@ object InputMonitorTool {
         PadLayer.appUid = appUid
         PadLayer.onCloneChanged = { streams.forEach { (i, s) -> if (devices.getOrNull(i) == "@controller") runCatching { s.close() } } }
         runCatching { PadLayer.startup() }
+        // 1.5-beta4 (#152): the Thor's rumble, mirrored to the controller playing as the Thor's
+        runCatching { RumbleMirror.start() }
 
         // Started only AFTER PadLayer.startup(): an app "G on" handled while startup was still
         // cleaning up had its fresh copy killed / its marker "restored" / AYN's pad re-shown.

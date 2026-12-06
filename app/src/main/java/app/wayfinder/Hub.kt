@@ -531,21 +531,16 @@ private var lastHubCard: String? = null
 const val KOFI_URL = "https://ko-fi.com/thorwayfinder"
 
 /** The Ko-fi page in the browser, on the screen the Hub is on. */
-/** 1.3.1 — a web page in the browser, on [displayId]. */
+/** 1.3.1 — a web page in the browser, on [displayId]. fix round b4i: started as every other app Wayfinder starts on a screen
+ *  ([MainActivity.startOtherApp]: Wayfinder's own windows there step aside). */
 fun openLink(ctx: android.content.Context, url: String, displayId: Int) {
-    runCatching {
-        ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
-            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-            android.app.ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
-    }.onFailure { Overlays.pill("No browser to open the page", CueOrigin.Window(displayId)) }
+    if (!MainActivity.startOtherApp(ctx, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)), displayId))
+        Overlays.pill("No browser to open the page", CueOrigin.Window(displayId))
 }
 
 fun openKofi(ctx: android.content.Context, displayId: Int) {
-    runCatching {
-        ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(KOFI_URL))
-            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-            android.app.ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
-    }.onFailure { Overlays.pill("No browser to open ko-fi.com/thorwayfinder", CueOrigin.Window(displayId)) }
+    if (!MainActivity.startOtherApp(ctx, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(KOFI_URL)), displayId))
+        Overlays.pill("No browser to open ko-fi.com/thorwayfinder", CueOrigin.Window(displayId))
 }
 
 @Composable
@@ -676,7 +671,7 @@ private fun StripCell(label: String, value: String, modifier: Modifier, dot: and
     }
 }
 
-/** 1.5-beta2: how the dark bottom screen wakes by touch: one touch, or two with "Wake with a double tap"
+/** 1.5-beta2 (help inventory 8.2): how the dark bottom screen wakes by touch: one touch, or two with "Wake with a double tap"
  *  (DisplayBlanker's touch listener; the idle backstop skips its wake then, FAS). */
 internal fun wakeWords(): String = if (AppSettings.wakeDoubleTap) "tap it twice" else "touch it"
 
@@ -847,7 +842,7 @@ private const val SNAP_SLACK_PX = 1.5f
  *  page (SubPage had 14). */
 private val PAGE_TOP = 16.dp
 
-/** 1.4: the less-used settings of a page, behind one row. Open when search brought you here. */
+/** 1.4 (plan §10.2): the less-used settings of a page, behind one row. Open when search brought you here. */
 object MoreOptionsState { @Volatile var openNext = false }
 
 /** 1.5-beta3 dfix (HUB-120): a fold opens on [target] (a link's card, the row Back comes back to: [NavTarget.expand]) when it
@@ -978,7 +973,7 @@ fun goTo(card: NavCard, go: (String) -> Unit, padKey: String? = null) {
 fun NavLink(card: NavCard, go: (String) -> Unit, padKey: String? = null, name: String? = null, modifier: Modifier = Modifier) =
     GlassListRow(Say.path(card, name), modifier, icon = Icons.Rounded.Link, id = "link:${card.id}", end = RowEnd.CHEVRON) { goTo(card, go, padKey) }
 
-// 1.5-beta3 step H0: a card's "?" is ui.HelpMark (it opens the card's sheet, HelpSheet.kt); the
+// 1.5-beta3 step H0 (HELP_SHEET_PLAN phase 0): a card's "?" is ui.HelpMark (it opens the card's sheet, HelpSheet.kt); the
 // line that opened by itself under the controller (MoreHelp's "?", MoreLine) is gone: its words are the sheet's
 
 /** [content] padded — or no room at all when it shows nothing (a switch card's settings, hidden while it's off). */
@@ -1119,7 +1114,7 @@ private fun focusedIn(view: android.view.View, card: androidx.compose.ui.layout.
  * The card every other overload draws: [short] its line, [more] the rest. Build 18 (B14, D11 / MORE-24): the focus coming
  * onto a card that fits the screen brings only its top into view — no re-centring. (A21, B14 addendum): a choice in its
  * body shows its focused option's hint here, in place of the line ([LocalSegmentHint]).
- * 1.5-beta3 step H0: nothing opens by itself any more. A card with a help entry ([help], HelpText)
+ * 1.5-beta3 step H0 (HELP_SHEET_PLAN phase 0): nothing opens by itself any more. A card with a help entry ([help], HelpText)
  * shows [short] and its "?" ([HelpMark]: touch) and opens its sheet with the help button on any control in it; the rest
  * ([more]) is the sheet's (until step H1 writes the sheet, its placeholder shows these words). A card without one (or on a
  * page with no sheets) shows its whole explanation on the line, no "?".
@@ -1255,7 +1250,7 @@ private fun ScreensPage(myDisplayId: Int, onBack: () -> Unit, go: (String) -> Un
             greyed ?: when (AppSettings.gestureBlankMode) {
                 BlankGesture.OFF -> "Off: the bottom screen turns off with a combo or the quick panel"
                 BlankGesture.TAP -> "Tap the bottom screen with 3 fingers to turn it off; tap again to turn it back on"
-                // 1.5-beta2: a swipe up wakes it too, and with "Wake with a double tap" one touch does nothing
+                // 1.5-beta2 (help inventory 8.2): a swipe up wakes it too, and with "Wake with a double tap" one touch does nothing
                 BlankGesture.SWIPE -> "Swipe down with 3 fingers to turn it off; swipe up, or ${wakeWords()}, to wake it"
             },
         ) {
@@ -1712,7 +1707,7 @@ private fun AppearancePage(myDisplayId: Int, onBack: () -> Unit) {
         MoreOptions(cards = listOfNotNull(NavCards.HUB_SCREEN.takeUnless { Simplify.M1 }, NavCards.ANIMATE)) {
         // 1.5-beta3 (F8): not a glass setting (it stays with Plain, Black, Your colours)
         AnimateCard()
-        // 1.5-beta2: the combos sheet only shows while its switch is on (MainActivity.showCompanion).
+        // 1.5-beta2 (help inventory 8.1): the combos sheet only shows while its switch is on (MainActivity.showCompanion).
         // 1.5-beta3 (M1): replaced by Screens › Where Wayfinder opens — kept for Simplify.M1 = false
         if (!Simplify.M1) SettingCard(NavCards.HUB_SCREEN, "Where Wayfinder opens. " +
             (if (AppSettings.controlsSheet) "On the top screen, “Your combos” fills the bottom; on the bottom, the top stays free for your game."
@@ -1757,7 +1752,7 @@ private fun ColourSetCard() {
 private fun StyleCard(own: Boolean) {
     val ctx = LocalContext.current
     val plain = AppSettings.plainLook
-    // 1.5-beta2 (checked on the Thor): Black paints pure black over what's behind (no real glass, no
+    // 1.5-beta2 (help inventory 8.4, checked on the Thor): Black paints pure black over what's behind (no real glass, no
     // aurora), so the backdrop and the see-through sliders change nothing there; the edges' light (refraction) still shows
     val black = AppSettings.themeMode == ThemeMode.BLACK
     SettingCard(NavCards.STYLE,
@@ -1978,9 +1973,12 @@ private fun RestoreDialog(inc: Backup.Incoming?, error: String?, onRestore: (Bac
                 "that made a backup can restore all of it.",
                 color = g.textSecondary, style = MaterialTheme.typography.bodyMedium)
             val games = inc.mappings.count { it.game != null }
-            Text("For safety, only its game controls are taken: ${inc.mappings.size - games} app${if (inc.mappings.size - games == 1) "" else "s"}" +
-                " and $games game${if (games == 1) "" else "s"}" + (if (inc.own.isNotEmpty()) ", and ${inc.own.size} for your controllers" else "") +
-                ". Its Wayfinder combos and settings are not imported.",
+            // 1.5-beta4 (D#128 P3): whole words for each count, and one whole sentence with or without the controllers
+            val appWords = (inc.mappings.size - games).let { if (it == 1) "1 app" else "$it apps" }
+            val gameWords = if (games == 1) "1 game" else "$games games"
+            Text(if (inc.own.isEmpty()) "For safety, only its game controls are taken: $appWords and $gameWords. Its Wayfinder combos and settings are not imported."
+                else "For safety, only its game controls are taken: $appWords and $gameWords, and ${inc.own.size} for your controllers. " +
+                    "Its Wayfinder combos and settings are not imported.",
                 color = g.textSecondary, style = MaterialTheme.typography.bodyMedium)
             for (l in inc.report.lines()) Text(l, color = g.warn, style = MaterialTheme.typography.bodyMedium)
         }
@@ -2081,7 +2079,7 @@ private fun ColumnScope.Troubleshooting(go: (String) -> Unit, fixBottom: FocusRe
         // dev build 15 (C6): nothing hidden is listed any more — what's left is an emulator's saved place
         Fix("An emulator lost a controller",
             "Emulators remember a controller by its id and place: map it once in the emulator (once more after this update). ${CtlWords.keptFix(ExtPadsCtl.keepPlace(ctx))} Changing the player order changes places.", order),
-        // 1.5-beta2: a remade copy gets a new id; RetroArch keeps port 1 on the old one until it restarts
+        // 1.5-beta2 (iv obs 1): a remade copy gets a new id; RetroArch keeps port 1 on the old one until it restarts
         Fix("RetroArch ignores the Thor's D-pad",
             "When Wayfinder restarts, or Game controls stop and start again, Android gives the controller a new id and RetroArch keeps waiting on the old one (“configured in port 2”). Close RetroArch and open it again."),
         // dev build 15 (WP2, D1 / critique M2): each controller's own face — in games too. Build 18 (B23): its page by the path
@@ -2105,6 +2103,9 @@ private fun ColumnScope.Troubleshooting(go: (String) -> Unit, fixBottom: FocusRe
         GlassListRow("Turn it back on", if (fixBottom != null && aboveFix != null) Modifier.focusRequester(fixBottom).focusProperties { up = aboveFix } else Modifier,
             icon = Icons.Rounded.Build, id = "fix:bottom") { ForegroundAppService.repairBottomScreen() }
     }
+    // 1.5 (GitHub #159, a log of what the screens do): what the screens did, to copy into
+    // a bug report
+    ScreenLogCard()
     // 1.5-beta3 (F1): the questions behind one row, opened in place (the black screen's fix above stays in sight)
     // 1.5-beta3 dfix (HUB-120): Back from a Fix's page comes back to its row, the fold open ([FixCard]'s row id)
     MoreOptions(what = "controllers, screens, apps, Wayfinder itself", title = "Questions and fixes (${items.size})",
@@ -2112,6 +2113,37 @@ private fun ColumnScope.Troubleshooting(go: (String) -> Unit, fixBottom: FocusRe
         for (f in items) FixCard(f, go)
     }
 }
+
+/** 1.5 (GitHub #159): the Screen log ([ScreenLog]): its newest lines, and Copy report (this Thor, the settings that matter, every
+ *  line). Shaped like the Sleep log's card. The lines are English, never translated (they go into a bug report). */
+@Composable
+private fun ScreenLogCard() {
+    val g = LocalGlass.current
+    val ctx = LocalContext.current
+    val lines = remember(ScreenLog.version.intValue) { ScreenLog.newest(ctx, SCREEN_LOG_SHOWN) }
+    var copied by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    GlassPanel(Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.helpKey(NavCards.HELP_SCREEN_LOG.id, NavCards.HELP_SCREEN_LOG.title)
+        .focusId(id = NavCards.HELP_SCREEN_LOG.id).focusGroup(), radius = Radii.Card) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(NavCards.HELP_SCREEN_LOG.title, color = g.textPrimary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                app.wayfinder.ui.HelpMark(NavCards.HELP_SCREEN_LOG.id, NavCards.HELP_SCREEN_LOG.title, null, focused = focused, returnId = NavCards.HELP_SCREEN_LOG.id)
+                GlassButton(if (copied) "✓ Copied" else "Copy report", {
+                    val report = ScreenLog.report(ctx)
+                    ctx.getSystemService(android.content.ClipboardManager::class.java)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Wayfinder screen report", report))
+                    copied = true
+                }, kind = ButtonKind.PRIMARY, size = ButtonSize.COMPACT)
+            }
+            if (lines.isEmpty()) app.wayfinder.ui.EmptyState("Nothing yet")
+            lines.forEach { Text(it, color = g.textSecondary, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+/** The Screen log card's lines (the newest). */
+private const val SCREEN_LOG_SHOWN = 5
 
 /** Build 18 (B20, MORE-D26): one question — its answer's first sentence in the card (the rest while the controller is on it,
  *  or behind "?"), and a "Fix" row when it opens the place to fix it, or fixes it at once. No row where A would do nothing
@@ -2292,7 +2324,7 @@ private fun HelpPage(myDisplayId: Int, onBack: () -> Unit, go: (String) -> Unit)
         GlassListRow("Support Wayfinder", value = "Support me on Ko-fi · ko-fi.com/thorwayfinder", icon = Icons.Rounded.Coffee,
             end = RowEnd.EXTERNAL) { openKofi(ctx, myDisplayId) }
         GlassListRow("Open-source licenses", Modifier.onFocusChanged { if (it.isFocused) footerScope.launch { delay(60); footer.bringIntoView() } },
-            value = "The libraries inside Wayfinder", icon = Icons.Rounded.Gavel, id = Nav.rowTo(HubPage.LICENSES), end = RowEnd.CHEVRON) { go(HubPage.LICENSES) }
+            value = "The libraries and data inside Wayfinder", icon = Icons.Rounded.Gavel, id = Nav.rowTo(HubPage.LICENSES), end = RowEnd.CHEVRON) { go(HubPage.LICENSES) }
         Text("Wayfinder ${BuildConfig.VERSION_NAME} is an independent project, not affiliated with, endorsed or sponsored by " +
             "AYN or any other company named in it. AYN, Thor and Odin are trademarks of AYN; other names are trademarks of " +
             "their owners, used only to describe compatibility.",
@@ -2452,8 +2484,53 @@ private fun HeadphoneEqCard() {
         GlassSegmentedControl(HeadphoneEq.PRESETS.map { it.first }, HeadphoneEq.preset(out), Modifier.fillMaxWidth(), label = "EQ") {
             HeadphoneEq.choose(out, it) }
         // the curve to shape (a preset shows its own; shaping it makes it Custom)
-        EqCurve(out, HeadphoneEq.gains(out) ?: List(HeadphoneEq.FREQS.size) { 0f })
+        EqCurve(out, HeadphoneEq.gains(out) ?: List(HeadphoneEq.FREQS.size) { 0f }, HeadphoneEq.fine(out))
+        EqImportRow(out)
     }
+}
+
+/** 1.5-beta4 item 16 (GitHub D#113, H17): Android's file picker, opening in Download (where AutoEQ's files land). */
+private class PickEqFile : androidx.activity.result.contract.ActivityResultContracts.OpenDocument() {
+    override fun createIntent(context: android.content.Context, input: Array<String>) = super.createIntent(context, input)
+        .putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+            android.net.Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload"))
+}
+
+/** 1.5-beta4 item 16 (GitHub D#113, H17): Import… under the curve, for the output being edited. The file (AutoEQ or
+ *  Equalizer APO text, a JamesDSP preset) is read off the main thread ([HeadphoneEq.readPicked]); a usable one becomes
+ *  that output's Custom ([HeadphoneEq.importTo]). The file picker only (no Paste). A bad file changes nothing and says why. */
+@Composable
+private fun EqImportRow(out: HeadphoneEq.Out) {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var target by remember { mutableStateOf(out) }
+    // what the last import said, for its output: (output, words, imported)
+    var said by remember { mutableStateOf<Triple<HeadphoneEq.Out, String, Boolean>?>(null) }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(PickEqFile()) { uri ->
+        if (uri != null) { val o = target; scope.launch {
+            val (r, name) = withContext(Dispatchers.IO) { HeadphoneEq.readPicked(ctx, uri) }
+            val f = HeadphoneEq.importTo(o, r, name)
+            said = if (f == null) Triple(o, EqImportWords.problem(r.problem ?: EqImport.Problem.NO_EQ, r.kind == EqImport.Kind.JAMESDSP), false)
+            else Triple(o, listOfNotNull(
+                (r.notCarried.map { EqImportWords.module(it) } + listOfNotNull(EqImportWords.OTHER_SCOPES.takeIf { r.otherScopes > 0 }))
+                    .takeIf { it.isNotEmpty() }?.let { EqImportWords.notCarried(it) },
+                EqImportWords.limited(r.limited, f.limited)).joinToString(" "), true)
+        } }
+    }
+    // fix round b4f (device pass B): read here too, so a drag that ends the import (HeadphoneEq.edit) takes its lines away
+    // at once: the row's own inputs don't change with it, and it kept "Imported from ..." under a ten-point Custom
+    val v = HeadphoneEq.version
+    @Suppress("UNUSED_EXPRESSION") v
+    val imported = HeadphoneEq.fine(out) != null
+    // the curve shows the file's values; the level it plays at is its preamp, said apart
+    if (imported) Caption(HeadphoneEq.importPreamp(out)?.let { EqImportWords.from(HeadphoneEq.importedName(out), EqImportWords.levelOf(it)) }
+        ?: EqImportWords.from(HeadphoneEq.importedName(out)))
+    // what an import said goes with it (a problem stays: nothing was imported)
+    said?.takeIf { it.first == out && it.second.isNotEmpty() && (!it.third || imported) }?.let { (_, words, ok) ->
+        if (ok) Caption(words) else GlassNotice(words, NoticeKind.WARN, Modifier.fillMaxWidth())
+    }
+    GlassButton(EqImportWords.BUTTON, { target = out; said = null; runCatching { picker.launch(HeadphoneEq.PICK_TYPES) } },
+        size = ButtonSize.COMPACT)
 }
 
 @Composable
@@ -2474,7 +2551,7 @@ private fun HintsPage(myDisplayId: Int, onBack: () -> Unit) =
         // (Create / Options on a DualSense); Select closes every app on its second press (E8, decision H8)
         SettingCard(NavCards.RECENTS_HINT, when (AppSettings.recentsHint) {
             // device pass: the choice is "Symbols" (was "Compact" here) — icons stand for the words
-            // 1.5-beta2: every key the hint shows (HeldWords.recents), X closes a card too
+            // 1.5-beta2 (help inventory 8.5): every key the hint shows (HeldWords.recents), X closes a card too
             1 -> "Symbols: one slim line, icons for the words. ${Say.keyMenu(ThorButton.A)} open · ${Say.keyMenu(ThorButton.Y)} / " +
                 "${Say.keyMenu(ThorButton.X)} close · ${Say.key(ThorButton.SELECT)} twice close all · ${Say.key(ThorButton.START)} home · " +
                 "${Say.keyMenu(ThorButton.B)} back"
@@ -2704,7 +2781,7 @@ private fun FeaturesPage(myDisplayId: Int, onBack: () -> Unit, go: (String) -> U
         // value and the way there (dev build 17, WP9: it opens the Controller page on that card). Build 18 (B11 addendum,
         // MORE-D22): a card like its siblings, the way there its row (the icon and the loose caption are gone)
         SettingCard(NavCards.FEATURES_GC.title, "Each game its own buttons, gyro and macros", help = NavCards.FEATURES_GC.id) {
-            // 1.5-beta2: never "Off" while apps set to On still get them (the Controller page's card)
+            // 1.5-beta2 (help inventory 8.3): never "Off" while apps set to On still get them (the Controller page's card)
             val ownOn = AppConfigStore.version.intValue.let { PadLayerCtl.appsOwnOn() }
             GlassListRow("Where", value = if (Features.gameControls) PadLayerCtl.mode.label else if (ownOn) "Apps set to On" else "Off", end = RowEnd.CHEVRON,
                 id = NavCards.FEATURES_GC.id) { goTo(NavCards.LAYER, go) }
@@ -2727,7 +2804,7 @@ private fun LicensesPage(myDisplayId: Int, onBack: () -> Unit) {
     val sections = remember {
         licenseSections(runCatching { ctx.assets.open("THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() } }.getOrDefault(""))
     }
-    SubPage(myDisplayId, NavPages.title(HubPage.LICENSES), "Wayfinder is built with these libraries", onBack) {
+    SubPage(myDisplayId, NavPages.title(HubPage.LICENSES), "Libraries and data in Wayfinder, and their licenses", onBack) {
         for ((head, paras) in sections) {
             if (head != null) SectionHeader(head)
             if (paras.isNotEmpty()) LicenseBlock(paras.joinToString("\n\n"))
@@ -2742,6 +2819,8 @@ internal fun licenseSections(text: String): List<Pair<String?, List<String>>> {
     val out = ArrayList<Pair<String?, MutableList<String>>>()
     for (p in text.replace("\r\n", "\n").split(Regex("\\n\\s*\\n")).map { it.trimEnd() }.filter { it.isNotBlank() }) {
         val lines = p.lines().filterNot { l -> l.isNotBlank() && l.trim().all { it == '=' || it == '-' } }
+        // 1.5-beta4 (batch 7): a rule on its own (the Creative Commons texts' ===== lines) is no empty block
+        if (lines.isEmpty()) continue
         if (lines.size == 1 && lines.size < p.lines().size) { out += lines[0].trim() to mutableListOf(); continue }
         val sb = StringBuilder()
         for ((i, raw) in lines.withIndex()) {

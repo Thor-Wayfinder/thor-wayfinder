@@ -124,7 +124,7 @@ object NavCards {
     /** 1.5-beta3 (step L): the colour sets, a card of their own right under Theme (hidden under Your
      *  colours). */
     val COLOUR_SET = NavCard("appearance:colours", HubPage.APPEARANCE, "Colour set")
-    /** 1.5-beta3 (step L): Glass or Plain; the three glass settings are its rows (glassmove = style). */
+    /** 1.5-beta3 (step L, PLAIN_LOOK_PLAN phase 2): Glass or Plain; the three glass settings are its rows (glassmove = style). */
     val STYLE = NavCard("appearance:style", HubPage.APPEARANCE, "Style")
     /** 1.5-beta3 (step L): a switch of Style, shown while Plain is on. */
     val HIGH_CONTRAST = NavCard("appearance:contrast", HubPage.APPEARANCE, "High contrast")
@@ -141,6 +141,8 @@ object NavCards {
     // 1.5-beta2 (big test t2): "Lid closed: Direct power off" (battery:lid_direct, Q3) removed before release
     val LID_PAUSE = NavCard("sleep:lidpause", HubPage.SLEEP, "Lid closed: pause media")
     val LID_MAGNET = NavCard("sleep:magnet", HubPage.SLEEP, "Magnetic charging cable")   // 1.5-beta3 (GitHub D#149)
+    /** 1.5-beta4 (2026-12-05): Android's stuck Wi-Fi scanner ([WifiScanGuard]); always drawn. */
+    val WIFI_GUARD = NavCard("sleep:wifiguard", HubPage.SLEEP, "Wi-Fi scanner guard")
     // 1.5-beta3 (F6): Sleep's conditions and its log, in its More options (the conditions only while Sleep actions is on)
     val SLEEP_BATTERY = NavCard("sleep:battery", HubPage.SLEEP, "Only below a battery level", inMore = true)
     val SLEEP_CHARGING = NavCard("sleep:charging", HubPage.SLEEP, "Only when not charging", inMore = true)
@@ -148,6 +150,8 @@ object NavCards {
     val SLEEP_HOURS = NavCard("sleep:hours", HubPage.SLEEP, "Only at these hours", inMore = true)
     val SLEEP_LOG = NavCard("sleep:log", HubPage.SLEEP, "What it did", inMore = true)
     val LIGHTS_FOLLOW = NavCard("lights:follow", HubPage.LIGHTS, "Follow the screens' brightness")
+    /** 1.5-beta4 item 14 (GitHub D#154): the stick rings blink red when the battery is low (the global page only). */
+    val LIGHTS_LOW = NavCard("lights:lowbattery", HubPage.LIGHTS, "Blink on low battery")
     val KB_WHERE = NavCard("keyboard:where", HubPage.KEYBOARD, "Where it opens")
     val KB_DPAD = NavCard("keyboard:dpad", HubPage.KEYBOARD, "The D-pad picks the keys")
     /** 1.5-beta3 (F10): Keyboard & mouse's fold, named after it (its row: a link lands there; DeckEditor.kt). */
@@ -162,6 +166,10 @@ object NavCards {
     val KB_BAR = NavCard("keyboard:thin_bar", HubPage.KEYBOARD, Say.THIN_BAR)
     /** 1.5-beta2 (Q7, GitHub D#125 / #106): a row of numbers above the letters, off by default (KeyboardPage.kt). */
     val KB_NUMBERS = NavCard("keyboard:number_row", HubPage.KEYBOARD, "Number row above the letters")
+    /** 1.5-beta4 (batch 7, swipe typing, GitHub D#123; H14 i): slide across the letters to type a word, on by default. */
+    val KB_SWIPE = NavCard("keyboard:swipe", HubPage.KEYBOARD, "Swipe to type")
+    /** 1.5-beta4 (batch 7): swipe offers no offensive word while on (the default). */
+    val KB_SWIPE_BLOCK = NavCard("keyboard:swipe_block", HubPage.KEYBOARD, "Block offensive words")
     /** 1.5-beta3 (step L): the keys' look, three pictures (Glass, Plain,
      *  Black keys), with its two rows: the key colours and "See-through keys" (kbname). Both keyboards (kbscope = both). */
     val KB_LOOK = NavCard("keyboard:look", HubPage.KEYBOARD, "How the keys look")
@@ -171,6 +179,8 @@ object NavCards {
     val HELP_LAYER = NavCard("help:layer", HubPage.HELP, "Input layer")
     /** Build 18 (B11, MORE-05): the System access row (moving apps, brightness, audio, sleep) — Troubleshooting's fix opens it. */
     val HELP_ACCESS = NavCard("help:access", HubPage.HELP, "System access")
+    /** 1.5 (GitHub #159): the Screen log card, under "Bottom screen stays black" (Hub.kt's ScreenLogCard). */
+    val HELP_SCREEN_LOG = NavCard("help:screenlog", HubPage.HELP, "Screen log")
     // build 18 (B3): Help's rows Search opens
     val UPDATES = NavCard("help:updates", HubPage.HELP, "Check for updates")
     val BACKUP = NavCard("help:backup", HubPage.HELP, "Back up now")
@@ -243,6 +253,7 @@ object NavCards {
         KB_BAR,                                                            // b18i (D3)
         SEAT_NEW,                                                          // b18m
         KB_NUMBERS,                                                        // 1.5-beta2 (Q7)
+        LIGHTS_LOW,                                                        // 1.5-beta4 (D#154)
         GUIDE_DATA,                                                        // b19 (I12)
         GUIDE_COPIES,                                                      // 1.5-beta2 (Q10)
         AYN_DOUBLE,                                                        // 1.5-beta2 (b2d pass, Q8)
@@ -258,7 +269,10 @@ object NavCards {
         LANGUAGE,                                                          // 1.5-beta3 step K (F28)
         PANEL_ARRANGE,                                                     // 1.5-beta3 (panel rework)
         KEEP_PLACE,                                                        // 1.5-beta3 b3zb (T16)
-        DOCK_SCREENS)                                                      // 1.5-beta3 b3zb (GitHub #153)
+        DOCK_SCREENS,                                                      // 1.5-beta3 b3zb (GitHub #153)
+        KB_SWIPE, KB_SWIPE_BLOCK,                                          // 1.5-beta4 (batch 7, D#123)
+        HELP_SCREEN_LOG,                                                   // 1.5 (GitHub #159)
+        WIFI_GUARD)                                                        // 1.5-beta4 (the Wi-Fi scanner hang)
 
     /** dev build 17 (WP9): a card by its id — a deep link's `card` extra (an unknown id: null, ignored). */
     fun byId(id: String?): NavCard? = all.firstOrNull { it.id == id }

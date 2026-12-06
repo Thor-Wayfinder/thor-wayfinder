@@ -48,8 +48,12 @@ object OtherApps {
             "Both act on the Home button, so one press can do two things. Use one for Home: turn Mjolnir's Home routing " +
                 "off, or move Wayfinder's Home combos to another button (${Nav.place(HubPage.CONTROLS)}).", HubPage.CONTROLS))
         val bf = "com.moonbench.bifrost"
-        if (installed(ctx, bf) && a11yOn(ctx, bf) && LightSettings.global.mode != LightMode.AYN) add(App(bf, "BiFrost", false,
-            "Both drive the stick lights, so they flicker between the two. Use one: “${LightMode.AYN.label}” in Wayfinder's " +
+        // 1.5-beta4 (D#154): under AYN's own, Wayfinder still drives them while the low battery alert is on
+        val aynOwn = LightSettings.global.mode == LightMode.AYN
+        if (installed(ctx, bf) && a11yOn(ctx, bf) && (!aynOwn || LightSettings.lowOn)) add(App(bf, "BiFrost", false,
+            if (aynOwn) "Both drive the stick lights when the battery is low. Use one: turn off “${NavCards.LIGHTS_LOW.title}” " +
+                "in Wayfinder's ${Nav.place(HubPage.LIGHTS)}, or turn BiFrost off."
+            else "Both drive the stick lights, so they flicker between the two. Use one: “${LightMode.AYN.label}” in Wayfinder's " +
                 "${Nav.place(HubPage.LIGHTS)}, or turn BiFrost off.", HubPage.LIGHTS))
         val ot = "de.langerhans.odintools"
         if (installed(ctx, ot) && a11yOn(ctx, ot)) add(App(ot, "OdinTools", false,

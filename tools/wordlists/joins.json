@@ -1,0 +1,83 @@
+{
+ "_about": [
+  "Wayfinder's own data for tools/wordlists/build_wordlists.py: words the FrequencyWords tokenizer split in two.",
+  "en.suffix: a contraction suffix (as the list has it, \"'t\") and the words it joins; the suffix's count is shared",
+  "  among them in proportion to their own counts, after the hosts in en.only_host take theirs whole",
+  "  (don + 't is always don't). en.only_host: hosts that are not words on their own (dropped once joined), except",
+  "  en.keep_host (real words too: kept, ranked last).",
+  "en.whole: a word whose first part the tokenizer cut off, made from its second part's count ('clock: o'clock).",
+  "en.merge: spellings without the apostrophe, merged into the contraction (dont: don't).",
+  "fr / it .elide: an elided word (\"j'\") and the words it joins; its count is shared among them the same way",
+  "  (an elided word with no list, po', is only kept as a word).",
+  "it.accent: a final apostrophe that stands for an accent (piu': più) becomes the accented word when the list has it."
+ ],
+ "en": {
+  "suffix": {
+   "'t": ["don", "didn", "doesn", "isn", "aren", "wasn", "weren", "haven", "hasn", "hadn", "couldn", "wouldn", "shouldn", "ain", "mustn", "needn", "can", "won"],
+   "'s": ["it", "that", "what", "he", "she", "there", "here", "who", "where", "how", "let", "everything", "nothing", "something", "everyone", "someone", "somebody", "nobody", "everybody", "when", "why"],
+   "'m": ["i"],
+   "'re": ["you", "we", "they", "who", "what", "where"],
+   "'ll": ["i", "you", "we", "he", "she", "they", "it", "that", "there"],
+   "'ve": ["i", "you", "we", "they", "could", "would", "should", "might", "must", "who"],
+   "'d": ["i", "you", "we", "he", "she", "they", "it", "that", "who"]
+  },
+  "only_host": ["don", "didn", "doesn", "isn", "aren", "wasn", "weren", "haven", "hasn", "hadn", "couldn", "wouldn", "shouldn", "ain", "mustn", "needn"],
+  "keep_host": ["don"],
+  "whole": {"'clock": "o'clock", "'am": "ma'am", "'all": "y'all"},
+  "merge": {"dont": "don't", "didnt": "didn't", "doesnt": "doesn't", "isnt": "isn't", "arent": "aren't", "wasnt": "wasn't",
+            "werent": "weren't", "havent": "haven't", "hasnt": "hasn't", "hadnt": "hadn't", "couldnt": "couldn't",
+            "wouldnt": "wouldn't", "shouldnt": "shouldn't", "cant": "can't", "wont": "won't", "im": "i'm", "ive": "i've",
+            "youre": "you're", "youve": "you've", "youll": "you'll", "theyre": "they're", "theyve": "they've",
+            "thats": "that's", "whats": "what's", "hes": "he's", "shes": "she's", "yall": "y'all"}
+ },
+ "fr": {
+  "elide": {
+   "c'": ["est", "était", "étaient", "en"],
+   "j'": ["ai", "avais", "étais", "aime", "en", "y", "espère", "arrive", "imagine", "adore", "irai", "aurais", "allais", "aimerais", "entends", "attends", "appelle", "habite", "oublie", "essaie", "avoue", "écoute", "ignore", "aurai", "étais", "explique", "aide", "avais"],
+   "l'": ["a", "ai", "as", "avez", "avons", "ont", "avait", "avais", "on", "autre", "air", "homme", "argent", "eau", "hôpital", "histoire", "instant", "heure", "enfant", "idée", "école", "amour", "endroit", "affaire", "équipe", "avion", "arme", "appartement", "ordre", "aide", "un", "une", "ami", "amie", "attention", "avenir", "enfer", "univers", "étage", "état", "église", "île", "aime", "aimes", "aider", "entendre", "avoir", "être"],
+   "d'": ["accord", "abord", "ailleurs", "autres", "autre", "un", "une", "où", "ici", "habitude", "après", "argent", "eau", "être", "avoir", "aller", "elle", "eux", "enfants", "amis", "entre", "ailleurs", "accord", "autant", "aide", "affaires", "habitude", "ordre", "œil", "or"],
+   "n'": ["est", "ai", "as", "a", "avez", "avons", "ont", "était", "étais", "avait", "avais", "importe", "y", "en", "oublie", "aime", "existe", "êtes", "es", "allez", "arrive", "aurait"],
+   "s'": ["il", "ils", "est", "en", "agit", "était", "appelle", "passe", "occuper", "occupe", "inquiète", "excuser", "arrête", "était", "aime", "aiment", "asseoir", "assied"],
+   "m'": ["a", "as", "appelle", "avez", "en", "aider", "aime", "avait", "entends", "excuse", "écoute", "attendre", "aimes", "occuper"],
+   "t'": ["es", "as", "en", "ai", "aime", "inquiète", "avais", "étais", "appelles", "aider", "avoir", "attendre", "occupe", "aurais"],
+   "qu'": ["il", "ils", "elle", "elles", "on", "est", "un", "une", "en", "avec", "à", "au", "ils", "elle", "est-ce", "avez", "as", "a"],
+   "jusqu'": ["à", "au", "aux", "ici", "où"],
+   "lorsqu'": ["il", "on", "elle", "ils"],
+   "puisqu'": ["il", "on", "elle", "ils"],
+   "quelqu'": ["un", "une"]
+  }
+ },
+ "it": {
+  "elide": {
+   "l'": ["ho", "hai", "ha", "abbiamo", "avete", "hanno", "avevo", "aveva", "uomo", "ultimo", "ultima", "altro", "altra", "anno", "ora", "idea", "acqua", "amore", "auto", "aereo", "ospedale", "inferno", "ufficio", "importante", "unico", "unica", "hotel", "età", "aria", "arma", "avrei", "amo", "ami", "ama", "avevi", "inizio", "ultima", "occhio", "oro"],
+   "c'": ["è", "era", "erano", "entra", "ero"],
+   "un'": ["altra", "idea", "ora", "amica", "auto", "arma", "occhiata", "altra", "anima", "ottima", "isola"],
+   "dell'": ["anno", "uomo", "acqua", "altro", "ospedale", "ufficio", "amore", "aereo", "auto", "anima", "esercito", "universo"],
+   "all'": ["inizio", "improvviso", "ospedale", "aria", "aperto", "interno", "ultimo", "una", "altro", "aeroporto", "una", "altra"],
+   "nell'": ["ufficio", "auto", "aria", "anno", "altro", "acqua", "armadio"],
+   "dall'": ["altra", "altro", "inizio", "ufficio"],
+   "sull'": ["aereo", "altro", "isola", "auto"],
+   "d'": ["accordo", "ora", "altro", "altra", "amore", "oro", "estate", "acqua", "aiuto"],
+   "quest'": ["anno", "uomo", "ultimo", "ultima", "idea", "ora", "estate", "arma"],
+   "quell'": ["uomo", "idiota", "anno", "altro", "altra", "auto", "arma"],
+   "cos'": ["è", "era", "hai", "ha", "altro"],
+   "dov'": ["è", "era", "eri", "ero"],
+   "com'": ["è", "era", "eri", "andata", "andato"],
+   "anch'": ["io", "io", "essa"],
+   "m'": ["ha", "hai", "hanno", "ama", "aveva"],
+   "t'": ["ho", "ha", "hanno", "amo", "aveva"],
+   "s'": ["è"],
+   "n'": ["è"],
+   "dev'": ["essere", "esserci", "essere"],
+   "qualcos'": ["altro", "altra"],
+   "quand'": ["è", "ero", "era"],
+   "nient'": ["altro"],
+   "tutt'": ["altro", "altra", "uno", "ora", "intorno"],
+   "senz'": ["altro", "altra"],
+   "bell'": ["uomo", "idea", "anno"],
+   "mezz'": ["ora"],
+   "po'": []
+  },
+  "accent": true
+ }
+}

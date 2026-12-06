@@ -12,7 +12,7 @@ internal object TokenArgb {
     /** The amber of warnings (dots, tints, the notice's icon) — the one already used on dark glass. */
     const val WARN = 0xFFE0A63A
 
-    /** dev build 17 (WP8): warning TEXT and marks — on light glass the amber read at 2 : 1; a darker
+    /** dev build 17 (WP8, the lead's open point): warning TEXT and marks — on light glass the amber read at 2 : 1; a darker
      *  amber there (5.2 : 1 on #F3F4FA). Tints keep [WARN]. */
     fun warn(dark: Boolean): Long = if (dark) WARN else 0xFF8F5B00
 
@@ -54,6 +54,22 @@ internal object TokenArgb {
      *  [onAccent] (white up to luminance 0.5: white on #3D9BFF, pinned by TokensTest.textOnTheAccent). */
     fun onAccentByContrast(accent: Long): Long =
         if (contrast(0xFF0A0C14, accent) > contrast(0xFFFFFFFF, accent)) 0xFF0A0C14 else 0xFFFFFFFF
+
+    /** 1.5-beta4 (R11): what a selected option's words need on both ends of its fill (small text: WCAG's 4.5 : 1). */
+    const val CHIP_INK_MIN = 4.5
+
+    /** 1.5-beta4 (R11, 2026-12-03, "chip words by contrast"): the words on a SELECTED option's fill, the [accent] to
+     *  [accent2] gradient: [onAccent] when it reads at [CHIP_INK_MIN] on both ends (every colour set), else white or
+     *  #0A0C14 only when that one DOES read at [CHIP_INK_MIN] on both ends (white on Wayfinder blue's dark #3D9BFF read at
+     *  about 3 : 1; #0A0C14 reads 5.9). A swap that still falls short is no swap: Glass Light's blue keeps white (3.65 : 1,
+     *  dark words would read 3.86 on #5E5CE6), as does Your own colours' red #E53935 (4.23, dark 4.47). Review fix
+     *  2026-12-03; the looks it changes are pinned in OtherButtonColoursTest. */
+    fun chipInk(onAccent: Long, accent: Long, accent2: Long): Long {
+        fun worst(c: Long) = minOf(contrast(c, accent), contrast(c, accent2))
+        if (worst(onAccent) >= CHIP_INK_MIN) return onAccent
+        return listOf(0xFFFFFFFF, 0xFF0A0C14).filter { it != onAccent && worst(it) >= CHIP_INK_MIN }.maxByOrNull { worst(it) }
+            ?: onAccent
+    }
 
     /** 1.5-beta3 (token pass, R3): a colour set's focus ring: [focusRing]'s rule for a given card, with [onAccentByContrast]
      *  (the set's [text] or the colour on its accent, whichever reads better against both the [accent] and the [card]); a
@@ -195,7 +211,7 @@ internal object TokenArgb {
     // ── 1.5-beta3 (step L): the keyboards' own colours and "See-through keys" ──
     /** See-through keys: at most 60 %. */
     const val CLEAR_MAX = 60
-    /** See-through keys' step (%); 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    /** See-through keys' step (%); 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
     const val CLEAR_STEP = 5
     /** What a see-through key's labels and ring must read against: the game behind at its worst (white,
      *  black, a mid grey — the worst for white and black labels alike — and the three saturated primaries). */
@@ -263,6 +279,10 @@ internal object TokenArgb {
      *  B yellow, X blue, Y green. The four tested hues of [FACE_XBOX], reassigned (they already read on every look). */
     val FACE_THOR = listOf(0xFFFF453A, 0xFFFFD60A, 0xFF0A84FF, 0xFF34C759)
 
+    /** 1.5-beta4 (item 15): where a group's wheel starts on Button colours' Other buttons before its first pick (a mid grey;
+     *  the badges stay neutral until a pick). */
+    const val GROUP_START = 0xFF8E8E93
+
     /** 1.5-beta3 (SPEC 6.3): the printed letter's slot of a badge in slot [slot] (the Xbox-way letter it shows). [swap] =
      *  the Thor named the Xbox or PlayStation way (A at the bottom, where B is printed): A and B trade, X and Y trade.
      *  Else (Nintendo names = as printed, any other controller) the slot itself. */
@@ -310,11 +330,17 @@ internal object TokenArgb {
  * 1.5-beta3 (SPEC 6): [THOR] = Thor rainbow, by the printed letter on the Thor; [printedSwap] = the controller in hand is the
  * Thor named with A at the bottom ([TokenArgb.printedSwap]); a badge drawn for a known controller asks [forLook].
  */
-data class ButtonColours(val mode: Int = COLOURED, val own: List<Long?> = NONE, val printedSwap: Boolean = false) {
+data class ButtonColours(val mode: Int = COLOURED, val own: List<Long?> = NONE, val printedSwap: Boolean = false,
+                         /** 1.5-beta4 (item 15, H15): Your own's picks for the other buttons' groups (app.wayfinder.Vocab.GROUP_ORDER:
+                          *  shoulders, sticks, D-pad, middle), null = neutral as before. Read only under [OWN]. */
+                         val others: List<Long?> = NONE) {
     /** Slot [slot]'s colour ([TokenArgb.faceColour]); null = One colour. */
     fun colour(slot: Int, ps: Boolean): Long? = TokenArgb.faceColour(slot, ps, mode, own, printedSwap)
     /** Slot [slot] has a colour of the user's own (only then may its rim give way: [TokenArgb.faceRimReads]). */
     fun picked(slot: Int): Boolean = mode == OWN && own.getOrNull(slot) != null
+    /** 1.5-beta4 (item 15): group [group]'s colour (opaque), only under Your own with a pick; null = the neutral chip, as
+     *  before (Coloured, One colour and Thor rainbow never colour the other buttons). */
+    fun other(group: Int): Long? = if (mode != OWN) null else others.getOrNull(group)?.let { it or 0xFF000000 }
     /** 1.5-beta3 (SPEC 6.3): these colours for a badge of [look]'s controller (the page's or the hand's): Thor rainbow swaps
      *  only on the Thor named with A at the bottom. Any other mode: this, unchanged. */
     fun forLook(look: app.wayfinder.PadLook): ButtonColours = if (mode != THOR) this else

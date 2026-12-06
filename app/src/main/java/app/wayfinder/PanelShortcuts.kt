@@ -12,7 +12,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.wayfinder.lights.LightMode
-import app.wayfinder.lights.LightProfile
 import app.wayfinder.lights.LightSettings
 import app.wayfinder.lights.StickLights
 
@@ -21,7 +20,7 @@ import app.wayfinder.lights.StickLights
  * own, Android's quick settings, and the Thor switches AYN's drawer has. The user picks
  * which, and in what order. Switches that Android or AYN apply by themselves are written
  * through root (`settings put …`, `cmd …`) — the same keys their own tiles write (see
- * the Thor's own settings for the AYN keys).
+ * the platform notes for the AYN keys).
  */
 object PanelShortcuts {
     /** 1.5-beta3 step H1: the Volume boost tile's steps (dB), then off; the help text reads them. */
@@ -36,7 +35,7 @@ object PanelShortcuts {
      *  page deep in More — not "Wayfinder's main screen" (MainActivity.onNewIntent turns Game controls into the Hub).
      *  b19 (V02): opened from the panel over an app, the page is marked (before the panel's close clears what it was opened
      *  over): one B on it goes back to that app ([BackToApp]). NO_USER_ACTION as for every activity Wayfinder opens over an
-     *  app. */
+     *  app (A2: else a video app goes into picture-in-picture). */
     fun openWayfinder(ctx: Context, page: String = HubPage.HOME) {
         val n = if (!QuickPanelWindow.isOpen) null else BackToApp.ask(page, ForegroundAppService.panelBack(),
             ForegroundAppService.panelApp(), MainActivity.inFront(), android.os.SystemClock.uptimeMillis())
@@ -115,9 +114,14 @@ object PanelShortcuts {
         "cast" to Info(Icons.Rounded.Cast, "Cast", "Opens Android's cast settings, to show the screen on a TV.", Group.ANDROID),
         // ── Thor (AYN's drawer and quick settings)
         "perf" to Info(Icons.Rounded.Speed, "Performance", "How hard the chip may work: Standard, Medium or High (each press moves to the next). Higher = smoother games, more heat and battery.", Group.THOR),
+        // 1.5-beta4 (GitHub #156, H25 b): offered only with ClusterTune installed (offered); never in DEFAULT
+        "clustertune" to Info(Icons.Rounded.Memory, "ClusterTune", "Shows ClusterTune's profile; a press lists its profiles to pick one. Needs ClusterTune 1.5 or later, and Wayfinder allowed in its App access.", Group.THOR),
         "fan" to Info(Icons.Rounded.Air, "Fan", "Fan behaviour: Quiet, Smart (follows the temperature), Sports (always strong) or Custom (your own curve). Each press picks the next. If Pulse is installed, Pulse sets it.", Group.THOR),
         "gyro" to Info(Icons.Rounded.ScreenRotation, "Gyro", "The game's gyro on or off (set it up in ${Say.path(NavCards.GC_GYRO)}).", Group.WAYFINDER),
-        "aynmouse" to Info(Icons.Rounded.Mouse, "Mouse mode", "AYN's virtual mouse on or off: once on, click a stick (L3 / R3) and it moves a pointer, for GameNative, web pages, apps made for touch.", Group.THOR),
+        // 1.5-beta4 (item 8, H9 i a): the "aynmouse" id (stored, never renamed) is Wayfinder's Mouse mode now, the tile
+        // people reach for (GitHub #155); AYN's own keeps a tile of its own, "aynvmouse"
+        "aynmouse" to Info(Icons.Rounded.Mouse, "Mouse mode", "A pointer any controller moves: left stick moves it, right stick scrolls, ${ThorButton.R2.printed} clicks, ${ThorButton.L2.printed} right clicks. Hold ${ThorButton.L3.printed} + ${ThorButton.R3.printed} to turn it on or off. On a TV too.", Group.WAYFINDER),
+        "aynvmouse" to Info(Icons.Rounded.Mouse, "AYN's mouse mode", "AYN's virtual mouse on or off: once on, click a stick (L3 / R3) and it moves a pointer. Only the Thor's own sticks move it.", Group.THOR),
         "fancurve" to Info(Icons.Rounded.Thermostat, "Fan curve", "Opens AYN's fan-curve editor: how fast the fan spins at each temperature. The Custom fan mode follows it.", Group.THOR),
         "hz" to Info(Icons.Rounded.Refresh, "Refresh rate", "Screen refresh rate: 60 Hz saves battery, 120 Hz is smoother. Each press switches between a fixed 60 Hz and 120 Hz. If Pulse is installed, Pulse sets it.", Group.THOR),
         "style" to Info(Icons.Rounded.SportsEsports, "Face buttons", "Nintendo (as printed), Xbox (A at the bottom) or PlayStation (✕ at the bottom) for every app: the same setting as ${Nav.place(HubPage.THOR)}. One game differently: Game controls.", Group.THOR),
@@ -188,6 +192,11 @@ object PanelShortcuts {
     /** 1.5-beta3 (panel rework, SPEC 4.4): why a shortcut can't act now; null = it can. The new panel draws it dimmed and a
      *  press says this (it no longer disappears: what you arrange is what shows). Same cases as [allowed]. */
     fun blocked(id: String, layout: ScreenLayout = uiLayout()): String? = ShortcutReasons.of(id, Features.deck, Features.gameControls, layout, uiPanel())
+        ?: ShortcutReasons.clusterTune(id, ClusterTune.gate)
+
+    /** 1.5-beta4 (GitHub #156): what Arrange's Add offers. The ClusterTune tile only with ClusterTune installed (a placed one
+     *  stays, dimmed with its reason, if ClusterTune goes away: no pref rewritten). */
+    fun offered(ctx: Context, id: String): Boolean = id != "clustertune" || ClusterTuneRules.offered(Tuners.clusterTune(ctx))
 
     /** GitHub #153: the screens as the panel draws them ([ForegroundAppService.screensForUi], Compose state: a TV plugged in
      *  draws the panel again); before the service read them, two screens (as before #153). */
@@ -203,6 +212,7 @@ object PanelShortcuts {
         // 1.5-beta2 (GitHub #139): on a TV or monitor the bottom screen stays dark (Dock), so its tile isn't shown. GitHub #153:
         // nor with one screen, and so the other two-screen tiles
         "bottomoff", "swap", "lock", "pairs" -> layout == ScreenLayout.TWO
+        "clustertune" -> ClusterTuneRules.reason(ClusterTune.gate) == null
         else -> true
     }
 
@@ -254,7 +264,8 @@ object PanelShortcuts {
             // with ClusterTune / Pulse: the tile names it and changes nothing (AYN's Medium / High would pin the CPU at
             // the tuner's limits) — compatibility first
             "perf" to Tuners.installed(ctx).let { t -> tile("perf", t ?: PerfMode.ofAyn(perf)?.label ?: "…", perf > 0 && t == null) {
-                if (t != null) Overlays.pill("$t manages the CPU: Wayfinder leaves performance to it", Overlays.panelOrigin())
+                // H26 a: as before, plus a pointer to the ClusterTune tile when ClusterTune 1.5 or later answers
+                if (t != null) Overlays.pill(PerfWords.tunerPill(t, ClusterTune.apiSeen), Overlays.panelOrigin())
                 else {
                     // AYN may also move the fan (Standard → Quiet): refresh again once it has.
                     touch("perf"); QuickSettings.cyclePerformance(ctx); refresh(350); refresh(2000)
@@ -264,6 +275,12 @@ object PanelShortcuts {
                 tile("fan", if (pulse) "Pulse" else FanMode.values().firstOrNull { it.value == fan }?.label ?: "Custom", fan != 4 && !pulse) {
                     if (pulse) Overlays.pill(Tuners.leftToPulse("the fan"), Overlays.panelOrigin())
                     else { touch("fan"); QuickSettings.cycleFan(ctx); refresh(350) } } },
+            // 1.5-beta4 (GitHub #156): ClusterTune's profile, read on its worker (no call here, none before the first press);
+            // dimmed with a reason when it can't act; a press opens the list ([ClusterTune.press])
+            "clustertune" to ClusterTune.gateNow(ctx).let { g -> ClusterTuneRules.value(g, ClusterTune.state).let { (v, lit) ->
+                tile("clustertune", v, lit, disabled = ClusterTuneRules.reason(g) != null) {
+                    ClusterTuneRules.reason(g)?.let { Overlays.pill(it, Overlays.panelOrigin()) }
+                        ?: ClusterTune.press(ctx) { Overlays.pill(it, Overlays.panelOrigin()) } } } },
             "fancurve" to tile("fancurve", null, false) { after(300) { QuickSettings.openFanCurve(ctx) } },
             "gyro" to (GyroEngine.configuredForCurrent != null).let { set ->
                 val on = set && !GyroEngine.pausedByUser
@@ -271,8 +288,10 @@ object PanelShortcuts {
                 tile("gyro", if (!set) "Not set up" else onOff(on), on, disabled = !set) {
                     if (!set) Overlays.pill("Set up the gyro in ${Say.path(NavCards.GC_GYRO)}", Overlays.panelOrigin())
                     else { ActionRegistry.perform(ThorAction.GYRO_TOGGLE); refresh(300) } } },
-            "aynmouse" to sys("global_gamepad_to_mouse_mode", 0).let { m ->
-                tile("aynmouse", onOff(m == 1), m == 1) { after(300) { ActionRegistry.perform(ThorAction.AYN_MOUSE) } } },
+            // 1.5-beta4 (item 8): Wayfinder's Mouse mode (the panel closes first: it would pause it), and AYN's on its own tile
+            "aynmouse" to tile("aynmouse", onOff(MouseMode.on), MouseMode.on) { after(300) { ActionRegistry.perform(ThorAction.MOUSE) } },
+            "aynvmouse" to sys("global_gamepad_to_mouse_mode", 0).let { m ->
+                tile("aynvmouse", onOff(m == 1), m == 1) { after(300) { ActionRegistry.perform(ThorAction.AYN_MOUSE) } } },
             "hz" to Tuners.ownsFanAndHz(ctx).let { pulse ->
                 tile("hz", if (pulse) "Pulse" else "${hz.toInt()} Hz", hz > 90f && !pulse) {
                     if (pulse) Overlays.pill(Tuners.leftToPulse("the refresh rate"), Overlays.panelOrigin())
@@ -427,6 +446,9 @@ internal object ShortcutReasons {
         layout == ScreenLayout.DOCKED && panel -> ON_A_TV
         else -> ScreenWords.NEEDS_TWO
     }
+    /** 1.5-beta4 (GitHub #156): the ClusterTune tile's reason, [ClusterTuneRules.reason] of where it stands ([g]); null for
+     *  every other tile. */
+    fun clusterTune(id: String, g: ClusterTuneRules.Gate): String? = if (id == "clustertune") ClusterTuneRules.reason(g) else null
     const val ON_A_TV = "On a TV"
     fun deckOff(): String = "Keyboard & mouse is off. Turn it on in ${Nav.place(HubPage.FEATURES)}."
     fun controlsOff(): String = "Game controls are off. Turn them on in ${Nav.place(HubPage.FEATURES)}."
@@ -566,12 +588,11 @@ object QuickSettings {
         exec("settings put system fan_mode $next")
     }
 
-    /** AYN's fan-curve editor (exported), on the top screen. */
+    /** AYN's fan-curve editor (exported), on the top screen. fix round b4i: started as every other app Wayfinder starts on a
+     *  screen ([MainActivity.startOtherApp]: Wayfinder's own windows there step aside). */
     fun openFanCurve(ctx: Context) {
-        runCatching {
-            ctx.startActivity(Intent("action_fan_temp_control_curve_config").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                android.app.ActivityOptions.makeBasic().setLaunchDisplayId(ForegroundAppService.mainScreenNow()).toBundle())
-        }.onFailure { Overlays.pill("AYN's fan curve isn't on this device", Overlays.panelOrigin()) }
+        if (!MainActivity.startOtherApp(ctx, Intent("action_fan_temp_control_curve_config"), ForegroundAppService.mainScreenNow()))
+            Overlays.pill("AYN's fan curve isn't on this device", Overlays.panelOrigin())
     }
 
     fun toggleRefresh(ctx: Context) {
@@ -597,9 +618,7 @@ object QuickSettings {
         LightSettings.init(ctx)
         val prefs = ctx.getSharedPreferences("thor_panel", Context.MODE_PRIVATE)
         val cur = LightSettings.global
-        val next = if (cur.mode == LightMode.OFF)
-            runCatching { LightProfile.fromJson(org.json.JSONObject(prefs.getString("lights_before_off", "{}") ?: "{}")) }.getOrNull()
-                ?.takeIf { it.mode != LightMode.OFF } ?: LightProfile()
+        val next = if (cur.mode == LightMode.OFF) LightSettings.backFromOff(cur, prefs.getString("lights_before_off", null))
         else { prefs.edit().putString("lights_before_off", cur.toJson().toString()).apply(); cur.copy(mode = LightMode.OFF) }
         LightSettings.setGlobalProfile(next)
         StickLights.apply(ctx, next)
@@ -610,12 +629,12 @@ object QuickSettings {
         (b?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
     }.getOrDefault(false)
 
-    /** A system settings page, on the top screen (where there's room for it). */
+    /** A system settings page, on the top screen (where there's room for it). fix round b4i: started as every other app
+     *  Wayfinder starts on a screen ([MainActivity.startOtherApp]). */
     fun openSettings(ctx: Context, action: String) {
         // GitHub #153: on the screen the user sees (a TV with its own content hides display 0); two screens: the top, as before
-        val opts = android.app.ActivityOptions.makeBasic().apply { launchDisplayId = ForegroundAppService.mainScreenNow() }
-        runCatching { ctx.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), opts.toBundle()) }
-            .onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), opts.toBundle()) } }
+        val d = ForegroundAppService.mainScreenNow()
+        if (!MainActivity.startOtherApp(ctx, Intent(action), d)) MainActivity.startOtherApp(ctx, Intent(Settings.ACTION_WIRELESS_SETTINGS), d)
     }
 }
 
@@ -626,7 +645,7 @@ object QuickSettings {
  * screenshots) and handed to the media scanner so galleries see it.
  */
 object ScreenRecorder {
-    /** Android's screenrecord stops by itself after this; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
+    /** Android's screenrecord stops by itself after this; 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
     const val LIMIT_MS = 180_000L
     /** b18g (WI-6b, g2): Compose state — the quick panel's tile reads it, so it redraws when [finished] clears it. It was a plain
      *  field: stopped from the tile, the tile still said "Recording" (its redraw came before [finished], 1.2 s later), and so

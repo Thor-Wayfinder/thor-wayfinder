@@ -53,7 +53,7 @@ import app.wayfinder.ui.scrollFade
 import kotlinx.coroutines.launch
 
 /*
- * 1.5-beta3 step H0: the "?" sheet: a GlassSheet (scrim, B closes it, the D-pad stays in it, the
+ * 1.5-beta3 step H0 (HELP_SHEET_PLAN phase 0): the "?" sheet: a GlassSheet (scrim, B closes it, the D-pad stays in it, the
  * focus goes back to the control that opened it) with the card's title, its text (HelpText, in the hand's names) and its
  * INSET sections, and at most two "See also" links at the end. Bigger than a popup: 94 % of a narrow window (the bottom
  * screen), else 70 % up to 600 dp; at most 86 % of the window's height, the text scrolls. The controller: it opens on Close;
@@ -99,10 +99,11 @@ internal fun HelpSheets(page: String, go: ((String) -> Unit)?, content: @Composa
 internal const val HELP_BACK_DEPTH = 1_100
 
 /** The paragraphs entry [e] shows for [ask]: its text in [look]'s names; a placeholder (step H1 writes it) shows the card's own
- *  words, so nothing it said is lost meanwhile. */
+ *  words, so nothing it said is lost meanwhile. 1.5-beta4 (D#128 P2): in the app's language already (looked up before the
+ *  tokens went in), so the sheet draws them as they are ([GlyphText]'s `translated`). */
 private fun parasOf(e: Help, ask: HelpAsk, look: PadLook): List<String> =
-    if (!e.placeholder) HelpText.render(e.id, look)
-    else listOfNotNull(ask.words?.takeIf { e.id == ask.id && it.isNotBlank() })
+    if (!e.placeholder) HelpText.render(e.id, look, tr = { app.wayfinder.ui.tr(it) })
+    else listOfNotNull(ask.words?.takeIf { e.id == ask.id && it.isNotBlank() }?.let { app.wayfinder.ui.tr(it) })
 
 @Composable
 private fun HelpSheet(ask: HelpAsk, host: HelpHost, go: ((String) -> Unit)?) {
@@ -163,14 +164,14 @@ private fun HelpSheet(ask: HelpAsk, host: HelpHost, go: ((String) -> Unit)?) {
                 // 1.5-beta3 dfix (H-GH F2): room under the last "See also" link for its focus ring and halo (the scroll cut them)
                 .padding(bottom = RING_ROOM_DP.dp),
                 verticalArrangement = Arrangement.spacedBy(PARA_GAP_DP.dp)) {
-                for (p in parasOf(sheet, ask, look)) GlyphText(p, color = g.textSecondary, style = MaterialTheme.typography.bodyMedium)
+                for (p in parasOf(sheet, ask, look)) GlyphText(p, color = g.textSecondary, style = MaterialTheme.typography.bodyMedium, translated = true)
                 for (s in HelpText.sections(sheet.id)) {
                     // the minimal look: a section is space and a calm title, no line or box (the top is read before its space)
                     // review fix: the title's gap under the title only; its paragraphs keep the sheet's own rhythm (PARA_GAP_DP)
                     Column(Modifier.onPlaced { tops[s.id] = it.positionInParent().y.toInt() }.padding(top = SECTION_TOP_DP.dp)) {
                         SheetTitle(s.title)
                         Column(Modifier.padding(top = TITLE_GAP_DP.dp), verticalArrangement = Arrangement.spacedBy(PARA_GAP_DP.dp)) {
-                            for (p in parasOf(s, ask, look)) GlyphText(p, color = g.textSecondary, style = MaterialTheme.typography.bodyMedium)
+                            for (p in parasOf(s, ask, look)) GlyphText(p, color = g.textSecondary, style = MaterialTheme.typography.bodyMedium, translated = true)
                         }
                     }
                 }
@@ -180,7 +181,7 @@ private fun HelpSheet(ask: HelpAsk, host: HelpHost, go: ((String) -> Unit)?) {
     }
 }
 
-/** The sheet's "See also" (at most 2): a link opens its card's page and Back comes back to the
+/** The sheet's "See also" (at most 2, HELP_OVERHAUL_PLAN question 5): a link opens its card's page and Back comes back to the
  *  card the sheet was opened from; where no page can open (a game), the place as text. Review fix (H0 review): a card on the
  *  page already shown opens in place (its fold opens, the focus goes to it: no page change takes the link's target then); a
  *  link hands the focus on, so the sheet gives none back to the control that opened it. */
@@ -229,7 +230,7 @@ private fun seeAlsoCards(sheet: Help) = sheet.seeAlso.mapNotNull { NavCards.byId
 private fun SheetTitle(text: String) =
     GlyphText(text, Modifier.semantics { heading() }, color = LocalGlass.current.textPrimary, style = MaterialTheme.typography.titleSmall)
 
-/** The sheet's sizes: under [NARROW_DP] wide (the bottom screen), [NARROW_SHARE] of it; else
+/** The sheet's sizes (HELP_SHEET_PLAN "Both screens"): under [NARROW_DP] wide (the bottom screen), [NARROW_SHARE] of it; else
  *  [WIDE_SHARE] up to [MAX_WIDTH_DP]; [HEIGHT_SHARE] of the height at most; one press scrolls [SCROLL_SHARE] of the text's view. */
 private const val NARROW_DP = 600
 private const val NARROW_SHARE = 0.94f

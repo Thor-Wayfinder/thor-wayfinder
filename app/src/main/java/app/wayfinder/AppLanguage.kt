@@ -63,9 +63,21 @@ object AppLanguage {
         val tag = LangRules.choose(runCatching { appTags(ctx) }.getOrDefault(emptyList()), shipped)
         if (tag == null) { L10n.use(null); return }
         if (tag == L10n.language) return
+        val t0 = android.os.SystemClock.elapsedRealtime()
         val po = read(ctx, tag)
-        L10n.use(po?.let { Catalogue.of(tag, it) })
+        val cat = po?.let { Catalogue.of(tag, it) }
+        L10n.use(cat)
+        // 1.5-beta4 (D#128 F7): it runs on the main thread at every process start with a language picked; over the budget
+        // it is a warning (a release build keeps it: no names, only the language, the count and the time)
+        val ms = android.os.SystemClock.elapsedRealtime() - t0
+        if (ms > LOAD_BUDGET_MS) android.util.Log.w(TAG, "language $tag: ${cat?.count ?: 0} entries loaded in $ms ms (budget $LOAD_BUDGET_MS)")
+        else android.util.Log.i(TAG, "language $tag: ${cat?.count ?: 0} entries loaded in $ms ms")
     }
+
+    private const val TAG = "WfLang"
+    /** 1.5-beta4 (D#128 F7): what loading a language may take on the main thread before it moves to a background thread
+     *  (measured on the Thor first). */
+    const val LOAD_BUDGET_MS = 50L
 
     /** The list, made once (the APK's files don't change while it runs; More's row reads it at every redraw). */
     @Volatile private var listed: List<Lang>? = null

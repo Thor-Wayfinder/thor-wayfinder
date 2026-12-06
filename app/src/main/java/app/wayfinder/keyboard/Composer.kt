@@ -28,6 +28,15 @@ interface Composer {
      *  sends the lit candidate, the first one lit from the start (Chinese). */
     val spaceConverts: Boolean
     val isEmpty: Boolean get() = shown.isEmpty()
+    /** 1.5-beta4 (Korean, D#158): text the last [type] finished (the syllable before the one just begun), read once: the
+     *  caller sends it to the field right after [type]. Japanese and Chinese finish text only by a pick: never any. */
+    fun sent(): String = ""
+    /** 1.5-beta4 (Korean): Space and Enter send the buffer as typed, then act as usual (a space; the field's action, Send
+     *  sends). False: Japanese's and Chinese's rules (Space converts or puts the lit one in, Enter sends no Enter). */
+    val passThrough: Boolean get() = false
+    /** 1.5-beta4 (Korean): the engine has candidates to choose from: the candidates row is a stop for the controller and
+     *  L1 / R1 move its lit one. False (Korean): L1 / R1 jump a word (the buffer sent first) and Up goes to the bar. */
+    val offersCandidates: Boolean get() = true
 }
 
 /** One thing the buffer can become: [text], using the first [consumes] characters of the buffer's reading. */
@@ -38,11 +47,14 @@ object Composers {
     const val JA = "ja-romaji"
     /** Step K part 2 (F12): Chinese (Simplified) typed in pinyin ([Pinyin]). */
     const val ZH = "zh-pinyin"
+    /** 1.5-beta4 (D#158): Korean on the 2-set layout ([Hangul2Set]), no data. */
+    const val KO = "ko-2set"
 
     /** The engine of a layout ([KbLayout.engine]); null = a plain layout (every one of the 17 before step K). */
     fun of(engine: String?): Composer? = when (engine) {
         JA -> RomajiKana { ImeData.ja() }
         ZH -> Pinyin { ImeData.zh() }
+        KO -> Hangul2Set()
         else -> null
     }
 

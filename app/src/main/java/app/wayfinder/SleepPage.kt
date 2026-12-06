@@ -59,6 +59,7 @@ fun SleepPage(myDisplayId: Int, onBack: () -> Unit) =
             SleepWhenCard()
         }
         SleepLidCard()
+        SleepWifiGuardCard()
         SleepStatsCard()
         // 1.5-beta3 (F6): the conditions (with Sleep actions on) and the log behind one row; the log alone is no fold (S3)
         // 1.5-beta3 (D-6): the one rule (CardVisibility: the conditions only with Sleep actions on)
@@ -76,7 +77,8 @@ private fun SleepActionsCard() {
     fun has(p: String) = runCatching { ctx.packageManager.getPackageInfo(p, 0); true }.getOrDefault(false)
     // build 18 (B6, hF13): each switch says what it does now — off, "Off: …". (B9, D19): under their own heading
     SectionHeader("Turn off while asleep")
-    SettingCard("Wi-Fi", if (SleepSettings.wifi) "Turned off while asleep (left alone in airplane mode)" else "Off: Wi-Fi stays on while asleep",
+    // 1.5-beta4 (the Wi-Fi scanner hang): in airplane mode too (SleepRules.wifiAction)
+    SettingCard("Wi-Fi", if (SleepSettings.wifi) "Turned off while asleep, in airplane mode too" else "Off: Wi-Fi stays on while asleep",
         checked = SleepSettings.wifi, onChecked = { SleepSettings.set("wifi", it) }, help = "sleep:wifi")
     SettingCard("Bluetooth",
         if (SleepSettings.bluetooth) "Turned off while asleep: leave this off if you wake it with a Bluetooth controller"
@@ -154,6 +156,16 @@ private fun SleepLidCard() {
         if (SleepSettings.sleepOnDisplayGone) "Unplugging from the dock or TV (an external display) puts the Thor to sleep"
         else "Off: unplugging from the dock or TV leaves the Thor awake",
         checked = SleepSettings.sleepOnDisplayGone, onChecked = { SleepSettings.set("display_gone", it) }, help = "sleep:undock")
+}
+
+/** 1.5-beta4 (2026-12-05): Android's stuck Wi-Fi scanner ([WifiScanGuard]). Always drawn: it works with Sleep actions off. */
+@Composable
+private fun SleepWifiGuardCard() {
+    @Suppress("UNUSED_VARIABLE") val v = SleepSettings.version.intValue   // redraw on change (GitHub #5)
+    SettingCard(NavCards.WIFI_GUARD,
+        if (SleepSettings.wifiGuard) "On: if Android's Wi-Fi scanner gets stuck, Wayfinder cools it and tells you"
+        else "Off: nothing is checked",
+        checked = SleepSettings.wifiGuard, onChecked = { SleepSettings.set("wifi_guard", it) })
 }
 
 /** Credit (GitHub #70): the ideas of this page come from SleepManager, by Baggio94. Build 18 (B9, D20): one line and the link;

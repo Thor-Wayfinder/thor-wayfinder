@@ -101,6 +101,12 @@ class CompanionActivity : ComponentActivity() {
         if (takes) ForegroundAppService.hubShown(d, System.identityHashCode(this))
     }
 
+    /** 1.5-beta4 (fix round, K2): its notes field's screen, for Wayfinder Keyboard ([OwnWindows]). */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        OwnWindows.focus(this, hasFocus)
+    }
+
     /** b18p (GitHub #108): out of sight (closed, another app over it) — what the guide's sites set is written to disk. */
     override fun onStop() {
         super.onStop()

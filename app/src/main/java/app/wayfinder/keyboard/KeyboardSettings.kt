@@ -48,12 +48,21 @@ object KeyboardSettings {
         private set
     var keyClear by mutableStateOf(0)
         private set
+    /** 1.5-beta4 (batch 7, swipe typing, GitHub D#123; H14 i): slide a finger across the letters to type a word. On
+     *  by default, for a new install and an update alike ("swipe" absent = on): a tap is still a tap. In thor_keyboard:
+     *  backups carry it. */
+    var swipe by mutableStateOf(true)
+        private set
+    /** 1.5-beta4 (batch 7): swipe offers no offensive word while on (the default, "swipe_block" absent = on); off, one only
+     *  when a glide matches it best. Slurs never, whatever this says: they are not in the lists ([WordList]). */
+    var swipeBlock by mutableStateOf(true)
+        private set
 
     fun init(ctx: Context) {
         if (::prefs.isInitialized) return
         prefs = ctx.applicationContext.getSharedPreferences("thor_keyboard", Context.MODE_PRIVATE)
         val saved = prefs.getString("layouts", null)?.split(',')?.filter { layoutById(it) != null }
-        layoutIds = saved?.ifEmpty { null } ?: defaultLayoutIds(deviceLocales(ctx), newInstall = newInstall(ctx))
+        layoutIds = saved?.ifEmpty { null } ?: defaultLayoutIds(deviceLocales(ctx), installSince = installSince(ctx))
         currentId = prefs.getString("current", null)
         placement = runCatching { KeyboardPlacement.valueOf(prefs.getString("placement", null) ?: "") }
             .getOrDefault(KeyboardPlacement.OTHER_SCREEN)
@@ -66,6 +75,8 @@ object KeyboardSettings {
         keyOwn = app.wayfinder.ui.KeyLook.OWN_DEFAULTS.mapIndexed { i, d ->
             if (prefs.contains("kb_c$i")) app.wayfinder.ui.TokenArgb.of(prefs.getInt("kb_c$i", 0)) or 0xFF000000 else d }
         keyClear = prefs.getInt("kb_clear", 0).coerceIn(0, app.wayfinder.ui.TokenArgb.CLEAR_MAX)
+        swipe = prefs.getBoolean("swipe", true)                 // 1.5-beta4 (batch 7): new keys, absent = on
+        swipeBlock = prefs.getBoolean("swipe_block", true)
     }
 
     /**
@@ -82,13 +93,15 @@ object KeyboardSettings {
         return (0 until l.size()).map { l[it] }
     }
 
-    /** Review (rules 1): a new install, decided at the first start of this release and kept ([newLayoutsInDefaults]). */
-    private fun newInstall(ctx: Context): Boolean {
-        val key = "new_layouts_default"
-        val stored = if (prefs.contains(key)) prefs.getBoolean(key, false) else null
-        val info = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
-        val v = newLayoutsInDefaults(stored, info?.firstInstallTime ?: 0L, info?.lastUpdateTime ?: 0L)
-        if (stored == null) prefs.edit().putBoolean(key, v).apply()
+    /** 1.5-beta4 (K4): the release this install was new in, decided once when the defaults are first needed and kept
+     *  ([installSinceOf]): "install_since" first; else 1.5-beta3's "new_layouts_default", read and left as it is (a backup
+     *  restored clears the file first, so a 1.5-beta3 backup brings its own answer back); else Android's install times. */
+    fun installSince(ctx: Context): Int {
+        val stored = if (prefs.contains("install_since")) prefs.getInt("install_since", 0) else null
+        val old = if (stored == null && prefs.contains("new_layouts_default")) prefs.getBoolean("new_layouts_default", false) else null
+        val info = if (stored == null && old == null) runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull() else null
+        val v = installSinceOf(stored, old, info?.firstInstallTime ?: 0L, info?.lastUpdateTime ?: 0L)
+        if (stored == null) prefs.edit().putInt("install_since", v).apply()
         return v
     }
 
@@ -124,6 +137,18 @@ object KeyboardSettings {
     fun chooseNumberRow(on: Boolean) {
         numberRow = on
         prefs.edit().putBoolean("number_row", on).apply()
+    }
+
+    /** 1.5-beta4 (batch 7): Keyboard's "Swipe to type" switch: the next glide follows it at once. */
+    fun chooseSwipe(on: Boolean) {
+        swipe = on
+        prefs.edit().putBoolean("swipe", on).apply()
+    }
+
+    /** 1.5-beta4 (batch 7): Keyboard's "Block offensive words" switch. */
+    fun chooseSwipeBlock(on: Boolean) {
+        swipeBlock = on
+        prefs.edit().putBoolean("swipe_block", on).apply()
     }
 
     fun chooseDpadKeys(on: Boolean) {

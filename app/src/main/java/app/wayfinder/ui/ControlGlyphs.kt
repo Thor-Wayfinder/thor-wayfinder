@@ -165,7 +165,10 @@ private fun PressTag(p: Press) {
 @Composable
 fun AynGlyph(hold: Boolean, size: Dp = 30.dp, look: PadLook = currentLook(), double: Boolean = false) {
     val g = LocalGlass.current
-    val chip = g.glyphChip; val rim = g.glyphRim          // 1.5-beta2 (GitHub #134): the tokens (same values)
+    // 1.5-beta4 (item 15): the middle buttons' colour under Your own, else the neutral tokens as before
+    val under = g.glyphUnder
+    val o = remember(g, under) { otherBadge(ThorButton.AYN, g, under) }
+    val chip = o.disc; val rim = o.rim; val ink = o.ink
     val text = aynGlyphText(look)
     val need = size * aynGlyphWidth(text, size.value)
     val word: @Composable () -> Unit = {
@@ -173,12 +176,12 @@ fun AynGlyph(hold: Boolean, size: Dp = 30.dp, look: PadLook = currentLook(), dou
             Modifier.height(size).widthIn(min = need).background(chip, RoundedCornerShape(size / 2)).border(1.dp, rim, RoundedCornerShape(size / 2))
                 .padding(horizontal = minOf(7.dp, size * 0.25f)),
             contentAlignment = Alignment.Center,
-        ) { Text(text, color = g.textPrimary, fontSize = aynTextSp(size.value).sp, fontWeight = FontWeight.Bold, maxLines = 1) }   // P2-8: the 11 sp floor
+        ) { NameText(text, color = ink, fontSize = aynTextSp(size.value).sp, fontWeight = FontWeight.Bold, maxLines = 1) }   // P2-8: the 11 sp floor
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         // b18r3 (r2 BUG-1): in a slot its word doesn't fit at the floor, its button's mark (a DualSense's Mute) — never a cut word
         val short = aynShort(text)
-        if (short == null) word() else FitOrShort(need, word) { SysIconBadge(short, size, text, g.textPrimary, chip, rim) }
+        if (short == null) word() else FitOrShort(need, word) { SysIconBadge(short, size, text, ink, chip, rim) }
         if (hold) PressTag(Press.HOLD) else if (double) PressTag(Press.DOUBLE_TAP)
     }
 }
@@ -206,7 +209,7 @@ private fun FitOrShort(need: Dp, full: @Composable () -> Unit, short: @Composabl
 // TokenArgb.FACE_PS, read through [faceBadge]
 
 /**
- * dev build 14: PlayStation's four marks, drawn as shapes. As text (✕ ○ □ △) they came from different
+ * dev build 14 (plan §5): PlayStation's four marks, drawn as shapes. As text (✕ ○ □ △) they came from different
  * fallback fonts, each with its own weight, size and baseline: the square small and low ("wonky").
  * [xbox] = the button in that position named the Xbox way (A = bottom = ✕); [spoken] = its name read aloud.
  */
@@ -287,8 +290,9 @@ fun flickArrowPath(b: ThorButton, s: Float): Path {
 
 /** dev build 16 (WP5): [text] laid out for a canvas on one line (ellipsized past [maxWidth] px), PlayStation's marks
  *  (✕ ○ □ △, put in by [Vocab]) left as placeholders for [drawMarked] — typed, they came from mismatched fallback fonts. */
-fun TextMeasurer.measureMarked(english: String, style: TextStyle, maxWidth: Int = Int.MAX_VALUE): TextLayoutResult {
-    val text = tr(english)                                  // 1.5-beta3 step K (F28): the app's language, at draw time
+fun TextMeasurer.measureMarked(english: String, style: TextStyle, maxWidth: Int = Int.MAX_VALUE, sense: String? = null): TextLayoutResult {
+    // 1.5-beta3 step K (F28): the app's language, at draw time; 1.5-beta4 (D#128 P4): [sense] its drawing path's (a name)
+    val text = tr(english, sense)
     val ph = text.indices.filter { FaceMark.ofSymbol(text[it]) != null }
         .map { AnnotatedString.Range(Placeholder(1.15.em, 1.15.em, PlaceholderVerticalAlign.TextCenter), it, it + 1) }
     return measure(AnnotatedString(text), style, overflow = TextOverflow.Ellipsis, maxLines = 1, placeholders = ph,
@@ -336,6 +340,31 @@ internal fun faceBadge(slot: Int, ps: Boolean, g: GlassColors, under: Color, dim
     return FaceBadge(c.copy(alpha = if (dim) 0.18f else 0.26f), rim, faceInk(c, under))
 }
 
+/** 1.5-beta4 (item 15, H15): one other button's colours (shoulders, sticks, D-pad, middle): its [disc], [rim], the [ink] of
+ *  its word or mark, and the D-pad's pressed arm [lit]. */
+internal class OtherBadge(val disc: Color, val rim: Color, val ink: Color, val lit: Color)
+
+/** 1.5-beta4 (item 15): the least contrast the D-pad's pressed arm in its group's colour needs on the cross's disc; under it,
+ *  the accent as before. */
+internal const val DPAD_LIT_MIN = 1.5
+
+/**
+ * 1.5-beta4 (item 15, H15): the colours of other button [b] (not a face button) on card [under], as Button colours' Your own
+ * says for its group ([Vocab.groupSlot], one set for every controller, by position). No pick, or any other mode: the neutral
+ * chip, rim and text colour of before, the accent for the pressed arm. A pick: the face rule (disc at 26 %, 18 % [dim]; its
+ * rim unless it doesn't stand off the card; the ink by contrast, [faceInk]); the pressed arm in the colour itself, solid,
+ * unless it doesn't stand off the disc ([DPAD_LIT_MIN]). Every other badge (pages, keyboard, deck, panel) is drawn from here.
+ */
+internal fun otherBadge(b: ThorButton, g: GlassColors, under: Color, dim: Boolean = false, faces: ButtonColours = g.faces): OtherBadge {
+    val argb = Vocab.groupSlot(b)?.let { faces.other(it) }
+        ?: return OtherBadge(g.glyphChip, g.glyphRim, if (dim) g.textSecondary else g.textPrimary, g.accent)
+    val c = Color(argb)
+    val disc = c.copy(alpha = if (dim) 0.18f else 0.26f)
+    val rim = if (TokenArgb.faceRimReads(argb, under.argbLong())) c else g.glyphRim
+    val lit = if (TokenArgb.contrast(argb, disc.compositeOver(under).argbLong()) >= DPAD_LIT_MIN) c else g.accent
+    return OtherBadge(disc, rim, faceInk(c, under), lit)
+}
+
 /** Build 18 (A9): how far a badge's letter or mark may move from its colour — toward white over a dark card (the first
  *  is the colour itself, as before), toward black over a light one (the first is the light theme's 0.38 of before). */
 private val INK_LIGHTER = floatArrayOf(0f, 0.35f, 0.6f, 0.8f)
@@ -381,7 +410,7 @@ internal fun MarkBadge(mark: FaceMark, size: Dp, dim: Boolean = false, look: Pad
     val f = remember(mark, g, under, dim, faces) { faceBadge(Vocab.letterSlot(mark.xbox) ?: 0, true, g, under, dim, faces) }
     Box(
         Modifier.size(size).background(f.disc, CircleShape).border(1.5.dp, f.rim, CircleShape)
-            .semantics { contentDescription = tr(mark.spoken) },
+            .semantics { contentDescription = tr(mark.spoken, app.wayfinder.L10n.NAME) },
         contentAlignment = Alignment.Center,
     ) { Canvas(Modifier.matchParentSize()) { drawFaceMark(mark, center, this.size.minDimension, f.ink) } }
 }
@@ -399,14 +428,17 @@ private fun letterStyle(fontSize: TextUnit) = TextStyle(
 @Composable
 fun ButtonGlyph(b: ThorButton, size: Dp = 30.dp, dim: Boolean = false, look: PadLook = currentLook()) {
     val g = LocalGlass.current
-    val ink = if (dim) g.textSecondary else g.textPrimary
-    val chip = g.glyphChip; val rim = g.glyphRim          // 1.5-beta2 (GitHub #134): the tokens (same values)
+    // 1.5-beta4 (item 15, H15): every other button's colours from its group ([otherBadge]: the neutral tokens unless Your own
+    // has a pick for it); a face button's from [faceBadge]
+    val o = if (b in FACE) null else g.glyphUnder.let { under -> remember(b, g, under, dim) { otherBadge(b, g, under, dim) } }
+    val ink = o?.ink ?: if (dim) g.textSecondary else g.textPrimary
+    val chip = o?.disc ?: g.glyphChip; val rim = o?.rim ?: g.glyphRim
     when {
         // a single Joy-Con held sideways: its four buttons have no letters that mean anything — the position, lit
         b in FACE && look.sideways -> FacePosGlyph(b, size, Vocab.name(b, look), ink, chip, rim, g.accent)
         b in FACE -> {
             val shown = Vocab.shown(b, look)     // 1.3 (GitHub #27): named the Xbox way if chosen
-            // 1.4 (GitHub #50): PlayStation — its symbols in its colours; dev build 14: drawn, not typed
+            // 1.4 (GitHub #50): PlayStation — its symbols in its colours; dev build 14: drawn, not typed (plan §5)
             val mark = if (look.names == FaceStyle.PLAYSTATION) FaceMark.of(shown) else null
             if (mark != null) MarkBadge(mark, size, dim, look)
             else {
@@ -427,7 +459,7 @@ fun ButtonGlyph(b: ThorButton, size: Dp = 30.dp, dim: Boolean = false, look: Pad
             Box(
                 Modifier.height(size).widthIn(min = size * 1.5f).background(chip, shape).border(1.dp, rim, shape).padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text(Vocab.name(b, look), color = ink, maxLines = 1, style = letterStyle(shoulderTextSp(size.value).sp)) }   // LB, ZL, SL…
+            ) { NameText(Vocab.name(b, look), color = ink, maxLines = 1, style = letterStyle(shoulderTextSp(size.value).sp)) }   // LB, ZL, SL…
         }
         b == ThorButton.L3 || b == ThorButton.R3 -> {
             // A stick seen from above, PRESSED: outer ring + the cap filled (ink at 25 %) + its name on it — "L3" / "R3", an
@@ -440,11 +472,11 @@ fun ButtonGlyph(b: ThorButton, size: Dp = 30.dp, dim: Boolean = false, look: Pad
                     drawCircle(ink.copy(alpha = 0.25f), radius = s * 0.30f)
                     drawCircle(rim, radius = s * 0.30f, style = Stroke(2f))
                 }
-                Text(Vocab.name(b, look), color = ink, maxLines = 1, style = letterStyle((size.value * 0.30f).sp))
+                NameText(Vocab.name(b, look), color = ink, maxLines = 1, style = letterStyle((size.value * 0.30f).sp))
             }
         }
         b == ThorButton.AYN -> AynGlyph(false, size, look)          // build 18 (A15): "Mute" on a DualSense
-        b.isDpad -> DpadGlyph(b, size, ink, chip, rim, g.accent)
+        b.isDpad -> DpadGlyph(b, size, ink, chip, rim, o?.lit ?: g.accent)   // 1.5-beta4 (item 15): the pressed arm in the D-pad's colour
         b.isFlick -> {
             // The stick seen from above (like L3/R3, but no cap) — build 18 (A8): an accent arrow on its rim points the way
             // the flick goes, its stick's letter ("R") in the middle (the old "R ↑" read like the stick click's "R")
@@ -455,7 +487,7 @@ fun ButtonGlyph(b: ThorButton, size: Dp = 30.dp, dim: Boolean = false, look: Pad
                     drawCircle(rim, radius = s / 2f - 1f, style = Stroke(1.5f))
                     drawPath(flickArrowPath(b, s), g.accent)
                 }
-                Text(Vocab.name(b, look).take(1), color = ink, style = letterStyle((size.value * 0.36f).sp))
+                NameText(Vocab.name(b, look).take(1), color = ink, style = letterStyle((size.value * 0.36f).sp))
             }
         }
         else -> SystemGlyph(b, size, look, ink, chip, rim)
@@ -489,16 +521,16 @@ private fun SysBadge(s: SysGlyph, size: Dp, name: String, ink: Color, chip: Colo
             val shape = RoundedCornerShape(size / 2)
             Box(
                 Modifier.height(size).widthIn(min = size * sysGlyphWidth(s, size.value)).background(chip, shape).border(1.dp, rim, shape)
-                    .padding(horizontal = size * 0.2f).semantics { contentDescription = tr(name) },
+                    .padding(horizontal = size * 0.2f).semantics { contentDescription = tr(name, app.wayfinder.L10n.NAME) },
                 contentAlignment = Alignment.Center,
-            ) { Text(s.text, color = ink, maxLines = 1, softWrap = false, style = letterStyle(capsuleTextSp(s, size.value).sp)) }
+            ) { NameText(s.text, color = ink, maxLines = 1, softWrap = false, style = letterStyle(capsuleTextSp(s, size.value).sp)) }
         }
         is SysGlyph.Letter -> Box(
-            Modifier.size(size).background(chip, CircleShape).border(1.dp, rim, CircleShape).semantics { contentDescription = tr(name) },
+            Modifier.size(size).background(chip, CircleShape).border(1.dp, rim, CircleShape).semantics { contentDescription = tr(name, app.wayfinder.L10n.NAME) },
             contentAlignment = Alignment.Center,
-        ) { Text(s.text, color = ink, style = letterStyle((size.value * 0.6f).sp)) }
+        ) { NameText(s.text, color = ink, style = letterStyle((size.value * 0.6f).sp)) }
         SysGlyph.Touchpad -> Box(
-            Modifier.size(size).background(chip, CircleShape).border(1.dp, rim, CircleShape).semantics { contentDescription = tr(name) },
+            Modifier.size(size).background(chip, CircleShape).border(1.dp, rim, CircleShape).semantics { contentDescription = tr(name, app.wayfinder.L10n.NAME) },
             contentAlignment = Alignment.Center,
         ) {
             // a DualSense's touchpad from above: a wide rounded rectangle
@@ -518,7 +550,7 @@ private fun SysBadge(s: SysGlyph, size: Dp, name: String, ink: Color, chip: Colo
 @Composable
 private fun SysIconBadge(icon: SysIcon, size: Dp, name: String, ink: Color, chip: Color, rim: Color) {
     Box(
-        Modifier.size(size).background(chip, CircleShape).border(1.dp, rim, CircleShape).semantics { contentDescription = tr(name) },
+        Modifier.size(size).background(chip, CircleShape).border(1.dp, rim, CircleShape).semantics { contentDescription = tr(name, app.wayfinder.L10n.NAME) },
         contentAlignment = Alignment.Center,
     ) {
         when (icon) {
@@ -558,7 +590,7 @@ private fun SysIconBadge(icon: SysIcon, size: Dp, name: String, ink: Color, chip
 /** dev build 15 (WP2): a face position as four dots, [b]'s lit — a single Joy-Con held sideways ([name] in words). */
 @Composable
 private fun FacePosGlyph(b: ThorButton, size: Dp, name: String, ink: Color, chip: Color, rim: Color, lit: Color) {
-    Canvas(Modifier.size(size).semantics { contentDescription = tr(name) }) {
+    Canvas(Modifier.size(size).semantics { contentDescription = tr(name, app.wayfinder.L10n.NAME) }) {
         val s = this.size.minDimension
         drawCircle(chip, radius = s / 2f)
         drawCircle(rim, radius = s / 2f - 1f, style = Stroke(1.2f))
@@ -610,7 +642,7 @@ private fun Centred(content: @Composable () -> Unit) =
 private fun emOf(style: TextStyle): TextUnit = style.fontSize.takeIf { it.isSp } ?: MaterialTheme.typography.bodyMedium.fontSize
 
 /**
- * dev build 14: buttons inside a line of text. A hint or legend puts them in with [appendButton] and passes
+ * dev build 14 (plan §5): buttons inside a line of text. A hint or legend puts them in with [appendButton] and passes
  * this map as Text's `inlineContent`. Each badge sits in a 1.3 em box centred on the line ([style] = that Text's
  * style, for the em); shoulders and AYN are as much wider as their badges are. Build 18: [badge] = the badges' side
  * instead of 1.3 em (A14's legend: 18 dp); 0.12 em of room each side (A9).
@@ -639,7 +671,7 @@ fun rememberButtonInline(style: TextStyle, dim: Boolean = false, look: PadLook =
 }
 
 /**
- * dev build 14: [text] with PlayStation's ✕ ○ □ △ (put in by [app.wayfinder.ButtonNames.of]) drawn as
+ * dev build 14 (plan §5): [text] with PlayStation's ✕ ○ □ △ (put in by [app.wayfinder.ButtonNames.of]) drawn as
  * badges in the line — typed, they come from mismatched fallback fonts ("wonky"). Plain Text when it has none.
  * The shared titles and descriptions (SubPage, SettingCard, list rows) use it, so every page's words get the marks.
  * dev build 15 (WP2): no look needed — the marks are in the text whoever's names made it ([Vocab.name] per controller).
@@ -653,10 +685,16 @@ fun GlyphText(
     maxLines: Int = Int.MAX_VALUE, overflow: TextOverflow = TextOverflow.Clip, badge: Dp = Dp.Unspecified,
     /** b3zc W12: the laid-out line (a one-line fit, [oneLineSp]); null = nothing. */
     onTextLayout: ((androidx.compose.ui.text.TextLayoutResult) -> Unit)? = null,
+    /** 1.5-beta4 (D#128 P2): [text] is in the app's language already (a help paragraph, looked up before its tokens went in):
+     *  drawn as it is, never looked up a second time. English: the same either way. */
+    translated: Boolean = false,
 ) {
     val keys = app.wayfinder.Say.KEY_OPEN in text
-    if (!keys && text.none { FaceMark.ofSymbol(it) != null }) { Text(text, modifier, color, style = style, maxLines = maxLines, overflow = overflow,
-        onTextLayout = onTextLayout ?: {}); return }
+    if (!keys && text.none { FaceMark.ofSymbol(it) != null }) {
+        if (translated) ShownText(text, modifier, color, style = style, maxLines = maxLines, overflow = overflow, onTextLayout = onTextLayout ?: {})
+        else Text(text, modifier, color, style = style, maxLines = maxLines, overflow = overflow, onTextLayout = onTextLayout ?: {})
+        return
+    }
     val look = currentLook()
     val em = emOf(style)
     val density = LocalDensity.current
@@ -670,9 +708,10 @@ fun GlyphText(
     val buttons = if (keys) rememberButtonInline(style, look = look, badge = size) else emptyMap()
     // 1.5-beta3 step K (F28): the words in the app's language before the badges go in (a translation keeps the tokens)
     val gen = LangState.gen.intValue
-    val s = remember(text, look, gen) {
+    val sense = LocalWordSense.current                     // 1.5-beta4 (D#128 P4): the sense its place gives (a name, a context)
+    val s = remember(text, look, gen, translated, sense) {
         buildAnnotatedString {
-            for ((part, b) in app.wayfinder.Say.keyParts(tr(text))) {
+            for ((part, b) in app.wayfinder.Say.keyParts(if (translated) text else tr(text, sense))) {
                 if (b != null) appendButton(b, look)
                 else for (ch in part) FaceMark.ofSymbol(ch)?.let { appendInlineContent("mark:${it.name}", it.spoken) } ?: append(ch)
             }
@@ -687,7 +726,7 @@ fun GlyphText(
 fun AnnotatedString.Builder.appendButton(b: ThorButton, look: PadLook = ButtonNames.thorLook) = appendInlineContent("btn:${b.name}", glyphName(b, look))
 
 /**
- * dev build 14: [ButtonGlyph]'s PlayStation badge for the View-based overlays (FocusCue's ImageSpans): the
+ * dev build 14 (plan §5): [ButtonGlyph]'s PlayStation badge for the View-based overlays (FocusCue's ImageSpans): the
  * same disc, rim and [faceMarkPath] in the same colours, so overlays and pages match. Square: size it with setBounds.
  * Build 18 (A9): its mark's colour chosen by contrast as the pages' ([faceInk]) — [under] = the overlay's card (ARGB;
  * null: the built-in theme's, from [g]'s dark). 1.5-beta2 (GitHub #134): [g] = the overlay's theme (GlassTokens.resolve), its
@@ -784,6 +823,7 @@ fun actionIcon(a: ThorAction): ImageVector = when (a) {
     ThorAction.TOGGLE_KEEP_AWAKE -> Icons.Rounded.Coffee
     ThorAction.SLEEP -> Icons.Rounded.Bedtime
     ThorAction.AYN_MOUSE -> Icons.Rounded.Mouse
+    ThorAction.MOUSE -> Icons.Rounded.Mouse                     // 1.5-beta4 (item 8)
     ThorAction.GUIDE_BUTTON -> Icons.Rounded.SportsEsports      // 1.5-beta2 (Q1)
     ThorAction.MEDIA_PLAY_PAUSE -> Icons.Rounded.PlayArrow       // 1.5-beta3 (GitHub D#135)
     ThorAction.MEDIA_NEXT -> Icons.Rounded.SkipNext

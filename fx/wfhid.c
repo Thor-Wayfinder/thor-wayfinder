@@ -138,6 +138,9 @@ static void subcommand(uint8_t cmd, uint8_t arg) {
 #define NEFF 16
 static struct { int used, strong, weak, len; long until; int playing; } eff[NEFF];
 static int rum_lo, rum_hi; static long rum_sent, buzz_until;
+/* 1.5-beta4 (GitHub #152, H11 a): the Thor's motor, mirrored ("r <strong> <weak>") while this controller plays as the
+   Thor's (fx/wfhid_core.h [hx_mirror_arg], [HX_MIRROR_MS]) */
+static int mir_lo, mir_hi; static long mir_until;
 
 static void rumble_update(long now) {
     int lo = 0, hi = 0;
@@ -147,6 +150,7 @@ static void rumble_update(long now) {
         if (eff[i].strong > lo) lo = eff[i].strong;
         if (eff[i].weak > hi) hi = eff[i].weak;
     }
+    hx_mirror_mix(&lo, &hi, mir_lo, mir_hi, mir_until, now);
     if (buzz_until > now) { lo = hi = 40000; }
     /* a change, or every 0.5 s while it plays (a controller that missed a report doesn't buzz forever / stop) */
     if (lo == rum_lo && hi == rum_hi && (!(lo | hi) || now - rum_sent < 500)) return;
@@ -155,12 +159,28 @@ static void rumble_update(long now) {
         uint8_t b[96]; int n = hx_rumble_out(s, b, sizeof b, pkt[s]++, lo, hi); write_out(s, b, n);
     }
 }
-static void rumble_stop(long now) { memset(eff, 0, sizeof eff); buzz_until = 0; rumble_update(now); }
+static void rumble_stop(long now) { memset(eff, 0, sizeof eff); buzz_until = 0; mir_until = 0; rumble_update(now); }
 /* dev build 15: the controller went away — it stops, the game's effects stay uploaded (a game uploads to a pad once:
    the kept pad is the same device when the controller is back) */
 static void rumble_quiet(long now) {
     for (int i = 0; i < NEFF; i++) { eff[i].playing = 0; eff[i].until = 0; }
-    buzz_until = 0; rumble_update(now);
+    buzz_until = 0; mir_until = 0; rumble_update(now);
+}
+/* 1.5-beta4 (#152): "r <strong> <weak>" ("r 0 0" stops) — the Thor's motor mirrored. A bad line changes nothing. */
+static void mirror(const char *arg, long now) {
+    int s, w;
+    if (hx_mirror_arg(arg, &s, &w) != 0) return;
+    mir_lo = s; mir_hi = w; mir_until = (s | w) ? now + HX_MIRROR_MS : 0;
+    rumble_update(now);
+}
+
+/* 1.5-beta4 (O-Y-2, H10 A "player 1 speaks first"): "y" — our pad says hello before AYN's lock write
+   (fx/wfhid_core.h [hx_hello]): one frame of its L2 trigger moved by a hair, then the frame it showed */
+static void hello(void) {
+    int a, n, v;
+    if (out_fd < 0 || !hx_hello(&a, &n, &v)) return;
+    emit(EV_ABS, a, n); emit(EV_SYN, SYN_REPORT, 0);
+    emit(EV_ABS, a, v); emit(EV_SYN, SYN_REPORT, 0);
 }
 
 static void uinput_event(long now) {
@@ -417,6 +437,10 @@ static int command(char *line, long now) {
         if (ms > 0 && ms <= 2000) { buzz_until = now + ms; rumble_update(now); }
         return 0;
     }
+    /* 1.5-beta4 (GitHub #152): the Thor's motor mirrored while it plays as the Thor's */
+    if (line[0] == 'r' && line[1] == ' ') { mirror(line + 2, now); return 0; }   /* (the helper checks the numbers too) */
+    /* 1.5-beta4 (O-Y-2): hello before AYN's lock write */
+    if (!strcmp(line, "y")) { hello(); return 0; }
     return 0;
 }
 

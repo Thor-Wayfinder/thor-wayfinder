@@ -174,16 +174,34 @@ object PartPanelRules {
      *  counted), not to the choice: the ring went back to "Swapped" while the check moved. */
     fun dpadStepAsksTheRow(ringInRow: Boolean): Boolean = !ringInRow
 
+    /** 1.5-beta4 (R6, H18 b): the title line "The whole D-pad · L1 R1" folds into the hint line (which already says
+     *  "L1 R1 whole D-pad") when the panel has no room for it with the row ([dpadRowBring]'s first tier: [titlePx] + [rowPx]
+     *  + [wide] each side within [viewPx]): the top screen's side panel, where it was scrolled out of view whenever the ring
+     *  was in the row. Not measured yet (0): it stays. Decided once a page opening (RemapScreen keeps it folded): without the
+     *  title the page may fit again, and it would come and go. b4c device pass (R6): only [beside] the drawing (the
+     *  top screen's side panel, PanelHost.SIDE); the bottom screen's panel keeps its title (the release checklist's R6 row),
+     *  [dpadRowBring] keeps it in view there when it can. Pure. */
+    fun dpadTitleFolds(rowPx: Int, titlePx: Int, viewPx: Int, wide: Float, beside: Boolean): Boolean =
+        beside && viewPx > 0 && rowPx > 0 && titlePx > 0 && titlePx + rowPx + 2 * wide > viewPx
+
     /** b3zf W12: the part of the page brought into view with the whole row, from its top to its bottom, in px from the row's
      *  top ([rowPx] tall; [titlePx]: its title line and the gap above the row). With room past both 16 dp edge fades ([wide]
      *  each side, FOCUS_VIEW_MARGIN): the title and the row, else the row alone. Not even that (the top screen's side panel,
      *  b3ze: the row's own margin went to 0 and the page stopped wherever the option's own bring left it, "stick too" under
      *  the bottom fade): exactly the view's height ([viewPx]), ending [narrow] (the fade's 16 dp, whole px) below the row, so
      *  every L1 / R1 stops the page at the same place with the row's bottom clear. Not measured yet (0): the row and [wide].
-     *  Pure. */
+     *  (b4c device pass, R6) A shown title ([titlePx] > 0; a folded one is passed as 0) with no room for both wide margins,
+     *  but room for the fade's [narrow] each side: the title and the row, the title [narrow] or more under the view's top,
+     *  the row's bottom up to [wide] clear of it (at least [narrow], as the last tier). The bottom screen's panel: its title
+     *  stays in view with the ring in the row. Pure. */
     fun dpadRowBring(rowPx: Int, titlePx: Int, viewPx: Int, wide: Float, narrow: Int): Pair<Float, Float> = when {
         viewPx <= 0 || rowPx <= 0 -> -wide to rowPx + wide
         titlePx + rowPx + 2 * wide <= viewPx -> -(titlePx + wide) to rowPx + wide
+        titlePx > 0 && titlePx + rowPx + 2 * narrow <= viewPx -> {
+            val left = viewPx - titlePx - rowPx
+            val below = minOf(wide, (left - narrow).toFloat())
+            -(titlePx + left - below) to rowPx + below
+        }
         rowPx + 2 * wide <= viewPx -> -wide to rowPx + wide
         else -> {
             val below = minOf(narrow, viewPx - rowPx).coerceAtLeast(0)

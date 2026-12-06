@@ -4,7 +4,7 @@ Wayfinder needs more access than most apps: it's an accessibility service and a 
 system commands through the AYN Thor's own system service (the same one AYN's "Run script as root"
 uses). So before 1.0 its code went through repeated, dedicated security review passes (September 2026;
 AI-assisted, like the code — no outside firm), each finding fixed and re-tested on a real Thor. This is
-what was checked and what was found. This page describes 1.5-beta2 (November 2026). The Bluetooth / USB
+what was checked and what was found. This page describes 1.5 (December 2026). The Bluetooth / USB
 controller support added in 1.5-beta1, and what 1.5-beta2 changes, went through the same kind of review.
 
 ## What was reviewed
@@ -44,6 +44,12 @@ controller support added in 1.5-beta1, and what 1.5-beta2 changes, went through 
   when Game controls stop, when Wayfinder is uninstalled, or at the latest when the Thor restarts.
   The names of Wayfinder's own controllers (only names ending in "(Wayfinder)") go on the list of devices
   AYN's mapping service leaves alone.
+- **Also new in 1.5**, reviewed the same way: the Wi-Fi scanner guard's two root actions (it moves a stuck Android
+  system thread to the small cores, and restarts the Thor only when you tap Restart on its notice), the equalizer files
+  you import (AutoEQ / Equalizer APO text and JamesDSP presets, read in memory only, at most 2 MB, only range-checked
+  numbers kept), ClusterTune's replies (only from ClusterTune's own app; names shown as one line of plain text), and
+  two new commands for the controller reader (passing the Thor's rumble to a controller, and a one-frame hello), which
+  the app sends only as fixed lines and the reader checks strictly.
 - **Logging and debug code**: the release build is not debuggable, has no test receivers, and writes no
   debug/info logs from the app (the release script checks the built app for any); its own warnings don't
   name apps or keys (logs could reveal which apps you use; an Android error message quoted in a rare
@@ -103,6 +109,8 @@ controller support added in 1.5-beta1, and what 1.5-beta2 changes, went through 
   or exported. Help & status › Clear the Guide's site data removes what sites stored, and Remove the
   offline copies removes the offline copies; your pinned pages and your notes stay (each copy is saved
   again the next time its page loads online).
+- The Screen log (Help & status, new in 1.5) keeps the last 150 lines of what the screens did and can name an app
+  whose rule turned the bottom screen off. It stays on the Thor, is not backed up, and is only shared when you copy it.
 
 ## Reporting a vulnerability
 Please don't open a public issue: use **Report a vulnerability** on this repository's Security tab

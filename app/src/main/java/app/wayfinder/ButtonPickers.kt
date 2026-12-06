@@ -33,6 +33,7 @@ import app.wayfinder.ui.Caption
 import app.wayfinder.ui.FocusableGlass
 import app.wayfinder.ui.GlassButton
 import app.wayfinder.ui.GlassOption
+import app.wayfinder.ui.WordSense
 import app.wayfinder.ui.GlassSegmentedControl
 import app.wayfinder.ui.GlassSwitchRow
 import app.wayfinder.ui.GlyphText
@@ -75,7 +76,7 @@ internal fun ListenRow(text: String, src: ThorButton, look: PadLook, listening: 
  *  together); the button's own badge is "(default)" to TalkBack. The focus starts on the current one. */
 @Composable
 internal fun BadgePicker(src: ThorButton, cur: RemapTarget?, look: PadLook, listening: Boolean, first: FocusRequester,
-                         onListen: () -> Unit, setTarget: (RemapTarget?) -> Unit) {
+                         onListen: () -> Unit, setTarget: (RemapTarget?) -> Unit, guide: Boolean = false) {
     val rest = if (listening) Modifier.alpha(.35f) else Modifier
     // several at once (Select + Start): the badges then toggle buttons in and out
     var multi by remember(src) { mutableStateOf(cur is RemapTarget.Buttons) }
@@ -89,7 +90,7 @@ internal fun BadgePicker(src: ThorButton, cur: RemapTarget?, look: PadLook, list
     val back = (cur as? RemapTarget.Action)?.a == ThorAction.BACK
     // the focus starts on the current choice (the first one on), else on "Press it"
     val firstOn = ButtonPanelRules.BADGE_ROWS.flatten().map { it.first }.firstOrNull { isOn(it) }
-    val onAny = firstOn != null || back || cur == RemapTarget.None
+    val onAny = firstOn != null || back || cur == RemapTarget.None || cur == RemapTarget.Guide
     val scroll = rememberScrollState()
     Column(Modifier.scrollFade(top = scroll.canScrollBackward, bottom = scroll.canScrollForward).verticalScroll(scroll),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -106,18 +107,23 @@ internal fun BadgePicker(src: ThorButton, cur: RemapTarget?, look: PadLook, list
             for (row in ButtonPanelRules.BADGE_ROWS) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for ((b, span) in ButtonPanelRules.badgeSlots(row)) {
                     if (b == null) Spacer(Modifier.weight(span.toFloat()))
-                    else GlassOption(if (b == src) "${b.label(look)} (default)" else b.label(look), isOn(b), { pick(b) },
+                    // 1.5-beta4 (D#128 P4): TalkBack says the button's name as printed ("Options", "LB")
+                    else WordSense(L10n.NAME) { GlassOption(if (b == src) "${b.label(look)} (default)" else b.label(look), isOn(b), { pick(b) },
                         Modifier.weight(span.toFloat()), tight = true, focusRequester = if (b == firstOn) first else null,
-                        picture = { BadgePicture(b, look, isOn(b)) }, showText = false)
+                        picture = { BadgePicture(b, look, isOn(b)) }, showText = false) }
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 GlassOption("Android Back", back, { setTarget(RemapTarget.Action(ThorAction.BACK)) }, Modifier.weight(3f), tight = true,
                     focusRequester = if (firstOn == null && back) first else null)
-                Spacer(Modifier.weight(3f))
+                // 1.5-beta4 (H12 a): the Guide button (Xbox / PS), held as long as this button is: its press only, never A or B
+                if (guide || cur == RemapTarget.Guide) GlassOption("Guide (Xbox / PS)", cur == RemapTarget.Guide, { setTarget(RemapTarget.Guide) },
+                    Modifier.weight(3f), tight = true, focusRequester = if (firstOn == null && cur == RemapTarget.Guide) first else null)
+                else Spacer(Modifier.weight(3f))
                 GlassOption("Nothing", cur == RemapTarget.None, { setTarget(RemapTarget.None) }, Modifier.weight(3f), tight = true,
                     focusRequester = if (firstOn == null && cur == RemapTarget.None) first else null)
             }
+            if (cur == RemapTarget.Guide) Caption("A game that ignores it gets Home.")
         }
     }
 }

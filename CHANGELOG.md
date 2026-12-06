@@ -1,5 +1,155 @@
 # Changelog
 
+## 1.5, December 2026
+
+The full release of 1.5. Below is what is new since 1.5-beta3. 1.5 also has everything in the 1.5-beta3, 1.5-beta2
+and 1.5-beta1 entries below: coming from 1.4.1, all of it is new for you. The Download link and Wayfinder's update
+notice now point to 1.5. It installs over 1.4.1 or a 1.5 beta and keeps your settings. Going back to 1.4.1 needs an
+uninstall, and Wayfinder's settings go with it. Make a backup first (More › Help & status › Back up now): after a
+reinstall, it brings back your game controls, but not your combos and settings.
+
+**Before you install**
+- **Coming from 1.4.1: update with no game running, then map your Bluetooth and USB controllers again in your
+  emulators, once** (Eden, Dolphin…). Games now see each one as Wayfinder's controller ("… (Wayfinder)"). If your
+  controllers misbehave, turn off Controller › Settings for every controller › "Wayfinder handles controllers": they
+  then work as in 1.4.1.
+- **Many settings moved since 1.4.1** to make the pages shorter. Nothing you set was reset, and Search finds every
+  setting at its new place. The list is on the wiki:
+  [Where things moved](https://github.com/Thor-Wayfinder/thor-wayfinder/wiki/Where-things-moved).
+- **Wayfinder Keyboard's keys are flat (Plain) after the update from 1.4.1.** Keyboard › How the keys look brings Glass
+  back, or picks Black keys.
+- **Swipe to type is on after the update**, with Block offensive words. Keyboard › Swipe to type turns it off.
+- **The stick lights blink red when the battery is low**, on at 15 % for everyone. Stick lights › Blink on low battery
+  turns it off or picks another level.
+- **The Wi-Fi scanner guard is on** (see New). Sleep & standby › Wi-Fi scanner guard turns it off.
+- **The quick panel's Mouse mode tile is now Wayfinder's own Mouse mode** (see New). AYN's mouse mode has a tile of its
+  own, "AYN's mouse mode", to add in the panel's Arrange, and a combo you set to AYN's mouse mode stays AYN's.
+
+**New**
+- **Swipe to type** (#123): on Wayfinder Keyboard, slide a finger across the letters and the word goes in when you lift.
+  Swiped words get their spaces by themselves, none before a full stop. The other words it could be show above the keys
+  until the next key: tap one to swap it in. Backspace right after a swipe deletes the whole word. A tap is still a tap,
+  and the controller types as before. In every language with a word list (not Japanese, Chinese, Korean, Ukrainian,
+  Arabic or Hebrew), never in a password or number box. It learns nothing, and the word lists are inside the app.
+- **Block offensive words** (Keyboard, on): swipe hides swear words, English ones in other languages too. A few may
+  still come up in some languages. Off, a swear word comes only when your swipe matches it best. Slurs are removed from
+  swipe's word lists, in every language.
+- **Mouse mode** (#155, #157, #111): a pointer any controller moves, also on a TV. The left stick moves it, the right
+  stick scrolls, the right trigger clicks (held, it drags), the left trigger right clicks and B goes back. Hold both
+  stick clicks for 2 seconds on any controller to turn it on or off; a quick press still goes to the game. The quick
+  panel's Mouse mode tile, a combo set to Mouse mode, and Home + Y where Keyboard & mouse can't open (one screen, a TV)
+  work too. Turning it on turns AYN's mouse mode off.
+- **A Korean keyboard** (#158): Keyboard › Add a language › 한국어 (두벌식). The standard 2-set layout: syllables build as
+  you type, Shift gives ㄲ ㄸ ㅃ ㅆ ㅉ ㅒ ㅖ, and Backspace takes back one part at a time. Space and Enter finish the
+  syllable. Nothing to download.
+- **A ClusterTune tile** (#156): quick panel › Arrange › add ClusterTune. It shows ClusterTune's profile, and a press
+  lists its profiles to pick one. Needs ClusterTune 1.5 or later; the first time, ClusterTune asks if Wayfinder may use
+  it. The Performance tile stays as before and points to the new tile.
+- **Import an EQ** for headphones, USB audio or Bluetooth (#113): Sound › Headphones & Bluetooth EQ › Import… under the
+  curve reads an AutoEQ or Equalizer APO file (GraphicEQ or ParametricEQ) or a JamesDSP preset (only its EQ), and it
+  becomes that output's Custom. The curve shows it as it plays, in 40 steps. In an Equalizer APO file with parts for
+  each channel or device, what applies to all is used, plus the first part. Moving a point carries on from it. Points
+  that had to be limited are said, and a JamesDSP backup (.tar.gz) says to save a preset in JamesDSP instead. The
+  speakers keep their own EQ.
+- **The stick lights blink red when the battery is low** (#154): 3 blinks, then 30 seconds dark, until you plug in. It
+  is on for everyone at 15 %, also if you update. Turn it off or pick 10, 15, 20 or 25 % in Stick lights, under Alerts.
+- **Your own colours for every button**: More › Appearance › Button colours › Your own › Other buttons gives one colour
+  each to the shoulders, the sticks, the D-pad and the middle buttons, the same on every controller. One Reset clears
+  all eight colours.
+- **Rumble on the controller** (#152): a game's rumble also rumbles the controller playing as the Thor's (docked, or
+  with "Plays as the Thor's controller" on), at one medium strength. The Thor rumbles too.
+- **Guide in Game controls** (#127): a button can hold the game's Guide button: Button › Guide (Xbox / PS), on any
+  button but A, B and the D-pad. A game that ignores it gets Home.
+- **Wi-Fi scanner guard** (Sleep & standby, on): near some Wi-Fi 7 routers, Android's Wi-Fi scanner on the Thor can get
+  stuck and keep the Thor hot, even asleep. Wayfinder now spots it, moves it to a small core so the Thor stays cool, and
+  offers a restart, which fixes it.
+- **Screen log** (#159): More › Help & status › Screen log lists what the screens did lately: sleep and wake, each
+  screen going off and on, Wayfinder's black screen and why, and AYN's own bottom screen off. Copy report copies it with
+  the Thor's model and the settings that matter, ready to paste into a bug report. It stays on the Thor, is not in
+  backups, and never records what is on the screens. It can name an app whose rule turned the bottom screen off.
+
+**Changes**
+- Sleep & standby's Wi-Fi option now also turns Wi-Fi off while asleep in airplane mode, when you turned Wi-Fi back on
+  there. It comes back on when the Thor wakes.
+- **A controller's own face buttons on a TV**: docked, a controller set to Nintendo, Xbox or PlayStation on its page
+  keeps that choice in Wayfinder, Android and games, so a DualSense set to PlayStation confirms with ✕. Automatic and
+  Like the Thor still follow the Thor. Undocked, while it plays as the Thor's controller, the choice is greyed and the
+  Thor's face buttons apply.
+- **Wayfinder Keyboard with a TV** (#144, #153): a text box on the TV gets its keys on the TV, also when the bottom
+  screen stays lit beside it. With the TV showing the top screen, the keys open on the top screen so the TV shows them.
+  If a TV can't show the keys, they open on the Thor's lit screen with a short note, and unplugging the TV with the
+  keys up closes them, so the controller never types into keys nobody sees. Tried with a simulated TV only.
+- **Translations** (#128): the "?" help texts, lists and Search can now be translated, and the names of buttons and keys
+  (Options, Square, LB, Esc) stay as printed in every language. More › Language still lists English only.
+- Always top or Always bottom picked while Wayfinder has the controller now says "Applies when you leave Wayfinder"
+  (it only buzzed).
+- After "Bottom screen only" or Top screen off moved the controller to the bottom screen, "Both screens on" (or a tap
+  on the top screen) moves it back to the top, unless you sent it somewhere yourself since.
+- Game controls on the top screen: the D-pad page's title no longer goes out of view beside the drawing; it is in the
+  hint line there.
+- Glass Dark: Game controls' line under the game's name is easier to read.
+- The words on a chosen option are now dark where white was hard to read: Wayfinder blue in Dark and Black, Plain Light,
+  and Your own colours with a mid-bright accent (a green, an orange, a mid blue). Glass Light and the other colour sets
+  are unchanged.
+- Open-source licenses now lists the word lists for swipe typing (FrequencyWords, CC BY-SA 4.0), the words they flag
+  as offensive (LDNOOBW, CC BY 4.0) and the Android NDK's start-up code (BSD 2-Clause), with the licences in full. The
+  keyboards' word files keep their own licences, and you may copy, change and share them under those.
+- Game controls (Home + X): the button under the drawing now says where it goes, on both screens. "Lights and more"
+  goes down to the stick lights, "More settings" where there are none.
+- Stick lights › Follow the screens' brightness is on for a new install. An update keeps your choice.
+
+**Fixes**
+- AYN's own bottom screen off could leave the bottom screen black until the next AYN press (#159). While Wayfinder has
+  the AYN button, it now turns the bottom screen back on as soon as AYN's bottom screen off comes on, within a second or
+  two, unless you chose it in AYN's drawer just before. Docked to a TV, Wayfinder leaves it as it is, and an AYN press no
+  longer turns it back on: it comes back on a few seconds after you unplug the TV.
+- The Thor's Back now reaches apps as the controller's Back, the same as without Wayfinder. Where Game controls
+  weren't running it was the on-screen Back, so a streaming app's "Back as Guide" opened the app's menu instead. Now
+  "Back as Guide" works, and with it off, Back goes to the PC as the controller's Back.
+- Some controllers on a USB receiver (8BitDo on its 2.4 GHz dongle) could start with both sticks stuck to one side until
+  "Re-centre its sticks" or the next reconnect (#155). Wayfinder no longer takes a stick's centre from a first reading
+  that can't be a stick at rest, and a stick that rests still away from its centre for about 1.5 seconds after it
+  connects now takes that place as its centre by itself.
+- The quick panel's Media card could show nothing while music played on Android 14 and later, though its buttons
+  worked (#153). It now reads those versions too. A player Android still lists as busy with nothing playing shows the
+  play button, not pause.
+- After the controller moved between screens, RetroArch's menu could stop answering the Thor's D-pad. The Thor now stays
+  RetroArch's player 1.
+- In Game controls, moving to the other screen while a button's settings were open could leave Y and the D-pad doing
+  nothing: the open panel now gets the controller back.
+- In Game controls, Home pressed to cancel "Press the new button" could go to the home screen when the wait had just
+  ended, or when another page closed under it.
+- Started while the Thor slept (after an update, for one), Wayfinder could stop answering, again and again, until the
+  screen came on.
+- The stick lights could flash at full brightness for a moment when the Thor woke, then drop to your level.
+  Wayfinder now keeps AYN's own light settings matching its lights, and puts them back when you pick AYN's own.
+- An app Wayfinder opens on the bottom screen from the quick panel (AYN's fan curve, a settings page, ClusterTune) is no
+  longer hidden under the Hub's "Your combos" sheet.
+- A controller whose Home sits on a button known only by its number no longer shows that number ("button 11") in
+  Keyboard & mouse's header: it says the controller's own Home name, or Home. If you moved Home to such a button
+  yourself, it still says that button.
+
+**Names that changed**
+- Combos: "Mouse mode (AYN)" → "AYN's mouse mode". The quick panel's "Mouse mode" tile is Wayfinder's Mouse mode now.
+
+**Known limits**
+- Wayfinder Keyboard on a TV, and One screen and TV, are still lightly tested: tried with a simulated TV and a Thor
+  acting as a one screen handheld, not yet on a real TV, an Odin 3 or a Retroid.
+- The Media card's fix for Android 14 and later was checked against Android's printed output, not on such a device.
+- Mouse mode clicks as a mouse: a game that only takes touches ignores its clicks. Android draws the pointer on the top
+  screen only.
+- Swipe to type: German nouns come in lower case (the word lists have no capitals).
+- Japanese: the word suggestions use only part of Mozc's scoring, so a rare word or a verb fragment can come first
+  (自処 before 辞書). A fix is planned for 1.5.1.
+- ClusterTune tile: after you allow Wayfinder the first time, press the tile again to see the profiles.
+- More › Language lists English only: no translation ships yet.
+- Other apps' Quick Settings tiles can't go in the quick panel: Android doesn't let another app press them.
+- Uninstalled while it runs the stick lights, Wayfinder leaves its last look in AYN's light settings. Pick AYN's
+  own in Stick lights first, or set them again in the Thor's settings.
+- With Hide both bars on, the gesture bar stays hidden after an uninstall. Turn the switch off first, or, after an
+  uninstall: `adb shell cmd overlay disable com.android.shell:wf_handle_light`, then the same with `wf_handle_dark`,
+  then restart the Thor.
+
 ## 1.5-beta3, November 2026 (pre-release)
 
 A third test version of 1.5: everything below is new since 1.5-beta2. 1.4.1 stays the current release, and the

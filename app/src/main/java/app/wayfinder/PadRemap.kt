@@ -6,13 +6,17 @@ import org.json.JSONObject
 /**
  * Input layer, phase 2 — what one app's controls become.
  * Buttons are PRINTED buttons (as on the Thor), whatever AYN's layout. Home and Back are never
- * remapped. Turned into the mapping engine's tokens by [engineTokens]
+ * remapped (plan §9, decision 3). Turned into the mapping engine's tokens by [engineTokens]
  * (fx/wfmap.h `wf_parse`); keyboard keys and Wayfinder actions are done by the app ("X" lines).
  */
 sealed class RemapTarget {
     /** Another button of the pad (or a D-pad direction: [ThorButton.UP]…[ThorButton.RIGHT]). */
     data class Button(val b: ThorButton) : RemapTarget()
     object None : RemapTarget()
+    /** 1.5-beta4 (H12 a): the Guide button (Xbox / PS) on the game's pad, held as long as the button is: Home's code
+     *  (wfmap `k<src>=316`). Offered on [PadRemap.GUIDE_SOURCES] only (never A or B: a way out of every menu). An older app
+     *  reads the token as nothing known and drops it. */
+    object Guide : RemapTarget()
     /** A keyboard key (Android keycode + meta state: Ctrl / Alt / Shift). */
     data class Key(val code: Int, val meta: Int = 0) : RemapTarget()
     data class Action(val a: ThorAction) : RemapTarget()
@@ -36,10 +40,13 @@ sealed class RemapTarget {
     fun label(): String = when (this) {
         is Button -> b.spoken
         None -> "Nothing"
+        Guide -> "Guide (Xbox / PS)"
         is Key -> keyLabel(code, meta)
         is Keys -> codes.joinToString(if (inOrder) " › " else " + ") { keyName(it) }
         is Buttons -> bs.joinToString(" + ") { it.spoken }
-        is Macro -> "Macro · ${steps.size} step${if (steps.size == 1) "" else "s"}${if (repeat) " · repeats" else ""}${if (!armed) " · off" else ""}"
+        // 1.5-beta4 (D#128 P3): whole words, no English "s" put on in the sentence; a list, translated piece by piece
+        is Macro -> listOf("Macro", if (steps.size == 1) "1 step" else "${steps.size} steps").joinToString(" · ") +
+            (if (repeat) " · repeats" else "") + (if (!armed) " · off" else "")
         is Action -> a.title
         is Mouse -> MOUSE_NAMES.getOrElse(b) { "Mouse" }
         is Touch -> "Touch the screen (${x / 10} %, ${y / 10} %)"
@@ -48,6 +55,7 @@ sealed class RemapTarget {
     fun token(): String = when (this) {
         is Button -> "btn:${b.name}"
         None -> "none"
+        Guide -> "guide"
         is Key -> "key:$code:$meta"
         is Keys -> (if (inOrder) "keyseq:" else "keys:") + codes.joinToString(",")
         is Buttons -> "btns:" + bs.joinToString(",") { it.name }
@@ -63,6 +71,7 @@ sealed class RemapTarget {
             when (p[0]) {
                 "btn" -> Button(ThorButton.valueOf(p[1]))
                 "none" -> None
+                "guide" -> Guide
                 "key" -> Key(p[1].toInt(), p.getOrNull(2)?.toInt() ?: 0)
                 "keys", "keyseq" -> p[1].split(',').mapNotNull { it.toIntOrNull() }.filter { it in 1..400 }.take(6)
                     .takeIf { it.isNotEmpty() }?.let { Keys(it, inOrder = p[0] == "keyseq") }
@@ -301,6 +310,10 @@ data class PadRemap(
     /** 1.5-beta3 (GitHub D#132): the D-pad ALSO moves the game's left stick (it wins while pressed); the left stick stays the
      *  left stick and the D-pad rests for the game (`dl=2`). Never with [dpadStick] (the swap): [withDpad] keeps them apart. */
     val dpadAlso: Boolean = false,
+    /** 1.5-beta4 (Mouse mode, 2026-12-03: the triggers click): a trigger whose job is Wayfinder's is pressed by its pull
+     *  too, with hysteresis (`tp=1`, fx/wfmap.h `wf_pull_ext`): AYN's "Analog" L2 / R2 send no key. Mouse mode's controls only
+     *  ([MouseModeRules.remap]): never stored, never on a page ([toJson] and [changes] leave it out). */
+    val trigPull: Boolean = false,
 ) {
     val isEmpty get() = this == PadRemap()
     val trigRanged get() = trigStart != 0 || trigFull != 100
@@ -388,7 +401,7 @@ data class PadRemap(
      *  long / double press, or a chord member ([liveChords]). The engine sends its presses as "X" lines. */
     fun byApp(src: ThorButton): Boolean {
         val t = buttons[src]
-        return (t != null && t !is RemapTarget.Button && t != RemapTarget.None) ||
+        return (t != null && t !is RemapTarget.Button && t != RemapTarget.None && t != RemapTarget.Guide) ||
             fire[src]?.hasAlt == true || liveChords.any { it.has(src) } ||
             (src.isDpad && fire[src] != null)          // 1.3: a D-pad direction's turbo / toggle: the app does it
     }
@@ -421,6 +434,7 @@ data class PadRemap(
                 byApp(src) -> 0xfffe
                 t is RemapTarget.Button -> if (t.b.isDpad) DPAD[t.b] else CODE[t.b]
                 t == RemapTarget.None -> 0xffff
+                t == RemapTarget.Guide -> HOME_CODE                      // 1.5-beta4 (H12 a): the engine holds MODE on the copy
                 else -> null
             } ?: continue
             add("k0x${s.toString(16)}=$d")
@@ -447,6 +461,7 @@ data class PadRemap(
         shift?.let { b -> CODE[b]?.let { add("sh=0x${it.toString(16)}") } }
         if (!jobL.isDefault) add("apl=1")
         if (!jobR.isDefault) add("apr=1")
+        if (trigPull) add("tp=1")                                        // 1.5-beta4: Mouse mode's triggers (wfpad and wfhid ship with it)
     }.joinToString(" ")
 
     companion object {
@@ -459,6 +474,8 @@ data class PadRemap(
         val DIRS = listOf(ThorButton.UP, ThorButton.DOWN, ThorButton.LEFT, ThorButton.RIGHT)
         /** Everything that can be remapped: the buttons and the D-pad's directions. */
         val SOURCES = BUTTONS + DIRS
+        /** 1.5-beta4 (H12 a): the buttons that may be the Guide: all but A and B (the way out of every menu stays). */
+        val GUIDE_SOURCES = BUTTONS - ThorButton.A - ThorButton.B
         /** Printed button → the pad's evdev code in Nintendo ("Odin") numbering (fx/wfmap.h). */
         val CODE = mapOf(
             ThorButton.A to 0x130, ThorButton.B to 0x131, ThorButton.X to 0x133, ThorButton.Y to 0x134,
@@ -496,7 +513,7 @@ data class PadRemap(
                 b?.keys()?.forEach { k ->
                     val src = runCatching { ThorButton.valueOf(k) }.getOrNull() ?: return@forEach
                     if (src !in SOURCES) return@forEach
-                    RemapTarget.fromToken(b.getString(k))?.let { put(src, it) }
+                    RemapTarget.fromToken(b.getString(k))?.takeIf { it != RemapTarget.Guide || src in GUIDE_SOURCES }?.let { put(src, it) }
                 }
             }
             val f = o.optJSONObject("f")
@@ -511,7 +528,7 @@ data class PadRemap(
             val alt = buildMap {
                 a?.keys()?.forEach { k ->
                     val src = runCatching { ThorButton.valueOf(k) }.getOrNull() ?: return@forEach
-                    if (src in SOURCES && fire[src]?.hasAlt == true) RemapTarget.fromToken(a.getString(k))?.let { put(src, it) }
+                    if (src in SOURCES && fire[src]?.hasAlt == true) RemapTarget.fromToken(a.getString(k))?.takeIf { it != RemapTarget.Guide }?.let { put(src, it) }
                 }
             }
             val c = o.optJSONArray("c")
@@ -519,7 +536,7 @@ data class PadRemap(
                 val j = c!!.optJSONObject(i) ?: return@mapNotNull null
                 val x = runCatching { ThorButton.valueOf(j.getString("a")) }.getOrNull()
                 val y = runCatching { ThorButton.valueOf(j.getString("b")) }.getOrNull()
-                val t = RemapTarget.fromToken(j.optString("t"))
+                val t = RemapTarget.fromToken(j.optString("t"))?.takeIf { it != RemapTarget.Guide }
                 if (x == null || y == null || t == null || x == y || x !in BUTTONS || y !in BUTTONS) null else Chord(x, y, t)
             }.take(MAX_CHORDS)
             val jl = StickJob.fromJson(o.optJSONObject("jl")); val jr = StickJob.fromJson(o.optJSONObject("jr"))
@@ -536,7 +553,7 @@ data class PadRemap(
                 shifted = o.optJSONObject("shl")?.let { m -> buildMap {
                     m.keys().forEach { k ->
                         val src = runCatching { ThorButton.valueOf(k) }.getOrNull() ?: return@forEach
-                        if (src in BUTTONS) RemapTarget.fromToken(m.getString(k))?.let { put(src, it) }
+                        if (src in BUTTONS) RemapTarget.fromToken(m.getString(k))?.takeIf { it != RemapTarget.Guide }?.let { put(src, it) }
                     } } } ?: emptyMap(),
                 jobL = jl, jobR = jr,
                 invertLeftX = o.optBoolean("xl"), invertRightX = o.optBoolean("xr"),
@@ -557,7 +574,7 @@ data class PadRemap(
     }
 }
 
-/** 1.5-beta3 (GitHub D#132): the D-pad page's "whole D-pad" choice over [PadRemap.dpadMode]
+/** 1.5-beta3 (GitHub D#132, GAME_CONTROLS_STUDY step 0): the D-pad page's "whole D-pad" choice over [PadRemap.dpadMode]
  *  (0 as usual · 1 swapped with the left stick · 2 also moves the left stick) and its "Reset all four". Pure (Beta3SmallTest).
  *  On that page every D-pad press opens a direction, so the shoulder buttons step the choice and X held resets the four.
  *  1.5-beta3 b3zb (2026-11-29): the whole D-pad moved from X to L1 / R1 ([prev] / [next]);

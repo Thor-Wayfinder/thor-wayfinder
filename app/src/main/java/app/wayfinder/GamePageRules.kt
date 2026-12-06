@@ -21,6 +21,22 @@ object GamePageRules {
         else -> "Changes here apply only to $appShort. Lights are in Game controls."
     }
 
+    /** 1.5-beta4 (b4l, 2026-12-04: "the arrow on the bottom right doesn't indicate what it does; it took a user a while
+     *  to find the stick light setting"): Game controls' button to the settings below the drawing always says where it goes,
+     *  on both screens (the bottom one showed the arrow alone). Where those settings draw their Stick lights row
+     *  ([lightsRowShown]) it names the lights first, and it lands on that row ([doorLandsOnLights]). */
+    fun doorWords(lightsRow: Boolean): String = if (lightsRow) DOOR_LIGHTS else DOOR_MORE
+    const val DOOR_LIGHTS = "Lights and more"
+    const val DOOR_MORE = "More settings"
+    /** The button named for the lights lands on their row (else the settings' first one, as before). */
+    fun doorLandsOnLights(lightsRow: Boolean): Boolean = lightsRow
+
+    /** b4l: the legend's room (dp) beside the bottom row's buttons (Change a button, the changes count, [doorWords]) below which
+     *  the changes count shows its number alone ("2  ›", [GameTabRules.changesChip] short; TalkBack still says "Changes, 2"):
+     *  the door's words cost the bottom screen about 110 dp the arrow alone didn't take. */
+    const val LEGEND_MIN_DP = 150f
+    fun shortChanges(rowDp: Float, buttonsDp: Float, changesDp: Float): Boolean = rowDp - buttonsDp - changesDp < LEGEND_MIN_DP
+
     enum class Start { CONTROLS, APP }
     /** The app settings' row ids ("game:combos", "game:lights"… — [NavCards.APP_COMBOS]): back from one of them, its row. */
     const val ROW_PREFIX = "game:"
