@@ -2,6 +2,7 @@
 //   tools/build_wfpad.sh test   → pushes and runs /data/local/tmp/wfmap_test
 // A fake pad with the Thor's real capabilities (getevent -p, 2026-09-24).
 #include <stdio.h>
+#include <limits.h>
 #include "wfmap.h"
 
 static int fails = 0, checks = 0;
@@ -1559,6 +1560,31 @@ int main(int argc, char **argv) {
           wf_state_map(&S, &sh); wf_pull_said q; memset(&q, 0, sizeof q); wf_pull_ext(&S, &sh, &q, c, v);
           ab(WF_GAS, 30000); n = wf_pull_ext(&S, &sh, &q, c, v); CHECK(n == 0, "pull: the shift button, never said");
           ab(WF_GAS, 0); wf_state_map(&S, &M); }
+    }
+
+    // 1.5.1 (security bundle): extreme axis ranges (INT_MIN..INT_MAX): the range math is in 64 bits, no int overflow
+    {
+        pad(0);
+        S.info[WF_GAS].minimum = INT_MIN; S.info[WF_GAS].maximum = INT_MAX;
+        CHECK(wf_range(&S, WF_GAS) == 4294967295L, "extreme: the whole range, %ld", wf_range(&S, WF_GAS));
+        M.tlo = 10; M.thi = 90;
+        CHECK(wf_trig_range(&S, &M, WF_GAS, INT_MIN) == INT_MIN, "extreme: trigger at its bottom");
+        CHECK(wf_trig_range(&S, &M, WF_GAS, INT_MAX) == INT_MAX, "extreme: trigger at its top");
+        int r0 = wf_trig_range(&S, &M, WF_GAS, -1000000), r1 = wf_trig_range(&S, &M, WF_GAS, 0), r2 = wf_trig_range(&S, &M, WF_GAS, 1000000);
+        CHECK(r0 <= r1 && r1 <= r2, "extreme: trigger monotonic %d %d %d", r0, r1, r2);
+        CHECK(r1 > INT_MIN && r1 < INT_MAX, "extreme: the middle stays inside");
+        CHECK(r1 > -100 && r1 < 100, "extreme: the middle maps to the middle (%d)", r1);
+        int p1 = wf_trig_range(&S, &M, WF_GAS, INT_MAX - 1000), p2 = wf_trig_range(&S, &M, WF_GAS, INT_MIN + 1000);
+        CHECK(p1 == INT_MAX && p2 == INT_MIN, "extreme: past thi full, below tlo nothing");
+        S.info[WF_LX].minimum = INT_MIN; S.info[WF_LX].maximum = INT_MAX;
+        CHECK(wf_rest(&S, WF_LX) == 0, "extreme: stick rest %d", wf_rest(&S, WF_LX));
+        S.abs[WF_LX] = INT_MAX; CHECK(wf_abs_active(&S, WF_LX), "extreme: stick pushed");
+        S.abs[WF_LX] = INT_MIN; CHECK(wf_abs_active(&S, WF_LX), "extreme: stick pushed the other way");
+        S.abs[WF_LX] = 0; CHECK(!wf_abs_active(&S, WF_LX), "extreme: stick at rest");
+        // an inverted stick at the far end stays an int (clamped to its range after)
+        M.tlo = 0; M.thi = 0; M.inv_lx = 1; S.abs[WF_LX] = INT_MIN; frame();
+        CHECK(O.abs[WF_LX] == INT_MAX, "extreme: inverted bottom becomes the top (%d)", O.abs[WF_LX]);
+        pad(0);
     }
 
     printf("%s: %d checks, %d failed\n", fails ? "FAILED" : "OK", checks, fails);

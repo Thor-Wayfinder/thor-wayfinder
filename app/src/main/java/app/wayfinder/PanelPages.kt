@@ -18,11 +18,17 @@ import androidx.compose.runtime.setValue
  * The rules are pure objects (PanelGridRulesTest, PanelPagesCodecTest, PanelMigrationTest); [PanelPages] is the store.
  */
 
-/** One thing on a page: a widget or a shortcut, its top-left [col] / [row] and its [size]. */
-data class PanelCell(val id: String, val col: Int, val row: Int, val size: CellSize) {
+/** One thing on a page: a widget or a shortcut, its top-left [col] / [row] and its [size]. 1.5.1 (panel v2, options): [opts]
+ *  = this instance's own options ([WidgetOptsCodec]; empty = every default, today's look), moved with the cell by every rule
+ *  (they all `copy` it). */
+data class PanelCell(val id: String, val col: Int, val row: Int, val size: CellSize, val opts: Map<String, String> = emptyMap()) {
     val isShortcut: Boolean get() = id.startsWith(SHORTCUT)
-    /** The widget's name or the shortcut's tile id. */
+    /** The widget's name or the shortcut's tile id (a copy's with its `~n`: what the id says, for the old keys' rules). */
     val name: String get() = id.drop(PREFIX_LENGTH)
+    /** 1.5.1: what the cell IS: a widget's kind (its catalog name, without a copy's `~n`), or the shortcut's tile id. */
+    val kind: String get() = if (isShortcut) name else PanelIds.kind(id)
+    /** 1.5.1: 1 = the first instance (today's id), 2 to 99 = a copy (`w.<kind>~<n>`). */
+    val copyNo: Int get() = if (isShortcut) 1 else PanelIds.copyNo(id)
     fun covers(c: Int, r: Int): Boolean = c >= col && c < col + size.w && r >= row && r < row + size.h
     companion object {
         const val WIDGET = "w."
@@ -36,8 +42,29 @@ data class PanelCell(val id: String, val col: Int, val row: Int, val size: CellS
 /** One screenful: its name key ([PageNames]) and its cells (kept in reading order). */
 data class PanelPage(val name: String, val cells: List<PanelCell>)
 
-/** The pages in order, and [pinned]: Details "On every page" (in no page's list; its cells are taken on every page). */
-data class PanelLayout(val pages: List<PanelPage>, val pinned: PanelCell? = null) {
+/** 1.5.1 (panel v2, options): a widget instance's id. The first instance keeps today's `w.<kind>`; a copy is `w.<kind>~<n>`,
+ *  n 2 to 99. `~` is in no kind, page name or separator of `pages`, so `pages` stays `v1` (1.5 drops a copy's cell alone). */
+object PanelIds {
+    private val WIDGET_ID = Regex("w\\.([a-z0-9_]{1,24})(~([2-9]|[1-9][0-9]))?")
+    private const val COPY = '~'
+
+    /** A widget id of the grammar (any kind, known or not). */
+    fun validWidget(id: String): Boolean = WIDGET_ID.matches(id)
+    /** The kind of a widget id (`w.temps~2` = temps); not one of the grammar: the text after `w.`. */
+    fun kind(id: String): String = WIDGET_ID.matchEntire(id)?.groupValues?.get(1) ?: id.removePrefix(PanelCell.WIDGET)
+    fun copyNo(id: String): Int = WIDGET_ID.matchEntire(id)?.groupValues?.get(3)?.toIntOrNull() ?: 1
+    /** The id of copy [n] of [kind] (n = 1: the first instance's own id). */
+    fun of(kind: String, n: Int = 1): String = PanelCell.WIDGET + kind + if (n <= 1) "" else "$COPY$n"
+    /** Hidden from 1.5 (it dropped these cells): a copy, or a kind 1.5 did not have ([WidgetCatalog.WIDGETS_15]). */
+    fun hiddenFrom15(id: String): Boolean = id.startsWith(PanelCell.WIDGET) && (copyNo(id) > 1 || kind(id) !in WidgetCatalog.WIDGETS_15)
+}
+
+/** The pages in order, and [pinned]: Details "On every page" (in no page's list; its cells are taken on every page).
+ *  1.5.1 (options): [away] = the options of instances that are not placed (no room when they came back from an older build:
+ *  Add offers them again with their options); [extra] = the stored options file's members this build doesn't know, as
+ *  their raw JSON text, written back unchanged ([WidgetOptsCodec]). */
+data class PanelLayout(val pages: List<PanelPage>, val pinned: PanelCell? = null,
+                       val away: Map<String, Map<String, String>> = emptyMap(), val extra: Map<String, String> = emptyMap()) {
     /** Page index and cell of [id] (-1 = pinned); null = not on the panel. */
     fun find(id: String): Pair<Int, PanelCell>? {
         pinned?.let { if (it.id == id) return -1 to it }
@@ -51,10 +78,12 @@ data class PanelLayout(val pages: List<PanelPage>, val pinned: PanelCell? = null
 /** A carried widget's new layout and the page it landed on. */
 data class Carry(val layout: PanelLayout, val page: Int)
 
-/** A widget of the catalog: [title] and [line] are its words in Add and its options. */
-data class WidgetSpec(val name: String, val title: String, val line: String, val sizes: List<CellSize>, val default: CellSize)
+/** A widget of the catalog: [title] and [line] are its words in Add and its options. [copies] = Add may place a second
+ *  instance (phase F; none yet). It only gates MAKING copies: a stored copy of any kind is read and drawn by its kind. */
+data class WidgetSpec(val name: String, val title: String, val line: String, val sizes: List<CellSize>, val default: CellSize,
+                      val copies: Boolean = false)
 
-/** Every widget the panel can hold, in the Add list's order (SPEC 1.2). Pure data. */
+/** Every widget the panel can hold, in the Add list's order. Pure data. */
 object WidgetCatalog {
     private val S1 = CellSize.S1x1; private val H = CellSize.S2x1; private val F = CellSize.S4x1
     private val SQ = CellSize.S2x2; private val L = CellSize.S4x2
@@ -65,18 +94,23 @@ object WidgetCatalog {
         WidgetSpec("battery", "Battery", "Charge, time left, what it draws", listOf(H, F), H),
         WidgetSpec("temps", "Temperatures", "CPU, GPU and battery, with the last 10 minutes", listOf(H, F, L), F),
         WidgetSpec("fps", "Frame rate", "Average, lowest, graph", listOf(H, F), F),
-        WidgetSpec("now", "This app's settings", "Over a game: its own performance, fan and refresh rate", listOf(F), F),
+        WidgetSpec("now", "This app's settings", "Over a game: its own performance, fan and refresh rate", listOf(H, F), H),
         WidgetSpec("screens", "Screen modes", "Both screens, top only or bottom only", listOf(F), F),
         WidgetSpec("brightness", "Brightness", "Both screens, or each one", listOf(H, SQ), H),
         WidgetSpec("volume", "Volume", "Both screens, or each one", listOf(H, SQ), H),
         WidgetSpec("levels", "Brightness and volume", "Both side by side", listOf(F, L), F),
         WidgetSpec("media", "Media", "What's playing", listOf(H, F), F),
         WidgetSpec("sound", "Sound", "Speaker fix, EQ and volume boost", listOf(F), F),
-        WidgetSpec("pads", "Controllers", "Who is player 1, batteries, the lock", listOf(H, F), F),
+        WidgetSpec("pads", "Controllers", "Who is player 1, batteries", listOf(H, F), F),
         WidgetSpec("pairs", "App pairs", "Your pairs: one press opens both", listOf(F, L), F),
         WidgetSpec("session", "This session", "How long you have played, battery used", listOf(H, F), H),
         WidgetSpec("storage", "Storage", "Free space inside and on the card", listOf(S1, H), H),
     ).associateBy { it.name }
+
+    /** 1.5.1 (options): the 16 widget names 1.5 knows, frozen (as [OLD_CARDS] is for beta2): a cell of another kind, or a
+     *  copy, is one 1.5 dropped, never one its user removed ([PanelMigration.restoreHidden]). Never edit. */
+    val WIDGETS_15: Set<String> = setOf("details", "perf", "battery", "temps", "fps", "now", "screens", "brightness", "volume",
+        "levels", "media", "sound", "pads", "pairs", "session", "storage")
 
     /** The ids beta2 knows as cards: their `cards` entries keep being written. */
     val OLD_CARDS: Set<String> = setOf("now", "screens", "levels", "details", "media", "fps")
@@ -85,42 +119,98 @@ object WidgetCatalog {
     /** A shortcut's only size. */
     val SHORTCUT_SIZES: List<CellSize> = listOf(CellSize.S1x1)
 
-    /** The sizes of a cell id: a shortcut [SHORTCUT_SIZES]; an unknown one none. */
+    /** The sizes of a cell id: a shortcut [SHORTCUT_SIZES]; a widget its kind's (a copy's too); an unknown one none (a
+     *  newer build's widget keeps the size it has). */
     fun sizes(cellId: String): List<CellSize> = when {
         cellId.startsWith(PanelCell.SHORTCUT) -> SHORTCUT_SIZES
-        cellId.startsWith(PanelCell.WIDGET) -> ALL[cellId.removePrefix(PanelCell.WIDGET)]?.sizes ?: emptyList()
+        cellId.startsWith(PanelCell.WIDGET) -> ALL[PanelIds.kind(cellId)]?.sizes ?: emptyList()
         else -> emptyList()
     }
 }
 
-/** Page names are keys (never typed text): translatable, no escaping, no renaming in beta3 (SPEC 1.5). */
+/**
+ * A page's name: a KEY (translated where it is drawn, so it follows a language change; no escaping), or (1.5.1, custom
+ * pages) one the user typed, stored as `c.` + base64url ([PageNameCodec]) and drawn as typed, never looked up. The keys of
+ * 1.5 ([KEYS_15]) are the automatic names; [OWN] is an asked-for page with no name of its own ("Page N"); the presets are
+ * the New page sheet's and Page options' short list. 1.5 reads any name it doesn't know as "page": "Page N", the cells kept.
+ */
 object PageNames {
     const val WIDGETS = "widgets"; const val SHORTCUTS = "shortcuts"; const val MORE = "more"; const val PAGE = "page"
-    val KEYS: Set<String> = setOf(WIDGETS, SHORTCUTS, MORE, PAGE)
+    /** 1.5.1 (custom pages): a page asked for (New page's Empty page, or an emptied page named automatically): "Page N",
+     *  never dropped for being empty. */
+    const val OWN = "own"
+    const val GAME = "game"; const val STATS = "stats"; const val MEDIA = "media"; const val BATTERY = "battery"
+    const val TOOLS = "tools"; const val FAVOURITES = "favourites"
+    /** The short list of names (Page options), in its order. */
+    val PRESETS: List<String> = listOf(GAME, STATS, MEDIA, BATTERY, TOOLS, FAVOURITES)
+    /** 1.5's names, frozen (Downgrade15Test's codec reads exactly these). Never edit. */
+    val KEYS_15: Set<String> = setOf(WIDGETS, SHORTCUTS, MORE, PAGE)
+    val KEYS: Set<String> = KEYS_15 + OWN + PRESETS
+    /** The names whose page goes when nothing is on it (at Done and at every load): the automatic ones. A page asked for
+     *  or named stays. */
+    val DROPPED_WHEN_EMPTY: Set<String> = KEYS_15
 
-    /** "Widgets", "Shortcuts" (the k-th one "Shortcuts k"), "More", "Page N" (N = [index] + 1). */
-    fun title(layout: PanelLayout, index: Int): String {
-        val page = layout.pages.getOrNull(index) ?: return "Page ${index + 1}"
+    fun keptEmpty(name: String): Boolean = name !in DROPPED_WHEN_EMPTY
+
+    /** A stored name as this build keeps it: a key; a typed name in its one stored form (decoded and encoded again); else
+     *  "page" (1.5's rule for a name it doesn't know). */
+    fun readKey(raw: String): String = when {
+        raw in KEYS -> raw
+        PageNameCodec.isTyped(raw) -> PageNameCodec.decode(raw)?.let { PageNameCodec.encode(it) } ?: PAGE
+        else -> PAGE
+    }
+
+    /** A page's name as drawn: [typed] = the user's own text (drawn as it is, never translated). */
+    data class PageLabel(val text: String, val typed: Boolean)
+
+    /** "Widgets", "Shortcuts" (the k-th one "Shortcuts k"), "More", the presets ("Stats 2"), "Page N" (N = [index] + 1);
+     *  a typed name as typed (no number: two pages may share it). */
+    fun label(layout: PanelLayout, index: Int): PageLabel {
+        val page = layout.pages.getOrNull(index) ?: return PageLabel("Page ${index + 1}", false)
+        if (PageNameCodec.isTyped(page.name)) {
+            return PageNameCodec.decode(page.name)?.let { PageLabel(it, true) } ?: PageLabel("Page ${index + 1}", false)
+        }
         val k = layout.pages.take(index + 1).count { it.name == page.name }
         fun nth(word: String) = if (k <= 1) word else "$word $k"
-        return when (page.name) {
-            WIDGETS -> nth("Widgets")
-            SHORTCUTS -> nth("Shortcuts")
-            MORE -> nth("More")
-            else -> "Page ${index + 1}"
-        }
+        val word = presetTitle(page.name)
+        return PageLabel(if (word != null) nth(word) else "Page ${index + 1}", false)
+    }
+
+    /** [label]'s text. */
+    fun title(layout: PanelLayout, index: Int): String = label(layout, index).text
+
+    /** A name key's word without its number (the sheets' chips); null = a key with no word of its own ("Page N"). */
+    fun presetTitle(key: String): String? = when (key) {
+        WIDGETS -> "Widgets"
+        SHORTCUTS -> "Shortcuts"
+        MORE -> "More"
+        GAME -> "Game"
+        STATS -> "Stats"
+        MEDIA -> "Media"
+        BATTERY -> "Battery"
+        TOOLS -> "Tools"
+        FAVOURITES -> "Favourites"
+        else -> null
     }
 }
 
-/** The grid's pure rules (SPEC 1.3). Cell index = `row * COLS + col`. Every function returns a new value. */
+/** The grid's pure rules. Cell index = `row * COLS + col`. Every function returns a new value. */
 object PanelGridRules {
     const val COLS = 4; const val ROWS = 5; const val MAX_PAGES = 4; const val MAX_PAGES_STORED = 6
 
-    /** 1.5-beta3 b3y (T05): Up from a cell of the page's first row ([row]) that leaves the cell ([leftCell]: nothing above it
-     *  in the cell itself) lands on Arrange, the page row's focus fallback, on every page. Compose's own search reached
-     *  whatever was above that column (Arrange on one page, the page tab on another), so a guessed Up, Right, Right, A
-     *  opened the Hub through the compass. */
-    fun upToHeader(row: Int, leftCell: Boolean): Boolean = row == 0 && leftCell
+    /** 1.5.1 (device pass; was b3y T05's "Up lands on Arrange"): outside Arrange the D-pad's own search runs first (a
+     *  control above in the same widget keeps it). Review follow-up: only when it left the cell ([leftCell]) for ANOTHER
+     *  page's name in the page row ([inRow], [stop] read right after the move: [RowStop.TAB_OTHER]) does the focus go on to
+     *  the page in view's name, so Up never opens another page by surprise. Anything else the search found above stays
+     *  reachable with Up: the page in view's name, Arrange, the compass, Close, the tour's "Show me", a cell above.
+     *  (Arrange keeps its own rule: [arrangeUpToName].) */
+    internal fun upToPageName(leftCell: Boolean, inRow: Boolean, stop: RowStop): Boolean =
+        leftCell && inRow && stop == RowStop.TAB_OTHER
+
+    /** 1.5.1 (device pass): in Arrange every stop is ONE focus target and the grid is full of stops (a free spot is one), so
+     *  Up from a stop of the first [row] goes straight to the page in view's name (the search took the + above a Full row,
+     *  and A then opened New page by surprise); below it the search finds the stop above. */
+    fun arrangeUpToName(row: Int): Boolean = row == 0
     /** Cells on one page. */
     const val CELLS = COLS * ROWS
 
@@ -176,7 +266,7 @@ object PanelGridRules {
         spots.filter { (x, y) -> fitsFree(f, x, y, c.size) }.minByOrNull { (x, y) -> Math.abs(x - c.col) + Math.abs(y - c.row) }
 
     /**
-     * The make-room rule (SPEC 1.3, M1 to M5): [incoming] goes at its rect on [page]; the cells it overlaps go first to their
+     * The make-room rule (M1 to M5): [incoming] goes at its rect on [page]; the cells it overlaps go first to their
      * place shifted by [delta] (a neighbour swaps places), else to the nearest free place. Null = no room (nothing changes).
      */
     private fun makeRoom(page: PanelPage, incoming: PanelCell, blocked: Set<Int>, delta: Pair<Int, Int>?): PanelPage? {
@@ -273,10 +363,11 @@ object PanelGridRules {
     }
 
     /** At Done: pages with no cells removed (the pinned one does not count), never the last one; [now] remapped to the same
-     *  page, else the nearest earlier kept page, else 0. */
+     *  page, else the nearest earlier kept page, else 0. 1.5.1 (custom pages): only pages of an automatic name go (a carry's
+     *  "page", an emptied Widgets...); one asked for or named stays ([PageNames.keptEmpty]). */
     fun dropEmpty(layout: PanelLayout, now: Int): Pair<PanelLayout, Int> {
         if (layout.pages.isEmpty()) return layout to 0
-        val keep = layout.pages.indices.filter { layout.pages[it].cells.isNotEmpty() }
+        val keep = layout.pages.indices.filter { layout.pages[it].cells.isNotEmpty() || PageNames.keptEmpty(layout.pages[it].name) }
             .ifEmpty { listOf(now.coerceIn(0, layout.pages.lastIndex)) }
         val at = keep.indexOf(now).takeIf { it >= 0 } ?: keep.indexOfLast { it < now }.takeIf { it >= 0 } ?: 0
         return layout.copy(pages = keep.map { layout.pages[it] }) to at
@@ -284,20 +375,25 @@ object PanelGridRules {
 
     /** What Add lists for the free cell ([col], [row]) of page [page], placed: every catalog widget not on the panel at its
      *  default if a place covering the cell fits it, else at the largest of its sizes that does; then every shortcut of
-     *  [shortcuts] not on the panel at the cell, one cell. */
+     *  [shortcuts] not on the panel at the cell, one cell. 1.5.1 (options): a widget with options in [PanelLayout.away] (it
+     *  came back from an older build with no room) is offered with them; an away copy of a known kind after the others. */
     fun addable(layout: PanelLayout, page: Int, col: Int, row: Int, shortcuts: List<String>): List<PanelCell> {
         val pg = layout.pages.getOrNull(page) ?: return emptyList()
         val blocked = blocked(layout)
         val on = layout.all().map { it.id }.toSet()
         val out = ArrayList<PanelCell>()
-        for (spec in WidgetCatalog.ALL.values) {
-            if (PanelCell.WIDGET + spec.name in on) continue
+        fun offer(id: String, spec: WidgetSpec) {
             val tries = listOf(spec.default) + spec.sizes.filter { it != spec.default }.sortedByDescending { it.w * it.h }
             for (s in tries) {
                 val at = placeCovering(pg, col, row, s, blocked) ?: continue
-                out += PanelCell.widget(spec.name, at.first, at.second, s)
+                out += PanelCell(id, at.first, at.second, s, layout.away[id].orEmpty())
                 break
             }
+        }
+        for (spec in WidgetCatalog.ALL.values) if (PanelIds.of(spec.name) !in on) offer(PanelIds.of(spec.name), spec)
+        for (id in layout.away.keys.sorted()) {
+            if (id in on || !PanelIds.validWidget(id) || PanelIds.copyNo(id) <= 1) continue
+            WidgetCatalog.ALL[PanelIds.kind(id)]?.let { offer(id, it) }
         }
         if (fits(pg, col, row, CellSize.S1x1, blocked)) {
             for (t in shortcuts.distinct()) if (PanelCell.SHORTCUT + t !in on) out += PanelCell.shortcut(t, col, row)
@@ -319,7 +415,7 @@ object PanelGridRules {
                 val cleared = makeRoom(pages[i], d, emptySet(), null) ?: return null
                 pages[i] = PanelPage(cleared.name, cleared.cells.filter { it.id != DETAILS })
             }
-            return PanelLayout(pages, d)
+            return layout.copy(pages = pages, pinned = d)
         }
         val pin = layout.pinned ?: return null
         val placed = makeRoom(p, pin, emptySet(), null)
@@ -336,7 +432,7 @@ object PanelGridRules {
     const val DETAILS = "w.details"
 }
 
-/** The first controller stop of a page (SPEC 2.4). */
+/** The first controller stop of a page. */
 object PanelFocusRules {
     /** b3zc W09: where the ring goes as Arrange starts: the focused cell ([focused], not in the header row [inRow]) stays
      *  focused; from the header (its Arrange button becomes Done) the first cell ([FOCUS_FIRST]), as after a page change. */
@@ -345,13 +441,16 @@ object PanelFocusRules {
     fun firstStop(cells: List<PanelCell>, stop: (PanelCell) -> Boolean): String? =
         PanelGridRules.readingOrder(cells).firstOrNull(stop)?.id
 
-    /** The house's stops: every shortcut, every widget but [WidgetCatalog.DISPLAY_ONLY]. */
-    fun isStop(cell: PanelCell): Boolean = cell.isShortcut || cell.name !in WidgetCatalog.DISPLAY_ONLY
+    /** The house's stops: every shortcut, every widget but [WidgetCatalog.DISPLAY_ONLY] (by kind: a copy too); a newer
+     *  build's widget ("Not in this version") is display only. */
+    fun isStop(cell: PanelCell): Boolean =
+        cell.isShortcut || (cell.kind in WidgetCatalog.ALL && cell.kind !in WidgetCatalog.DISPLAY_ONLY)
 }
 
 /**
- * The `pages` key (SPEC 1.4): `v1;*=w.details@0041;widgets=w.media@0141,w.now@0241;shortcuts=s.perf@0011`. A cell is
- * `<id>@<col><row><w><h>`, split on the LAST `@`. Reading drops what it can't use, never fails.
+ * The `pages` key: `v1;*=w.details@0041;widgets=w.media@0141,w.now@0241;shortcuts=s.perf@0011`. A cell is
+ * `<id>@<col><row><w><h>`, split on the LAST `@`. Reading drops what it can't use, never fails. 1.5.1 (custom pages): a page
+ * name is a key ([PageNames.KEYS]) or a typed name `c.<base64url>` ([PageNameCodec]); anything else reads as "page".
  */
 object PanelPagesCodec {
     const val VERSION = "v1"
@@ -376,20 +475,24 @@ object PanelPagesCodec {
         val d = t.substring(at + 1)
         if (d.length != DIGITS || !d.all { it in '0'..'9' }) return null
         if (id.length <= 2 || !(id.startsWith(PanelCell.WIDGET) || id.startsWith(PanelCell.SHORTCUT))) return null
+        // 1.5.1: a widget id is of the grammar ([PanelIds]): a kind, or a copy `~2` to `~99`
+        if (id.startsWith(PanelCell.WIDGET) && !PanelIds.validWidget(id)) return null
         return PanelCell(id, d[0] - '0', d[1] - '0', CellSize(d[2] - '0', d[3] - '0'))
     }
 
-    /** [c] as it may stay where [f] says what is free: an unknown widget or an invalid shortcut dropped; a widget at a size
-     *  it doesn't have takes its default if that fits there; out of bounds or overlapping = dropped. */
+    /** [c] as it may stay where [f] says what is free: an invalid shortcut dropped; a widget at a size it doesn't have takes
+     *  its default if that fits there; out of bounds or overlapping = dropped. 1.5.1 (options): a widget of a kind this build
+     *  doesn't have ([knownWidget] false: a newer build's) is KEPT at its own rect and size, drawn "Not in this version",
+     *  and written back as it was. A copy is read by its kind. */
     private fun accept(c: PanelCell, f: BooleanArray, knownWidget: (String) -> Boolean, validShortcut: (String) -> Boolean): PanelCell? {
         val sized = if (c.isShortcut) {
             if (!validShortcut(c.name)) return null
             if (c.size in WidgetCatalog.SHORTCUT_SIZES) c else c.copy(size = CellSize.S1x1)
         } else {
-            if (!knownWidget(c.name)) return null
-            val spec = WidgetCatalog.ALL[c.name] ?: return null
-            if (c.size in spec.sizes) c else c.copy(size = spec.default)
-        }
+            val spec = WidgetCatalog.ALL[c.kind]?.takeIf { knownWidget(c.kind) }
+            if (spec == null) c.takeIf { it.size.w >= 1 && it.size.h >= 1 }
+            else if (c.size in spec.sizes) c else c.copy(size = spec.default)
+        } ?: return null
         return sized.takeIf { PanelGridRules.fitsFree(f, it.col, it.row, it.size) }
     }
 
@@ -409,7 +512,7 @@ object PanelPagesCodec {
             val eq = t.indexOf('=')
             if (eq <= 0) continue
             if (pages.size >= PanelGridRules.MAX_PAGES_STORED) break
-            val name = t.substring(0, eq).takeIf { it in PageNames.KEYS } ?: PageNames.PAGE
+            val name = PageNames.readKey(t.substring(0, eq))
             val f = BooleanArray(PanelGridRules.CELLS) { it !in blocked }
             val cells = ArrayList<PanelCell>()
             for (e in t.substring(eq + 1).split(',')) {
@@ -428,7 +531,7 @@ object PanelPagesCodec {
     }
 }
 
-/** From the old flat keys to pages and back (SPEC 1.6 to 1.8). Pure. */
+/** From the old flat keys to pages and back. Pure. */
 object PanelMigration {
     data class Flat(val cards: String, val tiles: String?, val cardSizes: String?)
     /** What [resolve] made of the stored keys: the layout, Details' look, and whether it was built from the flat keys. */
@@ -444,6 +547,9 @@ object PanelMigration {
     fun gridSizeOf(name: String, s: CardSize): CellSize = when (name) {
         DETAILS -> if (s == CardSize.FULL) CellSize.S4x2 else CellSize.S4x1
         "media", "fps" -> if (s == CardSize.SMALL) CellSize.S2x1 else CellSize.S4x1
+        // 1.5.1 (panel polish B2): This app's settings is added at a Half row now, but the old card (a full row) and the first
+        // layout stay a Full row: the first layout's text is what 1.5's Reset writes ([optsOnLoad] tells a reset by it)
+        "now" -> CellSize.S4x1
         else -> WidgetCatalog.ALL[name]?.default ?: CellSize.S4x1
     }
 
@@ -461,7 +567,7 @@ object PanelMigration {
     /** Details' look from `card_sizes`: One line (Small) or Big numbers (Large; also when it says nothing). */
     fun lookOf(sizes: Map<String, CardSize>): CardSize = if (sizes[DETAILS] == CardSize.SMALL) CardSize.SMALL else CardSize.LARGE
 
-    /** The panel built from the old keys (SPEC 1.6). Never drops anything. */
+    /** The panel built from the old keys. Never drops anything. */
     fun fromFlat(cards: List<Pair<String, Boolean>>, tiles: List<String>, sizes: Map<String, CardSize>): PanelLayout {
         val shown = cards.filter { it.second }.map { it.first }.distinct()
         val widgetPages = mutableListOf(PanelPage(PageNames.WIDGETS, emptyList()))
@@ -485,7 +591,7 @@ object PanelMigration {
         return PanelLayout(if (tilesFirst) shortcutPages + widgetPages else widgetPages + shortcutPages)
     }
 
-    /** The old keys a save writes beside `pages` (SPEC 1.7): beta2's exact `cards` shape; `tiles` null = left as it is. */
+    /** The old keys a save writes beside `pages`: beta2's exact `cards` shape; `tiles` null = left as it is. */
     fun toFlat(layout: PanelLayout, detailsLook: CardSize): Flat {
         val listed = LinkedHashMap<String, Boolean>()
         val tiles = ArrayList<String>()
@@ -521,7 +627,7 @@ object PanelMigration {
         }
     }
 
-    /** After a downgrade-and-back (SPEC 1.8): rebuilt from the flat keys, then each new-only widget of [stored] put back on
+    /** After a downgrade-and-back: rebuilt from the flat keys, then each new-only widget of [stored] put back on
      *  the page of the same index at its rect if free, else the first free place there, else the first page with room, else
      *  it leaves the panel (Add lists it again). The pinned Details is kept if it is shown and its rect is free everywhere. */
     fun reconcile(stored: PanelLayout, cards: List<Pair<String, Boolean>>, tiles: List<String>, sizes: Map<String, CardSize>): PanelLayout {
@@ -532,28 +638,116 @@ object PanelMigration {
             val rect = PanelGridRules.indexes(pin.col, pin.row, pin.size)
             if (without.pages.all { p -> PanelGridRules.free(p, emptySet()).let { f -> rect.all { f[it] } } }) out = without.copy(pinned = pin)
         }
-        val blocked = PanelGridRules.blocked(out)
         stored.pages.forEachIndexed { i, page ->
             for (c in page.cells) {
                 if (c.isShortcut || c.name in WidgetCatalog.OLD_CARDS || out.find(c.id) != null) continue
-                val same = out.pages.getOrNull(i)
-                val at: Pair<Int, PanelCell>? = when {
-                    same != null && PanelGridRules.fits(same, c.col, c.row, c.size, blocked) -> i to c
-                    same != null -> PanelGridRules.firstFree(same, c.size, blocked)?.let { (x, y) -> i to c.copy(col = x, row = y) }
-                    else -> null
-                } ?: out.pages.indices.firstNotNullOfOrNull { j ->
-                    PanelGridRules.firstFree(out.pages[j], c.size, blocked)?.let { (x, y) -> j to c.copy(col = x, row = y) }
-                }
-                if (at != null) {
-                    val p = out.pages[at.first]
-                    out = PanelGridRules.withPage(out, at.first, PanelPage(p.name, PanelGridRules.readingOrder(p.cells + at.second)))
-                }
+                placeBack(out, i, c)?.let { out = it }
             }
         }
         return out
     }
 
-    /** What the store loads (SPEC 1.9): `pages` as stored, rebuilt when an older build changed the flat keys since, or the
+    /** [c] put back as [reconcile] does: on page [i] at its rect if free, else the first free place there, else the first
+     *  page with room. Null = no room anywhere. */
+    private fun placeBack(out: PanelLayout, i: Int, c: PanelCell): PanelLayout? {
+        val blocked = PanelGridRules.blocked(out)
+        val same = out.pages.getOrNull(i)
+        val at: Pair<Int, PanelCell> = when {
+            same != null && PanelGridRules.fits(same, c.col, c.row, c.size, blocked) -> i to c
+            same != null -> PanelGridRules.firstFree(same, c.size, blocked)?.let { (x, y) -> i to c.copy(col = x, row = y) }
+            else -> null
+        } ?: out.pages.indices.firstNotNullOfOrNull { j ->
+            PanelGridRules.firstFree(out.pages[j], c.size, blocked)?.let { (x, y) -> j to c.copy(col = x, row = y) }
+        } ?: return null
+        val p = out.pages[at.first]
+        return PanelGridRules.withPage(out, at.first, PanelPage(p.name, PanelGridRules.readingOrder(p.cells + at.second)))
+    }
+
+    /**
+     * 1.5.1 (custom pages): the names back after 1.5. 1.5 read a name it doesn't know (typed, a preset, own) as "page" and
+     * saved it so. Each such page of [now] gets back the name of the [prior] page it shares the MOST widgets and shortcuts
+     * with, pairs taken by that count (ties: the lower page of [now], then the lower prior page), each page once. A prior
+     * "page" competes too (it keeps the plain name). Review F7: matched by index, a page 1.5 emptied and dropped gave its name
+     * to the page that took one of its widgets ([Racing: b] + [Stats: c1, c2] became [page: c1, c2, b], named Racing).
+     */
+    internal fun namesBack(now: PanelLayout, prior: PanelLayout): PanelLayout {
+        fun readAsPage(name: String) = name == PageNames.PAGE || name !in PageNames.KEYS_15
+        data class Pair3(val out: Int, val prior: Int, val shared: Int)
+        val pairs = ArrayList<Pair3>()
+        now.pages.forEachIndexed { o, here ->
+            if (here.name != PageNames.PAGE) return@forEachIndexed
+            val ids = here.cells.mapTo(HashSet()) { it.id }
+            prior.pages.forEachIndexed { k, was ->
+                if (!readAsPage(was.name)) return@forEachIndexed
+                val n = was.cells.count { it.id in ids }
+                if (n > 0) pairs += Pair3(o, k, n)
+            }
+        }
+        pairs.sortWith(compareByDescending<Pair3> { it.shared }.thenBy { it.out }.thenBy { it.prior })
+        var out = now
+        val usedOut = HashSet<Int>(); val usedPrior = HashSet<Int>()
+        for (m in pairs) {
+            if (m.out in usedOut || m.prior in usedPrior) continue
+            usedOut += m.out; usedPrior += m.prior
+            val name = prior.pages[m.prior].name
+            if (name != PageNames.PAGE) out = PanelGridRules.withPage(out, m.out, out.pages[m.out].copy(name = name))
+        }
+        return out
+    }
+
+    /**
+     * 1.5.1 (options): the round trip through 1.5. [now] = the panel as loaded (options attached, [PanelLayout.away] = every
+     * stored entry not placed); [prior] = the `pages` 1.5.1 last wrote (the options file's copy, options attached). For each
+     * widget of [prior] that is no longer on the panel: one 1.5 could not see ([PanelIds.hiddenFrom15]: a copy, a newer kind)
+     * comes back with its options as [reconcile] puts things back (no room: its entry stays in `away`, Add offers it); one
+     * 1.5 knew was removed there, so its entry goes.
+     */
+    fun restoreHidden(now: PanelLayout, prior: PanelLayout?): PanelLayout {
+        prior ?: return now
+        var out = namesBack(now, prior)
+        val away = LinkedHashMap(now.away)
+        // A prior page survived 1.5 when something on it is still on the panel; one that held nothing 1.5 could see (or
+        // only what was removed there) looked empty to 1.5, which removed it, wherever it was: the pages after it moved up
+        // one. [kept] = the surviving prior pages so far, [added] = the pages put back so far.
+        var kept = 0
+        var added = 0
+        prior.pages.forEach { page ->
+            val survived = page.cells.any { now.find(it.id) != null }
+            var at = kept + added
+            var made = survived
+            for (c in page.cells) {
+                if (c.isShortcut || out.find(c.id) != null) continue
+                if (!PanelIds.hiddenFrom15(c.id)) { away.remove(c.id); continue }
+                // the removed page comes back at its own place (four pages at most; else its widgets go where there is room)
+                if (!made && out.pages.size < PanelGridRules.MAX_PAGES) {
+                    at = at.coerceAtMost(out.pages.size)
+                    out = out.copy(pages = out.pages.subList(0, at) + PanelPage(page.name, emptyList()) + out.pages.subList(at, out.pages.size))
+                    added++
+                    made = true
+                }
+                val placed = placeBack(out, at, c.copy(opts = away[c.id] ?: c.opts))
+                if (placed != null) { out = placed; away.remove(c.id) } else away[c.id] = away[c.id] ?: c.opts
+            }
+            if (survived) kept++
+        }
+        return out.copy(away = away)
+    }
+
+    /** What `pages` 1.5's Reset writes (and 1.5.1's: the first layout, [fromFlat] of the default cards and shortcuts). */
+    fun freshPagesText(): String = PanelPagesCodec.format(fromFlat(PanelCards.DEFAULT, PanelShortcuts.DEFAULT, emptyMap()))
+
+    /**
+     * The options file as a load uses it, and whether an older build rewrote `pages` since (then [restoreHidden] runs and the
+     * panel is saved once). 1.5's Reset rewrites `pages` to [freshPages] but can't remove `widget_opts`, a key it doesn't
+     * know: that file is read as none, so the reset holds (the copies and newer kinds it had don't come back). Known limit:
+     * a 1.5 panel arranged by hand into exactly the first layout reads as a reset too.
+     */
+    fun optsOnLoad(opts: WidgetOptsFile, pagesKey: String?, freshPages: String): Pair<WidgetOptsFile, Boolean> {
+        val repair = opts.pages != null && opts.pages != pagesKey
+        return (if (repair && pagesKey == freshPages) WidgetOptsFile() else opts) to repair
+    }
+
+    /** What the store loads: `pages` as stored, rebuilt when an older build changed the flat keys since, or the
      *  migration when there is no `pages`. [tiles] = the valid shortcut list as read. Details' look: from `card_sizes`, or One
      *  line when the panel is built from cards that hide Details (it takes the old top bar's place). */
     fun resolve(pagesKey: String?, cards: List<Pair<String, Boolean>>, tiles: List<String>, sizes: Map<String, CardSize>,
@@ -567,12 +761,12 @@ object PanelMigration {
     }
 }
 
-/** The store's other pure rules (SPEC 1.9). */
+/** The store's other pure rules. */
 object PanelPagesRules {
     /** The frame rate helper is wanted: the Frame rate widget on any page, or Details on the panel with Frame rate among its
      *  readouts, or Frame rate among the numbers at the top. */
     fun wantsFps(layout: PanelLayout, details: List<String>, rowNumbers: List<String>): Boolean =
-        layout.find(PanelCell.WIDGET + FPS) != null ||
+        hasKind(layout, FPS) ||
             (layout.find(PanelGridRules.DETAILS) != null && FPS in details) || FPS in rowNumbers
 
     /** b3x (device pass W): the panel as loaded: no page with nothing on it (never the last one), the page in view [pageNow]
@@ -585,7 +779,10 @@ object PanelPagesRules {
 
     /** The 10-minute history: the Details sheet's switch, or Temperatures on any page. */
     fun historyWanted(historySwitch: Boolean, layout: PanelLayout): Boolean =
-        historySwitch || layout.find(PanelCell.WIDGET + TEMPS) != null
+        historySwitch || hasKind(layout, TEMPS)
+
+    /** 1.5.1: a widget of [kind] on the panel, the first instance or a copy. */
+    fun hasKind(layout: PanelLayout, kind: String): Boolean = layout.all().any { !it.isShortcut && it.kind == kind }
 
     /** Known [DetailsItems] ids, once each, at most [PanelDims.MAX_ROW_NUMBERS]. */
     fun parseRowNumbers(s: String?): List<String> =
@@ -599,7 +796,7 @@ object PanelPagesRules {
     private const val TEMPS = "temps"
 }
 
-/** The panel's pages: Android + Compose state (SPEC 1.9). Everything lives in thor_panel (backed up whole). */
+/** The panel's pages: Android + Compose state. Everything lives in thor_panel (backed up whole). */
 object PanelPages {
     /** The new panel (true) or today's (false: one line to roll back). */
     const val ON = true
@@ -612,9 +809,13 @@ object PanelPages {
     const val KEY_TOUR_OFFERS = "panel_tour_offers"
     /** Details' look (One line or Big numbers) whatever its size: `card_sizes` holds it only at Full row (final review). */
     const val KEY_DETAILS_LOOK = "details_look"
+    /** 1.5.1 (panel v2): every widget instance's options, JSON ([WidgetOptsCodec]); absent = every default (today's look).
+     *  Created by the first save, in the same edit as `pages`, or by a load that heals the panel (an empty page, a round
+     *  trip through 1.5: [load] saves the healed panel once); a load with nothing to heal writes nothing. */
+    const val KEY_WIDGET_OPTS = "widget_opts"
     /** Every key the new panel added to thor_panel; each is optional (absent = today's panel). */
     val KEYS: List<String> = listOf(KEY_PAGES, KEY_PAGE_NOW, KEY_ROW_CLOCK, KEY_ROW_NUMBERS, KEY_TOUR_SEEN, KEY_TOUR_OFFERS,
-        KEY_DETAILS_LOOK)
+        KEY_DETAILS_LOOK, KEY_WIDGET_OPTS)
 
     private const val FILE = "thor_panel"
     private const val CARDS = "cards"
@@ -655,22 +856,30 @@ object PanelPages {
         val p = prefs(ctx)
         val valid: (String) -> Boolean = { shortcutHere(ctx, it) }
         val tiles = PanelShortcuts.chosen(ctx).filter(valid)
-        val r = PanelMigration.resolve(p.getString(KEY_PAGES, null), PanelCards.cards.toList(), tiles, PanelCards.sizes.toMap(),
+        val pagesKey = p.getString(KEY_PAGES, null)
+        val r = PanelMigration.resolve(pagesKey, PanelCards.cards.toList(), tiles, PanelCards.sizes.toMap(),
             p.getString(CARDS, null), p.getString(CARD_SIZES, null), ::knownWidget, valid)
+        // 1.5.1 (options): each instance's options on its cell; `pages` rewritten by an older build since (1.5 drops copies and
+        // newer kinds): those come back, and the result is saved once (then the copy in the options file matches again).
+        // A Reset on 1.5 left the options key behind: it is read as none ([PanelMigration.optsOnLoad])
+        val (opts, repair) = PanelMigration.optsOnLoad(WidgetOptsCodec.parse(p.getString(KEY_WIDGET_OPTS, null)), pagesKey,
+            PanelMigration.freshPagesText())
+        val prior = if (repair) PanelPagesCodec.parse(opts.pages, ::knownWidget) { true }?.let { WidgetOptsCodec.attach(it, opts) } else null
+        val start = PanelMigration.restoreHidden(WidgetOptsCodec.attach(r.layout, opts), prior)
         // Details' look: `card_sizes` says it at Full row (an older build may have changed it); at any other size its own key
-        val atFullRow = r.layout.find(PanelGridRules.DETAILS)?.second?.size == CellSize.S4x1
+        val atFullRow = start.find(PanelGridRules.DETAILS)?.second?.size == CellSize.S4x1
         look = if (r.rebuilt || atFullRow) r.detailsLook else lookOf(p.getString(KEY_DETAILS_LOOK, null)) ?: r.detailsLook
         // b3x (device pass W): an empty page never outlives Arrange; one saved by an older build (closed in Arrange after a
         // carry back: "Page 3, Nothing here yet") goes here, and the healed panel is written back
         val storedPage = p.getInt(KEY_PAGE_NOW, 0)
-        val (healed, at) = PanelPagesRules.healed(r.layout, storedPage)
+        val (healed, at) = PanelPagesRules.healed(start, storedPage)
         layout = healed
         page = at
         rowClock = p.getBoolean(KEY_ROW_CLOCK, true)
         rowNumbers = PanelPagesRules.parseRowNumbers(p.getString(KEY_ROW_NUMBERS, null))
         mirror(PanelMigration.toFlat(healed, look))
         PanelFps.wanted = PanelPagesRules.wantsFps(layout, PanelCards.details, rowNumbers)
-        if (healed != r.layout) {
+        if (healed != start || repair) {
             set(ctx, healed)
             if (at != storedPage) p.edit().putInt(KEY_PAGE_NOW, at).apply()
         }
@@ -695,15 +904,20 @@ object PanelPages {
         if (PanelCards.sizes.toMap() != sizes) { PanelCards.sizes.clear(); PanelCards.sizes.putAll(sizes) }
     }
 
-    /** Saves [next]: `pages` and the old keys in one edit; then the mirrors, the frame rate helper, the history ring. */
-    fun set(ctx: Context, next: PanelLayout) {
-        if (next.pages.isEmpty()) return
+    /** Saves [next]: `pages`, the options ([KEY_WIDGET_OPTS]) and the old keys in one edit; then the mirrors, the frame rate
+     *  helper, the history ring. An instance placed again leaves [PanelLayout.away] (removed later, its options go too). */
+    fun set(ctx: Context, nextIn: PanelLayout) {
+        if (nextIn.pages.isEmpty()) return
+        val placed = nextIn.all().map { it.id }.toSet()
+        val next = if (nextIn.away.keys.none { it in placed }) nextIn else nextIn.copy(away = nextIn.away.filterKeys { it !in placed })
         val history = historyWanted
         val flat = PanelMigration.toFlat(next, look)
         // final review: the page in view kept in range is remembered too (else the next opening fell back to the first page)
         val clamped = page.coerceIn(0, next.pages.lastIndex)
+        val pagesText = PanelPagesCodec.format(next)
         prefs(ctx).edit().apply {
-            putString(KEY_PAGES, PanelPagesCodec.format(next))
+            putString(KEY_PAGES, pagesText)
+            putString(KEY_WIDGET_OPTS, WidgetOptsCodec.format(pagesText, next))
             putString(CARDS, flat.cards)
             flat.tiles?.let { putString(TILES, it) }
             if (flat.cardSizes == null) remove(CARD_SIZES) else putString(CARD_SIZES, flat.cardSizes)
@@ -749,7 +963,8 @@ object PanelPages {
     fun reset(ctx: Context) {
         PanelCards.reset(ctx)
         PanelShortcuts.save(ctx, PanelShortcuts.DEFAULT)
-        prefs(ctx).edit().remove(KEY_PAGE_NOW).remove(KEY_ROW_CLOCK).remove(KEY_ROW_NUMBERS).remove(KEY_DETAILS_LOOK).apply()
+        prefs(ctx).edit().remove(KEY_PAGE_NOW).remove(KEY_ROW_CLOCK).remove(KEY_ROW_NUMBERS).remove(KEY_DETAILS_LOOK)
+            .remove(KEY_WIDGET_OPTS).apply()
         page = 0; rowClock = true; rowNumbers = emptyList()
         look = CardSize.SMALL
         set(ctx, PanelMigration.fromFlat(PanelCards.cards.toList(), PanelShortcuts.DEFAULT, emptyMap()))
@@ -757,6 +972,8 @@ object PanelPages {
 
     fun widgetSize(name: String): CellSize? = layout.find(PanelCell.WIDGET + name)?.second?.size
     fun onPanel(cellId: String): Boolean = layout.find(cellId) != null
+    /** 1.5.1: a widget of [kind] on the panel (a copy too). */
+    fun hasKind(kind: String): Boolean = PanelPagesRules.hasKind(layout, kind)
 
     /** Details' look at Full row: One line ([CardSize.SMALL]) or Big numbers ([CardSize.LARGE]). */
     fun detailsLook(): CardSize = look

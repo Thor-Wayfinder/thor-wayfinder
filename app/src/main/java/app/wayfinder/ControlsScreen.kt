@@ -448,8 +448,8 @@ internal val COMBO_GROUPS: List<Pair<String, List<ThorAction>>> = listOf(
         ThorAction.CLOSE_OTHER, ThorAction.HOME_HERE, ThorAction.HOME_TOP, ThorAction.HOME_BOTTOM, ThorAction.HOME_BOTH,
         ThorAction.TOGGLE_SECOND_SCREEN, ThorAction.TOGGLE_TOP_SCREEN, ThorAction.BOTH_DARK, ThorAction.BACK, ThorAction.NOTHING),
     "Controller" to listOf(ThorAction.FOCUS_SWITCH_UP, ThorAction.FOCUS_SWITCH_DOWN, ThorAction.FOCUS_LOCK_TOGGLE,
-        ThorAction.GAME_CONTROLS, ThorAction.GYRO_TOGGLE, ThorAction.KEYBOARD, ThorAction.MOUSE, ThorAction.AYN_MOUSE,
-        ThorAction.GUIDE_BUTTON),   // 1.5-beta2 (Q1, GitHub D#127)
+        ThorAction.GAME_CONTROLS, ThorAction.GYRO_TOGGLE, ThorAction.KEYBOARD, ThorAction.SHOW_KEYBOARD, ThorAction.MOUSE, ThorAction.AYN_MOUSE,
+        ThorAction.GUIDE_BUTTON),   // 1.5-beta2 (Q1, GitHub D#127); 1.5.1 (kb, GitHub #160): Show the keyboard
     "Brightness & volume" to listOf(ThorAction.BRIGHTER, ThorAction.DIMMER, ThorAction.TOP_BRIGHTER, ThorAction.TOP_DIMMER,
         ThorAction.BOTTOM_BRIGHTER, ThorAction.BOTTOM_DIMMER, ThorAction.LOUDER, ThorAction.QUIETER, ThorAction.TOP_LOUDER,
         ThorAction.TOP_QUIETER, ThorAction.BOTTOM_LOUDER, ThorAction.BOTTOM_QUIETER),
@@ -758,7 +758,7 @@ private fun CaptureCard(action: ThorAction, pkg: String?, onDone: () -> Unit, op
                     val presses = Press.values().filter { it != Press.HOLD || !r.button.isFlick }
                     if (press !in presses) press = Press.TAP
                     GlassSegmentedControl(
-                        options = presses.map { it.label.replaceFirstChar { c -> c.uppercase() } },
+                        options = presses.map { it.label.replaceFirstChar { c -> c.uppercase() } },   // a sentence start the lookup re-cases (L10n.Catalogue.recased)
                         selectedIndex = presses.indexOf(press), modifier = Modifier.fillMaxWidth(), collapse = false,
                     ) { press = presses[it] }
                     val note = when {
@@ -781,6 +781,7 @@ private fun CaptureCard(action: ThorAction, pkg: String?, onDone: () -> Unit, op
                         ) { i -> openTarget = OpenTargets.app(OpenTargets.appPkg(tgt), wheres[i]) }
                         // b18p (GitHub #107): "The controller's screen" gives way to the app's own "Opens on" (OpenTargets.opensOnTop)
                         AppConfigStore.get(OpenTargets.appPkg(tgt)).route.takeIf { OpenTargets.appWhere(tgt) == null && it != Route.ANY }?.let { r ->
+                            // 1.5.1 (D#128): the lookup finds each label by its capital (L10n.Catalogue.recased)
                             app.wayfinder.ui.GlyphText("This app is set to open on the ${r.label.lowercase()} screen (its “Opens on”): it opens there.",
                                 color = g.textTertiary, style = MaterialTheme.typography.bodySmall)
                         }
@@ -924,7 +925,7 @@ private fun ListeningDot(armed: Boolean) {
         if (armed) g.danger.copy(alpha = a) else g.textTertiary.copy(alpha = .5f), androidx.compose.foundation.shape.CircleShape))
 }
 
-/** The capture card: nothing pressed this long and it gives up; 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
+/** The capture card: nothing pressed this long and it gives up; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
 internal object ComboCapture {
     const val QUIET_MS = 10_000L
     /** b3zc (O-Y2-1): how often a listening card checks that the presses still come to it. */

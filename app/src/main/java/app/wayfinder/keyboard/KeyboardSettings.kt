@@ -31,6 +31,17 @@ object KeyboardSettings {
      *  visible. Off = 1.3's: no window there, so no AYN black keyboard bar either, but those games submit at once. */
     var thinBar by mutableStateOf(true)
         private set
+    /** 1.5.1 (kb, GitHub #160): what the thin bar says, while it is on: 0 Full (where the keys are and what the buttons do,
+     *  the default: "bar_hints" absent = 0, for a new install and an update alike), 1 Short (where the keys are, on a lower
+     *  bar), 2 Empty (the bar stays for the games that need it, with nothing on it). In thor_keyboard: backups carry it. */
+    var barHints by mutableStateOf(0)
+        private set
+    /** 1.5.1 (GitHub #169): "Half-screen keys": with one screen or docked on a TV, the keys open on half the screen the user
+     *  sees, over the app, with the preview line (on by default: "compact_keys" absent = on). Off: the keyboard window there,
+     *  as before. A field on a TV keeps its half-screen keys either way. Read at the next opening. In thor_keyboard: backups
+     *  carry it. */
+    var compactKeys by mutableStateOf(true)
+        private set
     /** 1.5-beta2 (Q7, GitHub D#125 / #106): a row of numbers above the letters (off by default; the top row's digit hints
      *  go while it shows). */
     var numberRow by mutableStateOf(false)
@@ -68,6 +79,8 @@ object KeyboardSettings {
             .getOrDefault(KeyboardPlacement.OTHER_SCREEN)
         dpadKeys = prefs.getBoolean("dpad_keys", false)
         thinBar = prefs.getBoolean("thin_bar", true)            // b18i (D3): a new key, absent = on (today's)
+        barHints = prefs.getInt("bar_hints", 0).coerceIn(0, 2)   // 1.5.1 (kb): a new key, absent = Full (today's)
+        compactKeys = prefs.getBoolean("compact_keys", true)     // 1.5.1 (GitHub #169): a new key, absent = on
         numberRow = prefs.getBoolean("number_row", false)       // 1.5-beta2 (Q7): a new key, absent = off
         // 1.5-beta3 (step L): new keys; absent = Plain (D-27), Wayfinder's colours, 0 %
         keyStyle = prefs.getInt("kb_style", app.wayfinder.ui.KeyLook.DEFAULT_STYLE).coerceIn(0, 2)
@@ -160,6 +173,18 @@ object KeyboardSettings {
     fun chooseThinBar(on: Boolean) {
         thinBar = on
         prefs.edit().putBoolean("thin_bar", on).apply()
+    }
+
+    /** 1.5.1 (kb, GitHub #160): Keyboard's "What the thin bar says": Full / Short / Empty, redrawn at once (Compose state). */
+    fun chooseBarHints(i: Int) {
+        barHints = i.coerceIn(0, 2)
+        if (::prefs.isInitialized) prefs.edit().putInt("bar_hints", barHints).apply()
+    }
+
+    /** 1.5.1 (GitHub #169): Keyboard's "Half-screen keys". */
+    fun chooseCompactKeys(on: Boolean) {
+        compactKeys = on
+        if (::prefs.isInitialized) prefs.edit().putBoolean("compact_keys", on).apply()
     }
 
     fun setLayouts(ids: List<String>) {

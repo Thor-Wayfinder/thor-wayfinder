@@ -81,6 +81,7 @@ import app.wayfinder.ui.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import app.wayfinder.ui.Text
+import app.wayfinder.ui.CapsText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -508,7 +509,7 @@ private fun HubHome(myDisplayId: Int, go: (String) -> Unit) {
                 MenuCard(NavPages.title(HubPage.SCREENS), screensSummary(LocalContext.current), Icons.Rounded.Tv, Modifier.weight(1f).then(upToSearch), firstFocus, HubPage.SCREENS) { open(HubPage.SCREENS) }
                 MenuCard(NavPages.title(HubPage.CONTROLLER), controllerSummary(), Icons.Rounded.SportsEsports, Modifier.weight(1f).then(upToSearch), null, HubPage.CONTROLLER) { open(HubPage.CONTROLLER) }
                 MenuCard(NavPages.title(HubPage.APPS), appsSummary(), Icons.Rounded.Apps, Modifier.weight(1f).then(upToSearch), null, HubPage.APPS) { open(HubPage.APPS) }
-                // what it draws, charging and sleep — their own door
+                // QA2: what it draws, charging and sleep — their own door
                 MenuCard(NavPages.title(HubPage.BATTERY), batterySummary(), Icons.Rounded.BatteryChargingFull, Modifier.weight(1f).then(upToSearch), null, HubPage.BATTERY) { open(HubPage.BATTERY) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -631,8 +632,7 @@ private fun StatusStrip(myDisplayId: Int) {
         val pct = i?.let { val l = it.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1); val sc = it.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100); if (l >= 0) l * 100 / sc else null }
         val t = i?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, -1)?.takeIf { it > 0 }?.let { it / 10 }
         // what the charger really does (QA2: "charging" at 100 % with the 80 % limit on)
-        val how = Charging.now(ctx).phrase
-        listOfNotNull(pct?.let { "$it %" + (how?.let { h -> " · $h" } ?: "") }, t?.let { "$it °C" }).joinToString(" · ").ifEmpty { "…" }
+        stripBattery(pct, Charging.now(ctx).phrase, t)
     }
     val second = ForegroundAppService.bottomDisplayId   // D-18: the Thor's own second screen
     // Wayfinder and launchers aren't tracked as screen apps: name the Hub's own screen, and
@@ -663,13 +663,18 @@ private fun StatusStrip(myDisplayId: Int) {
 private fun StripCell(label: String, value: String, modifier: Modifier, dot: androidx.compose.ui.graphics.Color? = null) {
     val g = LocalGlass.current
     Column(modifier.padding(horizontal = 8.dp)) {
-        Text(label.uppercase(), color = g.textTertiary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        CapsText(label, color = g.textTertiary, style = MaterialTheme.typography.labelSmall, maxLines = 1)   // 1.5.1 (D#128): looked up, then capitals
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (dot != null) Box(Modifier.padding(end = 6.dp).size(8.dp).clip(CircleShape).background(dot))
             Text(value, color = g.textPrimary, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
+
+/** The strip's battery: "100 % · full · 31 °C" ("…" while nothing is known). 1.5.1 (D#128): a list, so each piece is looked
+ *  up on its own; the charger's word ([Charging.Now.phrase]) has its own lower-case entry ([L10n.WORDS]). */
+internal fun stripBattery(pct: Int?, how: String?, tempC: Int?): String =
+    listOfNotNull(pct?.let { "$it %" + (how?.let { h -> " · $h" } ?: "") }, tempC?.let { "$it °C" }).joinToString(" · ").ifEmpty { "…" }
 
 /** 1.5-beta2 (help inventory 8.2): how the dark bottom screen wakes by touch: one touch, or two with "Wake with a double tap"
  *  (DisplayBlanker's touch listener; the idle backstop skips its wake then, FAS). */
@@ -686,18 +691,21 @@ private fun appearanceSummary(): String = when {
     AppSettings.customColors -> "Your own colours" + (if (AppSettings.plainLook) " · plain" else "")   // 1.5-beta3 (step L)
     // 1.5-beta3 (step L): a colour set other than blue says its name, Plain says "plain" (no backdrop then); blue Glass: as before
     AppSettings.themeMode == ThemeMode.BLACK -> listOfNotNull("Black", setWord(), "plain".takeIf { AppSettings.plainLook }).joinToString(" · ")
-    else -> listOfNotNull(AppSettings.themeMode.name.lowercase().replaceFirstChar { it.uppercase() }, setWord(),
+    // 1.5.1 (D#128): the mode's word written out (a name made from the enum reached no entry)
+    else -> listOfNotNull(when (AppSettings.themeMode) { ThemeMode.DARK -> "Dark"; ThemeMode.LIGHT -> "Light"; else -> "System" }, setWord(),
         if (AppSettings.plainLook) "plain" else if (AppSettings.backdrop == Backdrop.WALLPAPER) "what's behind" else "aurora").joinToString(" · ")
 }
 
-/** 1.5-beta3 (step L): the colour set's name for More's Appearance row, lower case; none for Wayfinder blue. */
+/** 1.5-beta3 (step L): the colour set's name for More's Appearance row, lower case; none for Wayfinder blue. 1.5.1 (D#128):
+ *  a list's piece, so the lookup finds the set's own entry by its capital ("Ember": L10n.Catalogue.recased). */
 private fun setWord(): String? = AppSettings.colourSet().takeIf { it.id != app.wayfinder.ui.ColourSets.BLUE }?.name?.lowercase()
 
 /** Build 18 (B11, MORE-10): the Hub's More card — More's rows by their registry titles, lower case after the first
- *  ("Sound · stick lights · appearance · features · help"); a part turned off has no word (no Stick lights: hints instead). */
-private fun moreSummary(): String = listOfNotNull(HubPage.SOUND, HubPage.LIGHTS.takeIf { Features.lights }, HubPage.APPEARANCE,
-    HubPage.HINTS.takeUnless { Features.lights }, HubPage.FEATURES, HubPage.HELP)
-    .joinToString(" · ") { NavPages.title(it).substringBefore(" & ").lowercase() }.replaceFirstChar { it.uppercase() }
+ *  ("Sound · stick lights · appearance · features · help"); a part turned off has no word (no Stick lights: hints instead).
+ *  1.5.1 (D#128): the two summaries written out whole, so each is one entry in the template (a translation says it its own
+ *  way); HubPanelPageTest keeps their words the rows' registry titles. */
+internal fun moreSummary(lights: Boolean = Features.lights): String =
+    if (lights) "Sound · stick lights · appearance · features · help" else "Sound · appearance · hints · features · help"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Sub-page scaffold: back pill + title, scrollable glass content.
@@ -842,7 +850,7 @@ private const val SNAP_SLACK_PX = 1.5f
  *  page (SubPage had 14). */
 private val PAGE_TOP = 16.dp
 
-/** 1.4 (plan §10.2): the less-used settings of a page, behind one row. Open when search brought you here. */
+/** 1.4: the less-used settings of a page, behind one row. Open when search brought you here. */
 object MoreOptionsState { @Volatile var openNext = false }
 
 /** 1.5-beta3 dfix (HUB-120): a fold opens on [target] (a link's card, the row Back comes back to: [NavTarget.expand]) when it
@@ -973,7 +981,7 @@ fun goTo(card: NavCard, go: (String) -> Unit, padKey: String? = null) {
 fun NavLink(card: NavCard, go: (String) -> Unit, padKey: String? = null, name: String? = null, modifier: Modifier = Modifier) =
     GlassListRow(Say.path(card, name), modifier, icon = Icons.Rounded.Link, id = "link:${card.id}", end = RowEnd.CHEVRON) { goTo(card, go, padKey) }
 
-// 1.5-beta3 step H0 (HELP_SHEET_PLAN phase 0): a card's "?" is ui.HelpMark (it opens the card's sheet, HelpSheet.kt); the
+// 1.5-beta3 step H0: a card's "?" is ui.HelpMark (it opens the card's sheet, HelpSheet.kt); the
 // line that opened by itself under the controller (MoreHelp's "?", MoreLine) is gone: its words are the sheet's
 
 /** [content] padded — or no room at all when it shows nothing (a switch card's settings, hidden while it's off). */
@@ -1114,7 +1122,7 @@ private fun focusedIn(view: android.view.View, card: androidx.compose.ui.layout.
  * The card every other overload draws: [short] its line, [more] the rest. Build 18 (B14, D11 / MORE-24): the focus coming
  * onto a card that fits the screen brings only its top into view — no re-centring. (A21, B14 addendum): a choice in its
  * body shows its focused option's hint here, in place of the line ([LocalSegmentHint]).
- * 1.5-beta3 step H0 (HELP_SHEET_PLAN phase 0): nothing opens by itself any more. A card with a help entry ([help], HelpText)
+ * 1.5-beta3 step H0: nothing opens by itself any more. A card with a help entry ([help], HelpText)
  * shows [short] and its "?" ([HelpMark]: touch) and opens its sheet with the help button on any control in it; the rest
  * ([more]) is the sheet's (until step H1 writes the sheet, its placeholder shows these words). A card without one (or on a
  * page with no sheets) shows its whole explanation on the line, no "?".
@@ -1694,16 +1702,16 @@ private fun AppearancePage(myDisplayId: Int, onBack: () -> Unit) {
             // 1.5-beta3 dfix (GSL-151, GSL-152): a Column — in a Box the notice, the four pickers and Reset were drawn over each other
             if (own) Column(Modifier.fillMaxWidth().helpKey(NavCards.OWN_COLOURS.id), verticalArrangement = Arrangement.spacedBy(INSET_GAP)) { CustomColorPickers(focusId = NavCards.OWN_COLOURS.id) }
         }
-        // 1.5-beta3 (step L): the colour set right under Theme, its own card — shown with the four themes,
+        // 1.5-beta3 (step L; menu = plan): the colour set right under Theme, its own card — shown with the four themes,
         // hidden under Your colours (their own colours win)
         if (CardVisibility.shown(NavCards.COLOUR_SET)) ColourSetCard()       // 1.5-beta3 (D-6): the one rule (!own)
-        // 1.5-beta3 (step L): Glass or Plain, the glass
+        // 1.5-beta3 (step L; glassmove = style, hc = plain): Glass or Plain, the glass
         // settings inside it while the look draws glass, High contrast inside it while Plain is on
         StyleCard(own)
         // 1.5-beta2 (GitHub #134): the face buttons' colours, in every theme (ButtonColourPickers.kt)
         SettingCard(NavCards.BUTTON_COLOURS, ButtonColourWords.line(AppSettings.buttonColourMode)) { ButtonColoursBody() }
         // 1.5-beta3: Hub screen only while Simplify.M1 is off (Screens › Where Wayfinder opens); + Animate (F8). Step L: the glass
-        // settings moved into Style: what is left here is not a glass setting
+        // settings moved into Style (glassmove = style): what is left here is not a glass setting
         MoreOptions(cards = listOfNotNull(NavCards.HUB_SCREEN.takeUnless { Simplify.M1 }, NavCards.ANIMATE)) {
         // 1.5-beta3 (F8): not a glass setting (it stays with Plain, Black, Your colours)
         AnimateCard()
@@ -1721,7 +1729,7 @@ private fun AppearancePage(myDisplayId: Int, onBack: () -> Unit) {
     }
 }
 
-/** 1.5-beta3 (step L): Appearance › Colour set — Wayfinder blue (today's, the first) and the owner's
+/** 1.5-beta3 (step L): Appearance › Colour set — Wayfinder blue (today's, the first) and the
  *  four sets as swatches (each its base with its accent, in the current light or dark). In Black only the accent changes. */
 @Composable
 private fun ColourSetCard() {
@@ -1745,9 +1753,9 @@ private fun ColourSetCard() {
 }
 
 /** 1.5-beta3 (step L): Appearance › Style — Glass (the default, as before) or Plain. While the look draws glass (Glass, and a
- *  theme with glass) the glass settings are rows of this card (they were in More options): Black
+ *  theme with glass) the glass settings are rows of this card (they were in More options; glassmove = style): Black
  *  keeps Light refraction (its edges still catch the light); Your colours and Plain have no glass, one line says so. With
- *  Plain, the High contrast switch. [own]: Your colours are on. */
+ *  Plain, the High contrast switch (hc = plain). [own]: Your colours are on. */
 @Composable
 private fun StyleCard(own: Boolean) {
     val ctx = LocalContext.current
@@ -1894,7 +1902,8 @@ private fun BackupSection(myDisplayId: Int) {
     }
     GlassListRow("Send a backup…", value = "Drive, mail, another app", icon = Icons.Rounded.Share) {
         val (name, bytes) = Backup.make(ctx) ?: run { Overlays.pill(BACKUP_TOO_BIG, CueOrigin.Window(myDisplayId)); return@GlassListRow }
-        if (!ProfileShare.send(ctx, name, bytes, "Send the backup")) Overlays.pill("Couldn't open the share menu", CueOrigin.Window(myDisplayId))
+        val title = "Send the backup"         // 1.5.1 (D#128): its own line, so the template has it (ProfileShare.send looks it up)
+        if (!ProfileShare.send(ctx, name, bytes, title)) Overlays.pill("Couldn't open the share menu", CueOrigin.Window(myDisplayId))
     }
     GlassListRow("Restore from a file…", value = "you'll see what it contains first", icon = Icons.Rounded.Restore, id = "restore",
         help = "help:restore") {
@@ -2090,13 +2099,15 @@ private fun ColumnScope.Troubleshooting(go: (String) -> Unit, fixBottom: FocusRe
             "Some games refuse to run beside an accessibility app. Turn Wayfinder off: “Turn off” beside Accessibility service above, " +
                 "a combo or a quick panel shortcut. To turn it back on, open Wayfinder: one press."),
         // build 18 (B11, MORE-05): its Fix goes to the System access row (Status, above)
+        // 1.5.1 (ram-g): Android's memory kills; the card is on Help itself (focused in place)
+        Fix(MemGuardWords.FIX_Q, MemGuardWords.FIX_A, NavCards.MEM_GUARD),
         Fix("Moving apps, brightness or sleep do nothing",
             "Check “${NavCards.HELP_ACCESS.title}” in the status above. If it isn't working: turn off “Force SELinux” in the Thor's settings, then restart the Thor.",
             NavCards.HELP_ACCESS),
     )
     // QA2: a bottom screen stuck black while touch still works — whatever did it, one press brings it back. Build 18 (B20,
     // MORE-D25 / MORE-D26): a card like the questions (its answer inside), its row with the fix's icon (was an "i")
-    // 1.5-beta3 (bottom_black, M5): touch or no touch, and the double tap first (the owner: always a way back)
+    // 1.5-beta3 (bottom_black, M5): touch or no touch, and the double tap first (always a way back)
     SettingCard("Bottom screen stays black", short = "Double tap a black bottom screen to turn it back on. One press here does it too, whatever turned it off.",
         more = "Wayfinder, another app, AYN's own bottom-off, a brightness at 0, touch or no touch. “${ThorAction.TOGGLE_SECOND_SCREEN.title}” does the same when the screen is dark. " +
             "If one app stays black, move it to the top and back.", help = "help:black") {
@@ -2106,6 +2117,8 @@ private fun ColumnScope.Troubleshooting(go: (String) -> Unit, fixBottom: FocusRe
     // 1.5 (GitHub #159, a log of what the screens do): what the screens did, to copy into
     // a bug report
     ScreenLogCard()
+    // 1.5.1 (ram-g): the Gentler memory killer (off by default; its question below opens it)
+    MemGuardCard()
     // 1.5-beta3 (F1): the questions behind one row, opened in place (the black screen's fix above stays in sight)
     // 1.5-beta3 dfix (HUB-120): Back from a Fix's page comes back to its row, the fold open ([FixCard]'s row id)
     MoreOptions(what = "controllers, screens, apps, Wayfinder itself", title = "Questions and fixes (${items.size})",
@@ -2121,6 +2134,9 @@ private fun ScreenLogCard() {
     val g = LocalGlass.current
     val ctx = LocalContext.current
     val lines = remember(ScreenLog.version.intValue) { ScreenLog.newest(ctx, SCREEN_LOG_SHOWN) }
+    // 1.5.1 (ram-c): what Android closed for memory in the last 24 h (null: nothing), read once per showing (MemLog)
+    val mem = remember(MemLog.version.intValue) { MemLog.summary() }
+    LaunchedEffect(Unit) { MemLog.cardShown(ctx) }
     var copied by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     GlassPanel(Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.helpKey(NavCards.HELP_SCREEN_LOG.id, NavCards.HELP_SCREEN_LOG.title)
@@ -2136,7 +2152,8 @@ private fun ScreenLogCard() {
                     copied = true
                 }, kind = ButtonKind.PRIMARY, size = ButtonSize.COMPACT)
             }
-            if (lines.isEmpty()) app.wayfinder.ui.EmptyState("Nothing yet")
+            if (lines.isEmpty() && mem == null) app.wayfinder.ui.EmptyState("Nothing yet")
+            mem?.let { Text(it, color = g.textSecondary, style = MaterialTheme.typography.bodySmall) }   // 1.5.1 (ram-c)
             lines.forEach { Text(it, color = g.textSecondary, style = MaterialTheme.typography.bodySmall) }
         }
     }
@@ -2144,6 +2161,17 @@ private fun ScreenLogCard() {
 
 /** The Screen log card's lines (the newest). */
 private const val SCREEN_LOG_SHOWN = 5
+
+/** 1.5.1 (ram-g): the Gentler memory killer ([MemGuard]). The switch shows the wish; the line what is happening (waiting for
+ *  a quiet moment, turning on, a refusal). Off, it names Android's own count of Wayfinder's memory kills this week. */
+@Composable
+private fun MemGuardCard() {
+    val ctx = LocalContext.current
+    @Suppress("UNUSED_VARIABLE") val v = MemGuard.version.intValue   // redraw on change
+    val on = MemGuard.wanted(ctx)
+    SettingCard(NavCards.MEM_GUARD, MemGuardRules.line(MemGuard.state, on, MemGuard.lowMemKillsWeek),
+        checked = on, onChecked = { MemGuard.set(ctx, it) })
+}
 
 /** Build 18 (B20, MORE-D26): one question — its answer's first sentence in the card (the rest while the controller is on it,
  *  or behind "?"), and a "Fix" row when it opens the place to fix it, or fixes it at once. No row where A would do nothing
@@ -2268,7 +2296,7 @@ private fun HelpPage(myDisplayId: Int, onBack: () -> Unit, go: (String) -> Unit)
         // 1.4: other apps that do what a part of Wayfinder does. Build 18 (B20, MORE-D25): a way to their page (chevron), not an "i"
         if (others.isNotEmpty()) {
             SectionHeader("Other apps on this Thor", help = "help:others")
-            for (o in others) GlassListRow(o.name + if (o.handled) ": handled" else ": can conflict",
+            for (o in others) GlassListRow(o.row ?: (o.name + if (o.handled) ": handled" else ": can conflict"),
                 Modifier.helpScope("help:others").then(toFix(last = o == others.last())), icon = Icons.Rounded.Apps, id = "other:${o.pkg}", end = RowEnd.CHEVRON) { go(o.page) }.also {
                 Text(o.text, color = LocalGlass.current.textSecondary, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp))
@@ -2638,8 +2666,25 @@ internal fun BatterySwitches() {
     // split by length showed it under some lines and hid it under others
     SettingCard(NavCards.LIMIT80, short = Charging.limitLine(n), more = "AYN's own setting", checked = n.limit,
         onChecked = { on -> n = n.copy(limit = on); Charging.set(ctx, limit = on) { main.post { n = Charging.now(ctx) } } })
-    SettingCard(NavCards.DIRECT, short = Charging.directLine(n), more = "AYN's own setting", checked = n.direct,
+    // 1.5.1 (disc): the line says when "Rest the battery by itself" holds it on
+    SettingCard(NavCards.DIRECT, short = Charging.directLine(n, byItself = DirectAuto.held), more = "AYN's own setting", checked = n.direct,
         onChecked = { on -> n = n.copy(direct = on); Charging.set(ctx, direct = on) { main.post { n = Charging.now(ctx) } } })
+    DirectAutoCard()
+}
+
+/** 1.5.1 (disc): GitHub D163, Direct power turned on and off by a rule (ChargeAuto.kt). Off by default. */
+@Composable
+private fun DirectAutoCard() {
+    val mode = AppSettings.directAuto
+    SettingCard(NavCards.DIRECT_AUTO, DirectAutoRules.cardLine(mode, AppSettings.directAutoAt, DirectAuto.stoodDown)) {
+        GlassSegmentedControl(DirectAutoRules.MODE_LABELS, mode.ordinal, Modifier.fillMaxWidth()) {
+            AppSettings.chooseDirectAuto(DirectAutoRules.Mode.values()[it]) }
+        if (mode != DirectAutoRules.Mode.OFF) {
+            val levels = DirectAutoRules.LEVELS
+            GlassSegmentedControl(levels.map { "$it %" }, levels.indexOf(AppSettings.directAutoAt).coerceAtLeast(0), Modifier.fillMaxWidth(),
+                label = DirectAutoRules.LEVEL_LABEL) { AppSettings.chooseDirectAutoAt(levels[it]) }
+        }
+    }
 }
 
 /** The two setups (the tour's first question, the Features page). Build 18 (B10, MORE-04): the setup the parts make now is

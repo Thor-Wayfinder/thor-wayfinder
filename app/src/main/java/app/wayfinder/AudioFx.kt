@@ -31,6 +31,12 @@ import java.io.File
  *   - our own audio restarts first check that every stock library is still there (stock_ok), else a fresh copy first;
  *   - a layer already on a target (another tool's, or our earlier copy) becomes a slave before our bind, so ours doesn't
  *     spread into that layer's peers (checked on the Thor 2026-10-24). A clean Thor has none.
+ * 1.5.1 (security bundle): its files live in Wayfinder's private files/fx folder (owner only, [fxDir]). Only root reads them
+ * (pservice), and root copies the library to /dev/wayfinder_fx, the only copy the audio server loads: no file or folder of
+ * Wayfinder's is opened to other apps any more (it used to make the library world-readable; the files an older version left
+ * in filesDir are removed when the service starts, [tidyOld], whether the speaker fix is on or not). (filesDir's own
+ * world-search bit is Android's default, 0771: 1.5's setExecutable on it changed nothing, and the app's data folder
+ * above it is owner only.)
  */
 object AudioFx {
     private const val TAG = "ThorAudioFx"
@@ -46,13 +52,12 @@ object AudioFx {
     @Synchronized fun ensureInstalled(ctx: Context): Boolean {
         if (installed) return true
         failedOutside = false
+        tidyOld(ctx)
         if (!PServiceBridge.isAvailable()) { Log.w(TAG, "no root bridge"); return false }
-        val dir = ctx.filesDir
+        val dir = fxDir(ctx)
         val lib = File(dir, "libwfwide.so")
         runCatching { ctx.assets.open("fx/libwfwide.so").use { i -> lib.outputStream().use { i.copyTo(it) } } }
             .onFailure { Log.w(TAG, "no effect library in the APK: $it"); return false }
-        lib.setReadable(true, false)
-        dir.setExecutable(true, false)
         val cur = File(dir, "fx_cur.xml"); val path = File(dir, "fx_path.txt"); cur.delete(); path.delete()
 
         // 1. Which config the HAL reads, and a copy of it as it is NOW (already ours → done).
@@ -77,7 +82,7 @@ object AudioFx {
         xml = addOurs(xml)
         // (No post-process <apply>: SpeakerTune attaches it to the output mix itself — as a
         // post-process, AYN's AudioFlinger moved it to session 0 and then refused it.)
-        val mine = File(dir, "fx_wf.xml"); mine.writeText(xml); mine.setReadable(true, false)
+        val mine = File(dir, "fx_wf.xml"); mine.writeText(xml)
 
         // 3. Overlay, mount, restart audio. (Long → a script file: pservice drops long commands.)
         val mount = File(dir, "fx_mount.sh")
@@ -90,12 +95,28 @@ object AudioFx {
         }
     }
 
+    /** 1.5.1 (security bundle): the folder of the widener's files: files/fx, owner only (0700). Root (pservice) reads it as
+     *  it reads files/wfpad and the cache; nothing else needs to. filesDir itself keeps Android's own mode. */
+    internal fun fxDir(ctx: Context): File = File(ctx.filesDir, "fx").apply {
+        mkdirs()
+        setReadable(false, false); setWritable(false, false); setExecutable(false, false)
+        setReadable(true, true); setWritable(true, true); setExecutable(true, true)
+    }
+
+    /** 1.5.1 (security bundle): the files an older Wayfinder left in filesDir itself (the library world-readable). At each
+     *  service start ([SpeakerTune.start], speaker fix on or off, no root needed) and each install: gone after the first.
+     *  Safe at any time: the audio server only ever loads the copy in /dev/wayfinder_fx. */
+    internal fun tidyOld(ctx: Context) {
+        for (n in OLD_FILES) runCatching { File(ctx.filesDir, n).delete() }
+    }
+    private val OLD_FILES = listOf("libwfwide.so", "fx_cur.xml", "fx_path.txt", "fx_base.sh", "fx_prep.sh", "fx_wf.xml", "fx_mount.sh", "fx_restart.sh")
+
     /** Build 18 (widener review): our entries are in the config. Listed → in place; not listed (the audio server started
      *  before them, or didn't load them) → ONE audio restart, then listed or not. */
     private fun inPlace(ctx: Context): Boolean {
         if (loaded()) { installed = true; return true }
         Log.w(TAG, "in the effects config but not loaded: one audio restart")
-        val f = File(ctx.filesDir, "fx_restart.sh")
+        val f = File(fxDir(ctx), "fx_restart.sh")
         val r = runCatching { f.writeText(RESTART_SCRIPT); PServiceBridge.exec("sh ${f.absolutePath}")?.trim() }.getOrNull()
         if (r != "OK") { Log.w(TAG, "restart: ${forLog(r)}"); return false }
         return back("restart: OK")

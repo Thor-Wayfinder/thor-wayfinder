@@ -79,10 +79,25 @@ class SortedTable private constructor(private val text: String, private val star
     }
 }
 
-/** F11's data: Mozc's words with kanji by reading ([words], lowest cost first) and its single kanji ([kanji]). */
+/** F11's data: Mozc's words with kanji by reading ([words], lowest cost first) and its single kanji ([kanji]).
+ *  1.5.1: a line of ja_words may carry a second order after a second tab ("reading TAB words TAB words"), the order for
+ *  the reading as the LEADING part of a longer one ([leadingWords]): it does not end the text, so Mozc's end-of-text
+ *  charges are left out (yonda finds 読ん before 四; the reading alone keeps 四 first). The same words, another order. */
 class JaDict(private val wordTable: SortedTable, private val kanjiTable: SortedTable) {
-    fun words(reading: String): List<String> = wordTable.get(reading)
+    /** The words of [reading] typed as the whole text. */
+    fun words(reading: String): List<String> = column(reading, lead = false)
+    /** The words of [reading] as the start of a longer reading (the second order when the line has one). */
+    fun leadingWords(reading: String): List<String> = column(reading, lead = true)
     fun kanji(reading: String): List<String> = kanjiTable.get(reading)
+
+    private fun column(reading: String, lead: Boolean): List<String> {
+        val i = wordTable.find(reading)
+        if (i < 0) return emptyList()
+        val v = wordTable.value(i)
+        val tab = v.indexOf('\t')
+        val part = if (tab < 0) v else if (lead) v.substring(tab + 1) else v.substring(0, tab)
+        return part.split(' ').filter { it.isNotEmpty() }
+    }
 }
 
 /**

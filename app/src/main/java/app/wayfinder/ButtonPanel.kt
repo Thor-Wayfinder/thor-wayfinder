@@ -1,7 +1,7 @@
 package app.wayfinder
 
 /*
- * 1.5-beta3 step G, phase 2 (mockup 7b): a
+ * 1.5-beta3 step G, phase 2 (W2, G2, G3, G4, W2a to W2f): a
  * button's panel. Level 1 says what the button becomes: "Press the new button", the six kinds as pictures (Button, Key,
  * Mouse, Touch, Action, Macro; L1 / R1 step through them as the old tabs did), how it fires as five timing pictures, and
  * on L2 / R2 a "Trigger feel" row. Level 2 is one kind's picker (or the trigger feel); level 3 only a macro's "+ Key".
@@ -63,7 +63,7 @@ object ButtonPanelRules {
         BindPick.TOUCH -> "$part touches the screen"
         BindPick.ACTION -> "$part: a Wayfinder action"
         BindPick.MACRO -> "$part plays a macro"
-        BindPick.TRIGGER_FEEL -> "Trigger feel"                 // b3zb (gc_words 1.3): as the row
+        BindPick.TRIGGER_FEEL -> "Trigger feel"                 // b3zb: as the row
     }
 
     /** The name a button's titles use: a stick's click is "R3 click" (its panel's own title keeps "Its click (R3) becomes"),
@@ -76,7 +76,7 @@ object ButtonPanelRules {
     fun nowWords(job: String?, fire: Fire?): String {
         val f = fire?.takeIf { it != Fire.NORMAL }
         return when {
-            job == null && f != null -> f.word.replaceFirstChar { it.uppercase() }
+            job == null && f != null -> f.word.replaceFirstChar { it.uppercase() }   // a sentence start the lookup re-cases ("Rapid")
             job == null -> "as usual"
             f != null -> "$job · ${f.word}"
             else -> job
@@ -93,7 +93,12 @@ object ButtonPanelRules {
     /** The slot strip's words (mockup W2: "Press: B", "Hold: Map", "Select held: -"). [job]: what that slot does now. */
     fun slotWords(slot: Int, fire: Fire, shiftName: String?, job: String): String = when (slot) {
         0 -> "Press: $job"
-        1 -> "${fire.word.replaceFirstChar { it.uppercase() }}: $job"
+        // 1.5.1 (D#128): whole texts ("{1}: {2}" alone has no words to translate); only the 2nd jobs' fires come here
+        1 -> when (fire) {
+            Fire.DOUBLE -> "Twice: $job"
+            Fire.LONG -> "Hold: $job"
+            else -> "${fire.word.replaceFirstChar { it.uppercase() }}: $job"
+        }
         else -> "$shiftName held: $job"
     }
 

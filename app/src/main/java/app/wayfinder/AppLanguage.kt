@@ -101,8 +101,7 @@ object AppLanguage {
     }
 
     /** [tag]'s name in itself (Android's locale data). */
-    fun ownName(tag: String): String = java.util.Locale.forLanguageTag(tag).let { it.getDisplayName(it) }
-        .replaceFirstChar { it.uppercase() }
+    fun ownName(tag: String): String = java.util.Locale.forLanguageTag(tag).let { l -> l.getDisplayName(l).replaceFirstChar { it.titlecase(l) } }
 
     /** The user picks [tag] (More › Language): English clears the app's language (none picked), any other is set. */
     fun pick(ctx: Context, tag: String) {

@@ -19,8 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.unit.dp
 import app.wayfinder.ui.AynGlyph
 import app.wayfinder.ui.FocusableGlass
@@ -59,7 +57,7 @@ fun PanelShortcutsPage(myDisplayId: Int, onBack: () -> Unit, go: (String) -> Uni
             }
             else AynButtonChoices()
         }
-        // 1.5-beta3 (panel rework, SPEC 5): the two switches together, then the one way to the panel's pages: Arrange on the
+        // 1.5-beta3 (panel rework): the two switches together, then the one way to the panel's pages: Arrange on the
         // panel itself (no copy of the panel here, no preview: nothing to drift). Today's page stays behind PanelPages.ON = false
         if (PanelPages.ON) {
             PanelTakesCard()
@@ -104,15 +102,24 @@ fun PanelShortcutsPage(myDisplayId: Int, onBack: () -> Unit, go: (String) -> Uni
 /** 1.3 (GitHub #31): the panel takes the controller (its switch; 1.5-beta3, F9: out of its one-card fold). Both pages draw it:
  *  the new one beside the AYN button's switch, today's after the shortcut editor. */
 @Composable
-private fun PanelTakesCard() =
+private fun PanelTakesCard() {
     SettingCard(
         NavCards.PANEL_TAKES,
         if (AppSettings.panelTakesController) "On: the D-pad and ${Say.menu(ThorButton.A)} move around the panel, ${Say.menu(ThorButton.B)} closes it. The game gets the controller back when it closes."
         else "Off: the panel is touch-only and the game keeps the controller while it's open. The AYN button or its × closes it. On a TV or monitor it takes the controller anyway.",
         checked = AppSettings.panelTakesController, onChecked = { AppSettings.setPanelTakesControllerOn(it) },
     )
+    // 1.5.1 (disc): GitHub D165, a Home tap on a controller or docked opens the panel (on by default); drawn right after it on both pages
+    val home = Say.btn(ThorButton.HOME)
+    SettingCard(
+        NavCards.PANEL_TV_HOME,
+        if (AppSettings.tvHomePanel) "On: a tap of $home on a connected controller, or docked on a TV, opens the panel. A second tap goes home. ${Say.hold(home, cap = true)} for your combos as usual."
+        else "Off: $home goes home",
+        checked = AppSettings.tvHomePanel, onChecked = { AppSettings.setTvHomePanelOn(it) },
+    )
+}
 
-/** 1.5-beta3 (panel rework, SPEC 5): the card that leads to the panel's pages. Arrange on the panel opens the quick panel in
+/** 1.5-beta3 (panel rework): the card that leads to the panel's pages. Arrange on the panel opens the quick panel in
  *  Arrange (the panel itself, exactly as it looks); Show me how opens it on its guided tour; Reset the panel (two presses)
  *  brings back the default pages, widgets and shortcuts. Without Wayfinder's service the panel can't open: the two buttons
  *  are dimmed and say why (the caption, and a pill on a press). A Search hit lands on the card's first control (its group). */
@@ -134,7 +141,7 @@ private fun PanelArrangeCard(myDisplayId: Int) {
     }
 }
 
-/** 1.5-beta3 (panel rework, SPEC 5): the Quick panel page's own words, in one place (HubPanelPageTest reads them: plain, no
+/** 1.5-beta3 (panel rework): the Quick panel page's own words, in one place (HubPanelPageTest reads them: plain, no
  *  dash, the glossary's). */
 internal object PanelHubWords {
     const val SUBTITLE = "What the AYN button opens: pages of widgets and shortcuts"
@@ -147,7 +154,7 @@ internal object PanelHubWords {
     fun serviceOff(): String = "Wayfinder's service is off: turn it on in ${Nav.place(HubPage.HELP)}."
 }
 
-/** 1.5-beta3 (panel rework, SPEC 5 / 2.6): what each of the card's buttons asks the panel for (pure: HubPanelPageTest). */
+/** 1.5-beta3 (panel rework): what each of the card's buttons asks the panel for (pure: HubPanelPageTest). */
 internal object PanelHubRules {
     enum class Button { ARRANGE, TOUR }
     fun startOf(b: Button): PanelStart = when (b) {
@@ -179,6 +186,7 @@ internal fun AynButtonChoices(canFocus: Boolean = true) {
     // the title names the action; review: the action's line too went over 20 words). b2d pass (polish): its id is its card's,
     // the row Search opens Combos on
     val double = AppSettings.aynDouble
+    // 1.5.1 (D#128): a sentence start the lookup re-cases (L10n.Catalogue.recased)
     AynSlotRow(false, double?.title ?: NO_DOUBLE.first, if (double != null) DOUBLE_WAIT.replaceFirstChar { c -> c.uppercase() }
         else "When this is set, $DOUBLE_WAIT", id = NavCards.AYN_DOUBLE.id, modifier = focus, double = true) { open = "double" }
     val which = open ?: return

@@ -215,7 +215,7 @@ object AppSettings {
         val back = on && !aynButtonOurs
         aynButtonOurs = on
         if (::prefs.isInitialized) prefs.edit().putBoolean("ayn_button_ours", on).apply()
-        // 1.5 (GitHub #159, a review finding): given back, AYN's bottom screen off left on while the button was AYN's is looked at
+        // 1.5 (GitHub #159, rc3 CHECK 4): given back, AYN's bottom screen off left on while the button was AYN's is looked at
         // now, through the watch's one gated path (the drawer's grace, the dock, the loop guard), not at the next AYN press.
         // A restore needs none: it restarts Wayfinder ([Backup.restartApp]), and the start checks it
         if (back) runCatching { AynModeWatch.check(AynModeWatch.Source.BUTTON_BACK) }
@@ -259,6 +259,32 @@ object AppSettings {
     fun setPanelTakesControllerOn(on: Boolean) {
         panelTakesController = on
         if (::prefs.isInitialized) prefs.edit().putBoolean("panel_takes_controller", on).apply()
+    }
+
+    /** 1.5.1 (disc): GitHub D165, a single Home tap from a connected controller, or docked on a TV, opens the quick panel
+     *  (ButtonEngine TvHomeRules). On by default (D165 follow-up: plug and play; a second tap goes home). */
+    var tvHomePanel by mutableStateOf(true)
+        private set
+
+    fun setTvHomePanelOn(on: Boolean) {
+        tvHomePanel = on
+        if (::prefs.isInitialized) prefs.edit().putBoolean("tv_home_panel", on).apply()
+    }
+
+    /** 1.5.1 (disc): GitHub D163, "Rest the battery by itself" (ChargeAuto.kt; DirectAuto reads the prefs, its listener follows). */
+    var directAuto by mutableStateOf(DirectAutoRules.Mode.OFF)
+        private set
+    var directAutoAt by mutableStateOf(DirectAutoRules.DEFAULT_LEVEL)
+        private set
+
+    fun chooseDirectAuto(m: DirectAutoRules.Mode) {
+        directAuto = m
+        if (::prefs.isInitialized) prefs.edit().putString("direct_auto", m.key).apply()
+    }
+
+    fun chooseDirectAutoAt(n: Int) {
+        directAutoAt = DirectAutoRules.level(n)
+        if (::prefs.isInitialized) prefs.edit().putInt("direct_auto_at", directAutoAt).apply()
     }
 
     /** b18i (D1, 2026-10-10): Game controls opens on the screen the game isn't on when the game fills one, so the game keeps
@@ -318,7 +344,7 @@ object AppSettings {
         private set
     var fpsY by mutableStateOf(0)
         private set
-    /** One press of the frame rate's Across / Down steppers (%); 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
+    /** One press of the frame rate's Across / Down steppers (%); 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
     const val FPS_STEP = 10
     fun setFpsAt(x: Int, y: Int) {
         fpsX = x.coerceIn(0, 100); fpsY = y.coerceIn(0, 100)
@@ -443,7 +469,7 @@ object AppSettings {
         private set
     fun setPlainLookOn(on: Boolean) { plainLook = on; if (::prefs.isInitialized) prefs.edit().putBoolean("plain_look", on).apply() }
 
-    /** 1.5-beta3 (step L): Style's High contrast switch, shown while Plain is on (the strongest text and
+    /** 1.5-beta3 (step L, DECISIONS hc=plain): Style's High contrast switch, shown while Plain is on (the strongest text and
      *  outlines). Kept while Glass is chosen, applied only with Plain ([highContrastOn]). "high_contrast", absent = off. */
     var highContrast by mutableStateOf(false)
         private set
@@ -472,7 +498,7 @@ object AppSettings {
     var buttonOwn by mutableStateOf(listOf<Int?>(null, null, null, null))
         private set
     fun chooseButtonColours(mode: Int) {
-        buttonColourMode = mode.coerceIn(0, app.wayfinder.ui.ButtonColours.LAST)   // 1.5-beta3 (SPEC 6): 3 = Thor rainbow
+        buttonColourMode = mode.coerceIn(0, app.wayfinder.ui.ButtonColours.LAST)   // 1.5-beta3: 3 = Thor rainbow
         // Coloured = the key removed (absent = as before #134: no leftover "button_colours" 0 in the settings or backups)
         if (::prefs.isInitialized) prefs.edit().also { e -> if (buttonColourMode == 0) e.remove("button_colours") else e.putInt("button_colours", buttonColourMode) }.apply()
     }
@@ -502,7 +528,7 @@ object AppSettings {
     fun buttonColours(): app.wayfinder.ui.ButtonColours =
         app.wayfinder.ui.ButtonColours(buttonColourMode, buttonOwn.map { it?.let { c -> app.wayfinder.ui.TokenArgb.of(c) } },
             others = buttonOthers.map { it?.let { c -> app.wayfinder.ui.TokenArgb.of(c) } })
-            // 1.5-beta3 (panel rework SPEC 6.3): Thor rainbow goes by the printed letter. The swap for the controller in hand is
+            // 1.5-beta3 (panel rework): Thor rainbow goes by the printed letter. The swap for the controller in hand is
             // made where a badge is drawn (ButtonGlyph, MarkBadge, the overlays' drawables: forLook), never in the theme (final
             // review: the theme then followed the hand, and every window was built again at each switch of controller)
 
@@ -555,6 +581,10 @@ object AppSettings {
         aynDouble = runCatching { ThorAction.valueOf(prefs.getString("ayn_double", null)!!) }.getOrNull()   // 1.5-beta2 (Q8): absent = none
         aynGate = prefs.getBoolean(AynGateRules.KEY, false)                    // 1.5-beta3 step M (F5): absent = off
         panelTakesController = prefs.getBoolean("panel_takes_controller", true)
+        // 1.5.1 (disc): new keys, absent = off (an update changes nothing)
+        tvHomePanel = prefs.getBoolean("tv_home_panel", true)
+        directAuto = DirectAutoRules.mode(prefs.getString("direct_auto", null))
+        directAutoAt = DirectAutoRules.level(prefs.getInt("direct_auto_at", DirectAutoRules.DEFAULT_LEVEL))
         controlsOtherScreen = prefs.getBoolean("controls_other_screen", false)   // b18i (D1): new key, absent = off
         idleBlankEnabled = prefs.getBoolean("idle_blank_enabled", false)
         idleBlankSeconds = prefs.getInt("idle_blank_seconds", 30)

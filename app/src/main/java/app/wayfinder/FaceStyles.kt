@@ -248,6 +248,7 @@ fun RemapTarget.short(look: PadLook): String = when (this) {
         ThorAction.TOGGLE_TOP_SCREEN -> "Top screen"; ThorAction.BOTH_DARK -> "Both dark"; ThorAction.WAYFINDER_OFF -> "Wayfinder off"; ThorAction.NOTHING -> "Nothing"
         ThorAction.FOCUS_SWITCH_UP -> "Controller ↑"; ThorAction.FOCUS_SWITCH_DOWN -> "Controller ↓"; ThorAction.FOCUS_LOCK_TOGGLE -> "Lock controller"
         ThorAction.KEYBOARD -> "Kbd & mouse"; ThorAction.QUICK_MENU -> "Quick panel"; ThorAction.BRIGHTER -> "Brighter"
+        ThorAction.SHOW_KEYBOARD -> "Keyboard"                     // 1.5.1 (kb, GitHub #160)
         ThorAction.DIMMER -> "Dimmer"; ThorAction.FPS_COUNTER -> "FPS"
         // 1.3.1 (GitHub #44): short tags for the drawing
         ThorAction.TOP_BRIGHTER -> "Top brighter"; ThorAction.TOP_DIMMER -> "Top dimmer"
@@ -292,7 +293,7 @@ object FaceRules {
     /** What its reader is told ("P"): its own controls, else plain (""), else the game's — without "L=" when it has a face
      *  of its own. Review W1 / W2 / W3: its own controls without a face ("Give it its own controls", "Start from the
      *  Thor's", the M1 drop) on a pad that takes the game's face get the game's "L=" — like the Thor's means the Thor's face
-     *  for that game (spec §9.3), as the copied face gave before; the pad tab's usual face is then what it sends. */
+     *  for that game, as the copied face gave before; the pad tab's usual face is then what it sends. */
     fun profileFor(own: String?, plain: Boolean, game: String, choice: FaceChoice, kind: ControllerKind, asThor: Boolean): String =
         withGameBack(if (own != null) {
             val g = if (!plain && takesGameFace(choice, kind, asThor) && !LTOK.containsMatchIn(own)) layoutOf(game) else null

@@ -161,11 +161,16 @@ object PadMarkRules {
      *  Thor's or docked, its battery. */
     fun talk(family: PicFamily, no: ControllerRules.PlayerNo, battery: Int, charging: Boolean, away: Boolean,
              state: State = State.FREE): String =
+        // (a sentence start: the lookup finds "a DualSense" by its other first letter, L10n.Catalogue.recased)
         listOfNotNull(family.talk.replaceFirstChar { it.uppercase() },
-            no.now.takeIf { it > 0 }?.let { "player $it" + (if (away) " kept" else "") +
-                (no.after.takeIf { a -> a > 0 && a != it }?.let { a -> ", player $a next" } ?: "") },
+            // 1.5.1 (D#128): each piece a whole text (TalkBack's lookup takes the list piece by piece, ui.trSpoken)
+            no.now.takeIf { it > 0 }?.let { if (away) "player $it kept" else "player $it" },
+            no.now.takeIf { it > 0 }?.let { n -> no.after.takeIf { a -> a > 0 && a != n }?.let { a -> "player $a next" } },
             state.words,
-            battery.takeIf { it >= 0 }?.let { "battery ${BATTERY_WORDS[it.coerceIn(0, 4)]}" + if (charging) ", charging" else "" }).joinToString(", ")
+            battery.takeIf { it >= 0 }?.let { batteryTalk(BATTERY_WORDS[it.coerceIn(0, 4)], charging) }).joinToString(", ")
+
+    /** "battery low" / "battery low, charging": whole texts (1.5.1, D#128: one entry each, its word one of L10n.WORDS). */
+    fun batteryTalk(w: String, charging: Boolean): String = if (charging) "battery $w, charging" else "battery $w"
 
     /** Study B2's state marks beside the outline (away: the outline dashed). */
     enum class State(val words: String?) { FREE(null), SEATED("plays as the Thor's"), DOCKED("docked") }
@@ -214,7 +219,7 @@ object PadMarkRules {
         for (i in 0 until 4) s += PicShape.RectS(6f + 11f * i, 5f, 8f, 14f, 1.5f,
             PicPaint.Solid(if (i < n) fill else TokenArgb.withAlpha(t.text or 0xFF000000, 0.18)))
         if (charging) s += PicShape.PathS("M30 2 L18 13 L26 13 L22 22 L35 10 L27 10 Z", PicPaint.Solid(t.text or 0xFF000000), t.card or 0xFF000000, 1.5f)
-        return PadPicture(null, PicBox(0f, 0f, 56f, 24f), s, "battery ${BATTERY_WORDS[n]}" + if (charging) ", charging" else "")
+        return PadPicture(null, PicBox(0f, 0f, 56f, 24f), s, batteryTalk(BATTERY_WORDS[n], charging))
     }
 }
 

@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
  * `content://com.aure.clustertune.api`, `call` only), written from its public documentation; the rules are
  * [ClusterTuneRules].
  *
- * Safety (RELEASE_CHECKLIST "ClusterTune calls stay safe"):
+ * Safety:
  *  - no call before the tile was pressed once ([asked], local, never in a backup, tied to this ClusterTune install): the
  *    first call can wait 60 s for ClusterTune's question, which comes as a notification while a game shows (fix round b4h:
  *    or as ClusterTune's dialog, ClusterTune opened on the panel's screen first when it can't post one, [ClusterTuneRules.ask]);
@@ -98,7 +98,7 @@ internal object ClusterTune {
         placed = onPanel(ctx)
         listOpen = false; profiles = null
         checkedAt = android.os.SystemClock.elapsedRealtime()
-        if (Tuners.installed(ctx) == null) { gate = Gate.ABSENT; state = null; return }
+        if (Tuners.known(ctx) == null) { gate = Gate.ABSENT; state = null; return }
         work { refresh() }
     }
 
@@ -130,7 +130,7 @@ internal object ClusterTune {
     /** Worker: the gate from what is installed, then (only if pressed once and the tile is on the panel) the state. */
     private fun refresh() {
         val ctx = app ?: return
-        val installed = Tuners.installed(ctx) != null && runCatching {
+        val installed = Tuners.known(ctx) != null && runCatching {
             ctx.packageManager.getApplicationInfo(ClusterTuneRules.PKG, 0).enabled }.getOrDefault(false)
         val g = ClusterTuneRules.gate(installed, installed && apiThere(ctx), asked(ctx))
         if (g != Gate.READY) { onMain { if (!(g == Gate.NOT_ASKED && gate == Gate.WAITING)) gate = g; state = null }; return }
@@ -197,7 +197,7 @@ internal object ClusterTune {
         if (first) gate = Gate.WAITING else listOpen = true
         work {
             try {
-                if (!apiThere(ctx)) { onMain { listOpen = false; gate = if (Tuners.installed(ctx) == null) Gate.ABSENT else Gate.OLD }; return@work }
+                if (!apiThere(ctx)) { onMain { listOpen = false; gate = if (Tuners.known(ctx) == null) Gate.ABSENT else Gate.OLD }; return@work }
                 // fix round b4h: where the question will show, and the pill says that. A ClusterTune never
                 // opened can't post its notification and Android stops its dialog from the background: nothing showed and
                 // the tile sat on "Waiting". Then (or after a question nobody answered) ClusterTune opens first, then asks
@@ -228,7 +228,11 @@ internal object ClusterTune {
                     val known = readState(ctx, byPress = true)
                     // the list opens after the first answer only if the same panel is still open with no other popup
                     if (first && known) onMain {
-                        if (ClusterTuneRules.samePanel(mine, panel, QuickPanelWindow.isOpen) && !otherPopup()) listOpen = true
+                        if (ClusterTuneRules.samePanel(mine, panel, QuickPanelWindow.isOpen) && !otherPopup()) {
+                            listOpen = true
+                            // 1.5.1 (device pass 2026-12-13): an Allow tapped on the other screen took the controller there
+                            ForegroundAppService.panelFocusBack()
+                        }
                         watch(ctx)
                     }
                 } else if (ClusterTuneRules.noAnswer(r, first)) {

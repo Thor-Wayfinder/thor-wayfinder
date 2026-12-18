@@ -9,7 +9,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Full backup / restore of Wayfinder's settings (2026-09-25: the
+ * Full backup / restore of Wayfinder's settings (2026-09-25,
  * "Profile export / import").
  *
  * **Trust.** A backup is signed (HMAC-SHA256) with a key that exists only on this Thor, in the
@@ -26,12 +26,18 @@ import javax.crypto.spec.SecretKeySpec
  * only their own Game controls, through the same filter (their own parts kept, one made Home removed).
  */
 object Backup {
+    // 1.5.1 (D#128): what a file that can't be read says, each on a line of its own (the template reads texts by line, and
+    // a line that reads JSON is skipped)
+    private const val NOT_A_BACKUP = "That isn't a Wayfinder backup."
+    private const val NEWER = "This backup was made by a newer Wayfinder: update Wayfinder first."
+    private const val DAMAGED = "That backup is damaged."
     private const val FORMAT = "wayfinder-backup"
     private const val VERSION = 1
     const val MAX_BYTES = 2 * 1024 * 1024
 
     /** What a backup holds (the Thor's files; the controllers' group is [BackupRules.PAD_FILES]). Not: runtime state
-     *  (thor_sleep_state, thor_perf, 1.5: thor_screen_log, the Screen log), WebView's files. */
+     *  (thor_sleep_state, thor_perf, 1.5: thor_screen_log, the Screen log; 1.5.1 (ram-g): thor_memguard, the Gentler memory
+     *  killer, so a restore never turns a system change on; 1.5.1 (ram-b): thor_start, the light start's state), WebView's files. */
     val FILES = listOf(
         "thor_settings", "thor_apps", "thor_games", "thor_panel", "thor_deck", "thor_lights",
         "thor_layouts", "thor_keyboard", "thor_audio", "thor_volume", "thor_companion", "thor_sleep", "gyro",
@@ -98,12 +104,12 @@ object Backup {
     }
 
     fun parse(ctx: Context, text: String): Pair<Incoming?, String?> {
-        val o = runCatching { JSONObject(text) }.getOrNull() ?: return null to "That isn't a Wayfinder backup."
-        if (o.optString("format") != FORMAT) return null to "That isn't a Wayfinder backup."
-        if (o.optInt("version", 0) > VERSION) return null to "This backup was made by a newer Wayfinder: update Wayfinder first."
+        val o = runCatching { JSONObject(text) }.getOrNull() ?: return null to NOT_A_BACKUP
+        if (o.optString("format") != FORMAT) return null to NOT_A_BACKUP
+        if (o.optInt("version", 0) > VERSION) return null to NEWER
         val data = o.optString("data")
-        val d = runCatching { JSONObject(data) }.getOrNull() ?: return null to "That backup is damaged."
-        val prefs = d.optJSONObject("prefs") ?: return null to "That backup is damaged."
+        val d = runCatching { JSONObject(data) }.getOrNull() ?: return null to DAMAGED
+        val prefs = d.optJSONObject("prefs") ?: return null to DAMAGED
         val made = d.optString("made").filter { it.isDigit() || it in "-: " }.take(20)
         // constant-time comparison of the signature
         val trusted = MessageDigest.isEqual(sign(ctx, data).toByteArray(), o.optString("sig").toByteArray())
@@ -219,6 +225,9 @@ object Backup {
      *  re-binds the accessibility service at once; it reopens the Hub (flag below). */
     fun restartApp(ctx: Context) {
         ctx.getSharedPreferences("thor_restore", Context.MODE_PRIVATE).edit().putBoolean("reopen", true).commit()
+        // 1.5.1 (ram-b): a deliberate restart: the root input helper exits clean (BYE) and the new Wayfinder gets a fresh one,
+        // instead of the helper waiting for it (HelperGraceRules)
+        if (InputMonitor.send("BYE")) Thread.sleep(150)
         android.os.Process.killProcess(android.os.Process.myPid())
     }
 

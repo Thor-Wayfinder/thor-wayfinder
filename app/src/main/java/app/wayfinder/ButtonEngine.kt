@@ -57,6 +57,9 @@ class ButtonEngine(private val host: Host) {
         /** b19 (H7, ps-F9): controller [src]'s Home tap goes to the game this press — its Home is "Game + combos" and no
          *  Wayfinder window or the tour has the controller ([ExtRules.homeTapToGame]). Asked once, at Home's press. */
         fun homeTapToGame(src: Int): Boolean = false
+        /** 1.5.1 (disc): GitHub D165, controller [src]'s single unbound Home tap opens the quick panel (docked on a TV, the
+         *  option on, the panel closed: [TvHomeRules]). Asked at the tap's resolve, after its binding, before Android's Home. */
+        fun homeOpensPanel(src: Int): Boolean = false
         /** b19 (H7): the game's PS / Guide tap on controller [src]'s own pad (its MODE pressed and let go), in place of
          *  Android's Home ([nativePress]). */
         fun gameHomeTap(src: Int) {}
@@ -95,7 +98,7 @@ class ButtonEngine(private val host: Host) {
             // The AYN button is ALSO a Home key (gpio-keys: 194 → HOME) and must stay AYN's
             // (its menu). Home/Back are only ours when they come from the controller itself.
             if ((raw == ThorButton.HOME || raw == ThorButton.BACK) && !isController(dev)) return null
-            // dev build 15 (WP2, plan F): the positions THIS device sends ([ButtonNames.xboxOut]) — a connected controller's
+            // dev build 15 (WP2): the positions THIS device sends ([ButtonNames.xboxOut]) — a connected controller's
             // pad its own face (its page, its own controls, the game's only when like the Thor's); the Thor's copy / AYN's
             // pad the game's layout, else AYN's 2020:0112 Xbox mode. Read through the Thor's, an Xbox-faced pad's A was
             // taken for its mirror image (Find by pressing, Listen, macros). Every controller key says who is in hand
@@ -119,7 +122,7 @@ class ButtonEngine(private val host: Host) {
         private const val HOLD_MS = 1000L
         internal const val MULTI_TAP_MS = 300L
         internal const val HINT_MS = 450L
-        /** 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed): the combo list's "Later" (Hints & pop-ups). */
+        /** 1.5-beta3 step H0: a named constant, so the help text reads it (never typed): the combo list's "Later" (Hints & pop-ups). */
         internal const val LATER_MS = 850L
         /** 1.4 (GitHub #52): the list shows after a longer hold, or not at all (then [Host.showChordHint] skips it). */
         private fun hintDelay(): Long = if (AppSettings.chordHint == 1) LATER_MS else HINT_MS
@@ -257,7 +260,7 @@ class ButtonEngine(private val host: Host) {
     private val hintRunnable = Runnable {
         val m = hintFor ?: return@Runnable
         val p = pad(hintSrc)
-        if (m in p.held && m !in p.chordUsed) {
+        if (m in handHeld(p) && m !in p.chordUsed) {      // 1.5.1: a turbo modifier the hand holds, in its off half too
             // only a list that showed makes the release a peek (off: a slow Home press is still Home)
             if (host.showChordHint(m, ControlsStore.effective(host.currentApp()).filter { it.trigger.modifier == m }, hintSrc)) {
                 hintShownAt = android.os.SystemClock.uptimeMillis()
@@ -465,10 +468,13 @@ class ButtonEngine(private val host: Host) {
             clicksUp(p, b)                                     // 1.5-beta4: a stick click let go stops the Mouse mode hold
             if (b == ThorButton.HOME && src == offHintSrc) { main.removeCallbacks(offHintRunnable); if (offHintShown) { offHintShown = false; hideList(src) } }
             if (shieldFor == b && shieldSrc == src) { shieldFor = null; host.shieldAnalog(false) }
-            val mine = hintFor == b && hintSrc == src
+            // 1.5.1: the off half of a turbo button the hand still holds ([onTurbo]) is no release of its combo list: the list
+            // stays up (or still comes) till the hand lets go ([endList])
+            val handStill = !b.isSystem && b in p.lifts.turbo
+            val mine = !handStill && hintFor == b && hintSrc == src
             val peek = mine && peeked()
             if (mine) { main.removeCallbacks(hintRunnable); hideList(src); hintFor = null; hintShownAt = 0L }
-            else releaseList(src, b)
+            else if (!handStill) releaseList(src, b)
             if (peek && b.isSystem) { Log.d(TAG, "${b.label} released after reading the combos — nothing"); p.chordUsed.add(b) }
             if (b == ThorButton.HOME && p.synthHome) { p.synthHome = false; p.chordUsed.add(b) }
             // b19 (H7: a lone press held 0.5 s does nothing): a Home whose tap goes to the game, held that long alone,
@@ -611,12 +617,15 @@ class ButtonEngine(private val host: Host) {
         else if (b !in p.held) p.chordWithheld.remove(b)
     }
 
-    /** 1.5-beta3 D-10 review: what [p]'s hand holds for a combo's modifier on the "J" path: its held buttons, then the turbo
-     *  buttons it holds ([GateLifts.turbo]: their off halves leave [Pad.held], the layer's hold reads the hand). */
+    /** 1.5-beta3 D-10 review: what [p]'s hand holds for a combo's modifier: its held buttons, then the turbo buttons it holds
+     *  ([GateLifts.turbo]: their off halves leave [Pad.held], the layer's hold reads the hand). The "J" path's since D-10;
+     *  1.5.1: every combo path's (keys, D-pad, flicks: [modifierOf]) and the combo list's ([hintRunnable]). */
     private fun handHeld(p: Pad): Collection<ThorButton> = if (p.lifts.turbo.isEmpty()) p.held else p.held + p.lifts.turbo
 
-    /** The modifier a press of [b] completes on [p]'s controller ([ChordRules.modifierOf]). */
-    private fun modifierOf(p: Pad, b: ThorButton, bindings: List<Binding>) = ChordRules.modifierOf(p.standIns.values, p.held, b, bindings)
+    /** The modifier a press of [b] completes on [p]'s controller ([ChordRules.modifierOf]). 1.5.1: a turbo button the hand holds
+     *  counts as held in its off half too ([handHeld]): Rapid R2 + X made the combo only in R2's on half, about half the
+     *  presses. The native combos' hold already read the finger (fx/wfmap.h wf_chord_follow). */
+    private fun modifierOf(p: Pad, b: ThorButton, bindings: List<Binding>) = ChordRules.modifierOf(p.standIns.values, handHeld(p), b, bindings)
 
     /**
      * dev build 17 (theme G, D4): Select / Start pressed under its Home on a controller with no Back / AYN button of its own
@@ -688,6 +697,14 @@ class ButtonEngine(private val host: Host) {
         if (p.lifts.turboSaid(b, held, at, by, p.downAt[b])) p.downAt[b] = at
         // b19: its hand let go. The release of its combo press, if it is one ([GateLifts.turboLetGo])
         if (was && b !in p.lifts.turbo && p.lifts.turboLetGo(b)) chordUp(p, b)
+        if (was && b !in p.lifts.turbo) endList(p, b)                      // 1.5.1: a turbo modifier's combo list, let go
+    }
+    /** 1.5.1: the hand let go of turbo button [b] of [p], whose off halves kept its combo list ([onKey]'s handStill): when the
+     *  pad's copy shows it up already, its list ends here (its last UP came while the hand still held it). */
+    private fun endList(p: Pad, b: ThorButton) {
+        if (b in p.held) return                                            // its last UP ends it, as any button's
+        if (hintFor == b && hintSrc == p.src) { main.removeCallbacks(hintRunnable); hideList(p.src); hintFor = null; hintShownAt = 0L }
+        else releaseList(p.src, b)
     }
     /** b18o: every turbo button [by] said held on controller [src] is let go (the input layer's engine ended: "TU 0"). b19:
      *  each one let go is its combo press's release too, as at the hand's let-go ([onTurbo]). */
@@ -696,6 +713,7 @@ class ButtonEngine(private val host: Host) {
         val was = p.lifts.turbo.toList()
         p.lifts.turboGone(by)
         for (b in was) if (b !in p.lifts.turbo && p.lifts.turboLetGo(b)) chordUp(p, b)
+        for (b in was) if (b !in p.lifts.turbo) endList(p, b)              // 1.5.1: their combo lists too
     }
 
     /** A stick flick (see [ThorButton.isFlick]) on controller [src]: a press and release in one. */
@@ -1069,9 +1087,26 @@ class ButtonEngine(private val host: Host) {
         if (binding != null) { Log.d(TAG, "${b.label} ${press.label} → ${binding.action}"); fire(src, binding.action, fromHold = false, arg = binding.arg) }
         // not bound → keep Home/Back working; each press whole, one after the other (a copied pad's Back needs
         // its release before the next press — review 2026-10-01)
+        // 1.5.1 (disc): GitHub D165, a single unbound Home tap from a connected controller, or docked, opens the quick panel
+        // (with it open, Home goes home)
+        else if (b == ThorButton.HOME && n == 1 && !toGame && host.homeOpensPanel(src)) {
+            Log.d(TAG, "Home tap (src $src) → the quick panel"); fire(src, ThorAction.QUICK_MENU, fromHold = false, arg = null)
+        }
         else if (toGame) repeat(n.coerceAtMost(3)) { i -> if (i == 0) host.gameHomeTap(src) else main.postDelayed({ host.gameHomeTap(src) }, 120L * i) }
         else repeat(n.coerceAtMost(3)) { i -> if (i == 0) host.nativePress(b, src) else main.postDelayed({ host.nativePress(b, src) }, 120L * i) }
     }
+}
+
+/** 1.5.1 (disc): GitHub D165, "Home opens the panel": a single unbound Home tap opens the quick panel. Pure
+ *  (TvHomeRulesTest). Not for a bound tap, a double or triple tap, a "Game + combos" Home, the tour, or with the panel open
+ *  (then Home is Android's Home, which closes the panel and goes home).
+ *  1.5.1 (D165 follow-up): docked, or [fromController] (a connected controller's Guide / PS: holding an Xbox Guide turns the
+ *  pad off, so a tap must do it) when the panel [takes] the controller (else it would be touch-only and the next Home tap
+ *  would leave the game). The Thor's own Home in hand, undocked, never opens it: it goes home as always. */
+internal object TvHomeRules {
+    fun opensPanel(taps: Int, bound: Boolean, toGame: Boolean, docked: Boolean, fromController: Boolean, takes: Boolean,
+                   on: Boolean, panelOpen: Boolean, allowed: Boolean, tour: Boolean): Boolean =
+        taps == 1 && !bound && !toGame && on && !panelOpen && allowed && !tour && (docked || (fromController && takes))
 }
 
 /** dev build 17 (theme G): the engine's pure rules — no Android, JVM-tested (SparesTest; build 18: ChordRulesTest). */

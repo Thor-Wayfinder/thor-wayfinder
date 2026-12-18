@@ -117,6 +117,9 @@ class CompanionPresentation(
     companion object {
         /** dfix4 (F-Q1): this sheet's place in the Hub window's saved state, apart from the Hub's own ([onCreate]). */
         const val SAVED_STATE_KEY = "wf_companion"
+        /** 1.5.1 (review): this sheet's window title (also its accessibility title): the service's look for an app's own
+         *  screen on the bottom (presentationWindows) leaves it out by it, with no call into an app. */
+        const val WINDOW_TITLE = "Wayfinder"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -163,6 +166,7 @@ class CompanionPresentation(
             @Suppress("DEPRECATION")
             w.statusBarColor = android.graphics.Color.TRANSPARENT
             w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            w.setTitle(WINDOW_TITLE)   // 1.5.1 (review): see WINDOW_TITLE (a Presentation's theme has no title bar)
         }
     }
 }

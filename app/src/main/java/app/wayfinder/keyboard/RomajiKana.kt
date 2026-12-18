@@ -87,7 +87,8 @@ class RomajiKana(private val dict: () -> JaDict? = { null }) : Composer {
             for (k in whole) out += Cand(k, reading.length)
             for (len in bounds.asReversed()) {
                 if (len >= reading.length) continue
-                val ws = d.words(reading.substring(0, len))
+                // 1.5.1: the leading part's own order (no end-of-text charge: yonda gives 読ん before 四)
+                val ws = d.leadingWords(reading.substring(0, len))
                 if (ws.isNotEmpty()) { for (w in ws) out += Cand(w, len); break }
             }
             if (whole.isEmpty()) for (len in bounds.asReversed()) {

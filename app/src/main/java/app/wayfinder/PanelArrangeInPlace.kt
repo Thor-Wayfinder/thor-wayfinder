@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -30,8 +29,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AppSettingsAlt
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.BatteryStd
-import androidx.compose.material.icons.rounded.BrightnessMedium
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Insights
@@ -45,7 +46,6 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Web
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -63,6 +63,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -92,6 +94,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.wayfinder.ui.ButtonKind
 import app.wayfinder.ui.ButtonSize
+import app.wayfinder.ui.modalDim
 import app.wayfinder.ui.FocusableGlass
 import app.wayfinder.ui.GlassButton
 import app.wayfinder.ui.GlassSwitchRow
@@ -107,7 +110,7 @@ import app.wayfinder.ui.requestAfterLayout
 import kotlinx.coroutines.delay
 
 /*
- * 1.5-beta3 (panel rework, spec 3): Arrange is the panel itself, same page, same size, live values. Added over the grid
+ * 1.5-beta3 (panel rework): Arrange is the panel itself, same page, same size, live values. Added over the grid
  * and nothing else (slightly minimal: one accent, no outlines on placed widgets): a small round minus at each widget's
  * corner, a faint outline with a plus on each free cell, the lifted widget a little bigger with the accent outline. Every
  * change saves at once; only a lift is a working copy (B puts it back). This file: those layers, the Add list, a widget's
@@ -153,13 +156,21 @@ internal data class ArrangeDrag(
     val finger: Offset, val preview: PanelPage?, val edge: Int = 0, val leftEdges: Boolean = false,
 )
 
+/** 1.5.1 (device pass): Up on an Arrange stop of the first [row] with nothing lifted: taken ([toName] on the press), so
+ *  the page in view's name gets the focus, never the + above a Full row. False = not taken (the D-pad's search). */
+internal fun upFirstRow(e: androidx.compose.ui.input.key.KeyEvent, k: ArrangeKeys.Key, row: Int, ui: PanelUi, toName: (() -> Unit)?): Boolean {
+    if (k != ArrangeKeys.Key.UP || toName == null || ui.lift != null || !PanelGridRules.arrangeUpToName(row)) return false
+    if (e.type == KeyEventType.KeyDown) toName()
+    return true
+}
+
 /** The lifted widget's scale. */
 internal const val LIFT_SCALE = 1.03f
 
 /** A cell's title in words: the widget's (the catalog's), or the shortcut's name. */
 internal fun cellTitle(ctx: android.content.Context, cell: PanelCell): String =
     if (cell.isShortcut) PanelShortcuts.info(ctx, cell.name)?.name ?: cell.name
-    else WidgetCatalog.ALL[cell.name]?.title ?: cell.name
+    else WidgetCatalog.ALL[cell.kind]?.title ?: PanelWords.NOT_IN_VERSION
 
 /** Arrange's key in Compose's terms ([ArrangeKeys.Key]); null = not one of Arrange's. */
 internal fun arrangeKey(k: Key): ArrangeKeys.Key? = when (k) {
@@ -180,7 +191,7 @@ internal fun arrangeKey(k: Key): ArrangeKeys.Key? = when (k) {
 @Composable
 internal fun ArrangeCellLayer(cell: PanelCell, page: Int, ui: PanelUi, arrange: ArrangeActions, req: FocusRequester,
                               targets: HashMap<String, LayoutCoordinates>, pinned: Boolean, geo: GridGeo?, widthPx: Float,
-                              content: @Composable () -> Unit) {
+                              upToName: (() -> Unit)? = null, content: @Composable () -> Unit) {
     val g = LocalGlass.current
     val ctx = LocalContext.current
     val density = LocalDensity.current
@@ -192,14 +203,14 @@ internal fun ArrangeCellLayer(cell: PanelCell, page: Int, ui: PanelUi, arrange: 
     val dragging by remember(cell.id) { derivedStateOf { ui.drag?.id == cell.id } }
     val up = lifted || dragging
     val shape = RoundedCornerShape(Radii.Card)
-    val title = remember(cell.name) { cellTitle(ctx, cell) }
+    val title = remember(cell.id) { cellTitle(ctx, cell) }
     val now by rememberUpdatedState(cell)
     val act by rememberUpdatedState(arrange)
     val hasOptions = ArrangeKeys.hasOptions(cell.id)
     val edgePx = with(density) { PanelDims.EDGE_DP.dp.toPx() }
     // b3w (device pass V, C3): carried by L1 / R1 the lifted widget is a new node on the new page, and the focus went with
     // the old page's node (the D-pad then moved the focus, A dropped nothing). It asks for it back through a requester of
-    // its own (the shared one still said "focused" for the old node), again while it has it not, for a page's slide or two
+    // its own (the shared one still said "focused" for the old node), again while it has it not, for a page's change or two
     val own = remember { FocusRequester() }
     var holds by remember { mutableStateOf(false) }
     val sheets = app.wayfinder.ui.LocalSheetHost.current
@@ -214,6 +225,8 @@ internal fun ArrangeCellLayer(cell: PanelCell, page: Int, ui: PanelUi, arrange: 
     fun onKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
         val k = arrangeKey(e.key) ?: return false
         val isLifted = ui.lift?.id == cell.id
+        // 1.5.1 (device pass): Up from the first row = the page in view's name, nothing lifted ([PanelGridRules.arrangeUpToName])
+        if (upFirstRow(e, k, cell.row, ui, upToName)) return true
         if (k == ArrangeKeys.Key.A) return gate.onKey(e) {
             when {
                 pinned -> act.options(cell.id)            // a pinned Details: A opens its options (On every page off moves it)
@@ -229,7 +242,7 @@ internal fun ArrangeCellLayer(cell: PanelCell, page: Int, ui: PanelUi, arrange: 
         }
     }
 
-    // the edge carry by touch (SPEC 3.3): held at a page edge for EDGE_HOLD_MS, the widget goes to that side's page
+    // the edge carry by touch: held at a page edge for EDGE_HOLD_MS, the widget goes to that side's page
     val edgeSide by remember(cell.id) { derivedStateOf { ui.drag?.takeIf { it.id == cell.id && it.leftEdges }?.edge ?: 0 } }
     LaunchedEffect(edgeSide) {
         if (edgeSide == 0) return@LaunchedEffect
@@ -341,16 +354,19 @@ private fun MinusBadge(modifier: Modifier, onRemove: () -> Unit) {
 private const val BADGE_DP = 22
 /** The minus's touch area from the widget's corner (the drawn circle is [BADGE_DP]). */
 private const val BADGE_HIT_DP = 40
-/** A free cell's faint outline. */
-private const val FREE_ALPHA = 0.45f
+/** A free cell's faint outline (and the New page sheet's map of a page). */
+internal const val FREE_ALPHA = 0.45f
 
 /** A free cell in Arrange: a faint outline with a plus in its middle; A or a tap = the Add list for this spot. */
 @Composable
-internal fun FreeCellLayer(spot: Spot, ui: PanelUi, arrange: ArrangeActions, req: FocusRequester, targets: HashMap<String, LayoutCoordinates>) {
+internal fun FreeCellLayer(spot: Spot, ui: PanelUi, arrange: ArrangeActions, req: FocusRequester, targets: HashMap<String, LayoutCoordinates>,
+                           upToName: (() -> Unit)? = null) {
     val g = LocalGlass.current
     val act by rememberUpdatedState(arrange)
+    val up by rememberUpdatedState(upToName)
     Box(Modifier.fillMaxSize()
         .onGloballyPositioned { targets[spot.key] = it }
+        .onKeyEvent { e -> arrangeKey(e.key)?.let { k -> upFirstRow(e, k, spot.row, ui, up) } ?: false }
         .onFocusChanged { if (it.isFocused) ui.focused = spot.key }
         .pickable(req, PanelWords.ADD_HERE) { if (ui.lift == null) act.add(spot) }
         .drawBehind {
@@ -373,11 +389,15 @@ private fun Modifier.pickable(req: FocusRequester?, spoken: String, touch: Boole
         .onFocusChanged { if (!it.isFocused) gate.armed = false }
         .onKeyEvent { gate.onKey(it) { pick() } }
         .semantics { contentDescription = app.wayfinder.ui.tr(spoken); onClick { pick(); true } }
-        .focusTarget()
+        // 1.5.1 (GitHub #153): focusable, not a bare focus target: it keeps its lazy row while focused. The bottom screen's
+        // Add page dropped the row the D-pad moved to (built only for the focus search), the focus went with it, the list
+        // never scrolled and the next press landed on the panel behind the page
+        .focusable()
         .then(if (touch) Modifier.pointerInput(Unit) { detectTapGestures { pick() } } else Modifier)
 }
 
-/** Arrange's sheets: the Add list, a widget's options, the Top row options. [sideArea] = the top screen's side area. */
+/** Arrange's sheets: the Add list, a widget's options, the Top row options, New page and Page options (1.5.1, custom
+ *  pages). [sideArea] = the top screen's side area. */
 @Composable
 internal fun ArrangeSheets(ui: PanelUi, layout: PanelLayout, page: Int, blocked: Set<Int>, sideArea: Boolean, close: () -> Unit,
                            stats: PanelStats, onAdded: () -> Unit, draw: @Composable (PanelCell) -> Unit) {
@@ -391,6 +411,10 @@ internal fun ArrangeSheets(ui: PanelUi, layout: PanelLayout, page: Int, blocked:
             // b3x: under Details' "What it shows…" sheet the options wait (not drawn: that sheet's B is the only one)
             options != null -> if (!ui.choose) OptionsSheet(ui, layout, page, options, sideArea, onAdded)
             ui.topRow -> TopRowSheet(ui, sideArea)
+            // 1.5.1 (custom pages): the page row's two sheets (PanelPageSheets.kt)
+            ui.newPage -> NewPageSheet(ui, layout, sideArea)
+            ui.pageMenu != null -> PageOptionsSheet(ui, layout, ui.pageMenu!!, sideArea,
+                typing = PageSheetRules.typing(QuickPanelWindow.takes, QuickPanelWindow.typePlace))
         }
     }
     @Suppress("UNUSED_EXPRESSION") stats
@@ -402,19 +426,34 @@ internal fun ArrangeSheets(ui: PanelUi, layout: PanelLayout, page: Int, blocked:
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun ArrangeSheetFrame(side: Boolean, atTop: Boolean, full: Boolean, onDismiss: () -> Unit, first: FocusRequester?,
-                              content: @Composable ColumnScope.() -> Unit) {
+internal fun ArrangeSheetFrame(side: Boolean, atTop: Boolean, full: Boolean, onDismiss: () -> Unit, first: FocusRequester?,
+                              dim: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val g = LocalGlass.current
+    // 1.5.1 (panel polish round 3, item 2): [dim] (the page sheets only) = the panel's modal dim under the page row, so the
+    // sheet stands off the widgets behind it and the row stays bright (a rename shows on it live). Not beside the panel (the
+    // top screen's side area) and not for Options or the top row (they preview what they change). Revert: drop the two
+    // `dim = true` call sites (PanelPageSheets.kt)
+    val dimTop = if (dim && !side) PanelSheetDim.topDp else null
     val shape = RoundedCornerShape(Radii.Modal)
     val dismiss by rememberUpdatedState(onDismiss)
     LaunchedEffect(Unit) { first?.requestAfterLayout() }
+    // 1.5.1 (GitHub #153): open in the window's [ModalFocus], by its group (its first may be a lazy row gone by then): the
+    // focus falling out of the window while it shows comes back into the sheet, not to the panel behind it
+    val enter = remember { FocusRequester() }
+    app.wayfinder.ui.OpenModal(enter)
     app.wayfinder.ui.BackLayer(onBack = { dismiss() }) {
-        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { dismiss() } },
+        Box(Modifier.fillMaxSize()
+            .then(if (dimTop == null) Modifier else Modifier.drawBehind {
+                val top = dimTop.dp.toPx()
+                if (size.height > top) drawRect(g.modalDim, topLeft = Offset(0f, top), size = androidx.compose.ui.geometry.Size(size.width, size.height - top))
+            })
+            .pointerInput(Unit) { detectTapGestures { dismiss() } },
             contentAlignment = when { side -> Alignment.Center; full -> Alignment.TopCenter; atTop -> Alignment.TopCenter; else -> Alignment.BottomCenter }) {
             Column(Modifier
                 .then(if (full || side) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
                 .padding(if (side) 12.dp else 8.dp)
                 .pointerInput(Unit) { detectTapGestures { } }                      // a tap on the sheet isn't "beside it"
+                .focusRequester(enter)                                              // 1.5.1 (GitHub #153): [OpenModal]
                 .focusProperties { exit = { FocusRequester.Cancel } }.focusGroup()  // the panel behind is out of reach
                 .modalSurface(g, shape)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -423,16 +462,23 @@ private fun ArrangeSheetFrame(side: Boolean, atTop: Boolean, full: Boolean, onDi
     }
 }
 
-/** A widget's icon for the Add list's rows (shortcuts have their catalog's). */
-private fun widgetIcon(name: String): ImageVector = when (name) {
+/** 1.5.1 (panel polish round 3, item 2): where a page sheet's dim starts (dp from the panel's top): under the padding, the
+ *  page row and half the gap under it. Pure. */
+internal object PanelSheetDim {
+    val topDp: Float get() = (PanelGeometry.PAD_V + PanelDims.PAGE_ROW_DP + PanelDims.GAP_DP / 2).toFloat()
+}
+
+/** A widget's icon for the Add list's rows and (phase B) its title row (shortcuts have their catalog's). 1.5.1: one icon per widget
+ *  (Frame rate had Details' and This app's settings had Controllers'; AddIconsTest). */
+internal fun widgetIcon(name: String): ImageVector = when (name) {
     "details" -> Icons.Rounded.Insights
     "perf" -> Icons.Rounded.Speed
     "battery" -> Icons.Rounded.BatteryStd
     "temps" -> Icons.Rounded.Thermostat
-    "fps" -> Icons.Rounded.Insights
-    "now" -> Icons.Rounded.SportsEsports
+    "fps" -> Icons.AutoMirrored.Rounded.ShowChart
+    "now" -> Icons.Rounded.AppSettingsAlt
     "screens" -> Icons.Rounded.ViewAgenda
-    "brightness" -> Icons.Rounded.BrightnessMedium
+    "brightness" -> Icons.Rounded.LightMode       // 1.5.1 (panel polish B2): a sun (still unique in the Add list)
     "volume" -> Icons.Rounded.VolumeUp
     "levels" -> Icons.Rounded.Tune
     "media" -> Icons.Rounded.MusicNote
@@ -450,7 +496,7 @@ private val OPEN_KINDS = listOf("app" to PanelWords.AN_APP, "pair" to PanelWords
 /** One section of the Add list: its title and its choices (placed where they would go). */
 private class AddSection(val title: String, val cells: List<PanelCell>)
 
-/** The Add list's sections (SPEC 3.4): Widgets, then the shortcuts by group in the catalog's order. */
+/** The Add list's sections: Widgets, then the shortcuts by group in the catalog's order. */
 internal fun addSections(choices: List<PanelCell>): List<Pair<String, List<PanelCell>>> {
     val widgets = choices.filterNot { it.isShortcut }
     val groups = PanelShortcuts.Group.values().filter { it != PanelShortcuts.Group.OPEN }.map { gr ->
@@ -460,7 +506,7 @@ internal fun addSections(choices: List<PanelCell>): List<Pair<String, List<Panel
 }
 
 /**
- * Add (SPEC 3.4): only what fits on this free spot, each widget once at the size it would take. On the top screen a list
+ * Add: only what fits on this free spot, each widget once at the size it would take. On the top screen a list
  * beside the panel, the focused choice drawn live at its real size in the hole; on the bottom screen a full page, each
  * choice drawn live at its real size. A or a tap places it (saved), the list closes, the focus is on the new one.
  */
@@ -509,6 +555,8 @@ private fun AddList(ui: PanelUi, layout: PanelLayout, page: Int, spot: Spot, blo
         // final review: a lazy list, so only the rows on screen are built (the bottom screen's every choice is live)
         val items = remember(sections, sideArea) { AddItems.of(sections.map { s -> s.title to s.cells.map { it.size.w } }, sideArea) }
         val firstAt = items.indexOfFirst { it.focusable }
+        // 1.5.1 (phase B): the live previews share one text measurer (one per sheet, never per row or per cell)
+        app.wayfinder.ui.PanelMeasurerProvider {
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (choices.isEmpty()) item(key = "nothing") {
                 Text(PanelWords.NOTHING_FITS, color = g.textSecondary, style = MaterialTheme.typography.bodyMedium)
@@ -532,6 +580,7 @@ private fun AddList(ui: PanelUi, layout: PanelLayout, page: Int, spot: Spot, blo
                     }
                 }
             }
+        }
         }
     }
 }
@@ -565,7 +614,7 @@ internal object AddItems {
 private fun AddRow(ctx: android.content.Context, cell: PanelCell, req: FocusRequester?, onFocus: () -> Unit, onPick: () -> Unit) {
     val g = LocalGlass.current
     val info = if (cell.isShortcut) PanelShortcuts.info(ctx, cell.name) else null
-    val spec = WidgetCatalog.ALL[cell.name]
+    val spec = if (cell.isShortcut) null else WidgetCatalog.ALL[cell.kind]
     val why = if (cell.isShortcut) PanelShortcuts.blocked(cell.name) else null
     val title = info?.name ?: spec?.title ?: cell.name
     val line = why ?: info?.what ?: spec?.line ?: ""
@@ -575,7 +624,7 @@ private fun AddRow(ctx: android.content.Context, cell: PanelCell, req: FocusRequ
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).alpha(if (why != null) NOTICE_DIM else 1f),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (info != null) TileIcon(info.icon, info.pkg, g.textSecondary, 22.dp)
-            else Icon(widgetIcon(cell.name), null, tint = g.textSecondary, modifier = Modifier.size(22.dp))
+            else Icon(widgetIcon(cell.kind), null, tint = g.textSecondary, modifier = Modifier.size(22.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, color = g.textPrimary, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (line.isNotEmpty()) Text(line, color = g.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 2,
@@ -602,7 +651,7 @@ private fun AddRealRow(cells: List<PanelCell>, first: FocusRequester?, draw: @Co
             cells.forEachIndexed { i, c ->
                 val w: Dp = cellW * c.size.w + gap * (c.size.w - 1)
                 val h: Dp = cellH * c.size.h + gap * (c.size.h - 1)
-                val title = remember(c.name) { cellTitle(ctx, c) }
+                val title = remember(c.id) { cellTitle(ctx, c) }
                 val pick by rememberUpdatedState { onPick(c) }
                 Column(Modifier.width(w), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     // the focus stop holds the choice (its own controls stay out of reach); the touch is the layer's on top
@@ -638,7 +687,7 @@ internal object AddFlow {
 }
 
 /**
- * A widget's options (SPEC 3.5): its title and line, Size (the sizes that don't fit this page dimmed), Details' look, readouts
+ * A widget's options: its title and line, Size (the sizes that don't fit this page dimmed), Details' look, readouts
  * and On every page, Remove. On the top screen beside the panel; on the bottom screen at the half away from the widget.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -651,14 +700,15 @@ private fun OptionsSheet(ui: PanelUi, layout: PanelLayout, page: Int, id: String
     if (found == null) { LaunchedEffect(Unit) { ui.options = null }; return }
     val (where, cell) = found
     val pinned = where < 0
-    val spec = WidgetCatalog.ALL[cell.name]
+    val spec = if (cell.isShortcut) null else WidgetCatalog.ALL[cell.kind]
     val info = if (cell.isShortcut) PanelShortcuts.info(ctx, cell.name) else null
     fun dismiss() { ui.options = null; ui.backToOptions = false; ui.focusTo = id }
     // b3x: back from "What it shows…": the focus on that button again
     val back = ui.backToOptions
     val atTop = PanelPlaceRules.sheetAtTop(cell.row.toFloat(), (cell.row + cell.size.h).toFloat(), PanelGridRules.ROWS.toFloat())
     ArrangeSheetFrame(side = sideArea, atTop = atTop, full = false, onDismiss = { dismiss() }, first = first) {
-        Text(info?.name ?: spec?.title ?: cell.name, color = g.textPrimary, style = MaterialTheme.typography.titleMedium)
+        Text(info?.name ?: spec?.title ?: (if (cell.isShortcut) cell.name else PanelWords.NOT_IN_VERSION), color = g.textPrimary,
+            style = MaterialTheme.typography.titleMedium)
         (info?.what ?: spec?.line)?.let { Text(it, color = g.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 2) }
         val sizes = WidgetCatalog.sizes(id)
         var firstUsed = false
@@ -682,7 +732,7 @@ private fun OptionsSheet(ui: PanelUi, layout: PanelLayout, page: Int, id: String
             }
             if (sizes.any { it != cell.size && it !in fit }) Text(PanelWords.NO_ROOM_SIZE, color = g.textTertiary, style = MaterialTheme.typography.labelSmall)
         }
-        if (cell.name == "details" && !cell.isShortcut) {
+        if (cell.id == PanelGridRules.DETAILS) {
             if (cell.size == CellSize.S4x1) {
                 Text(PanelWords.LOOK, color = g.textSecondary, style = MaterialTheme.typography.labelLarge)
                 val look = PanelPages.detailsLook()
@@ -711,7 +761,7 @@ private fun OptionsSheet(ui: PanelUi, layout: PanelLayout, page: Int, id: String
     }
 }
 
-/** The Top row options (SPEC 3.6): the clock, and up to [PanelDims.MAX_ROW_NUMBERS] numbers at the top. */
+/** The Top row options: the clock, and up to [PanelDims.MAX_ROW_NUMBERS] numbers at the top. */
 @Composable
 private fun TopRowSheet(ui: PanelUi, sideArea: Boolean) {
     val g = LocalGlass.current

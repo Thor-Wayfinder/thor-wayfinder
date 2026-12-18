@@ -85,8 +85,8 @@ object SleepSettings {
     val sleepOnDisplayGone get() = b("display_gone", false)
     /** 1.5-beta4 (2026-12-05): the Wi-Fi scanner guard ([WifiScanGuard]); on by default, works with Sleep actions off. */
     val wifiGuard get() = b("wifi_guard", true)
-    // 1.5-beta2 (big test t2): "Lid closed: Direct power off" (Q3) is removed before release: AYN's own
-    // settings app already charges the battery whenever the screen sleeps (THOR_PLATFORM_NOTES, t2_lid). A test build's
+    // 1.5-beta2 (big test t2, 2026-10-26): "Lid closed: Direct power off" (Q3) is removed before release: AYN's own
+    // settings app already charges the battery whenever the screen sleeps. A test build's
     // "lid_direct" key may stay in thor_sleep (and in its backups): nothing reads it, restoring it changes nothing.
 
     val GRACE_OPTIONS = listOf(0, 5, 10, 60, 300, 600, 1800)
@@ -234,7 +234,10 @@ object SleepEngine {
         if (!closed && hotDropped) {
             hotDropped = false
             val mode = Settings.System.getInt(app.contentResolver, "performance_mode", 0).coerceIn(0, 2)
-            if (Tuners.installed(app) == null) Thread { PServiceBridge.exec("setprop persist.vendor.debug.mode $mode") }.start()
+            // 1.5.1 (review of #170): put back exactly what the drop wrote, whatever holds the CPU now (a holder can appear while the
+            // lid is closed: the user's own AYN value back is no fight, perf_ours does the same under a tuner)
+            if (hotWrote) Thread { PServiceBridge.exec("setprop persist.vendor.debug.mode $mode") }.start()
+            hotWrote = false
             PerfProfiles.forget(); ForegroundAppService.reapplyPolicy()   // a game's own mode comes back too
             log("Lid opened: performance back to normal")
         }
@@ -322,6 +325,8 @@ object SleepEngine {
     /** The heat guard dropped performance: undone when the lid opens (it stayed at Standard —
      *  a persist prop, even across a reboot — review 2026-09-25). */
     @Volatile private var hotDropped = false
+    /** 1.5.1: the drop really wrote the prop (no CPU holder then): only then does the lid's opening write it back. */
+    @Volatile private var hotWrote = false
     private val lidGuard: Runnable = object : Runnable {
         override fun run() {
             if (!lidClosed || !SleepSettings.lidProtection) return
@@ -342,8 +347,8 @@ object SleepEngine {
                     hotLogged = true
                     pauseMedia()
                     hotDropped = true
-                    // with ClusterTune / Pulse the CPU is theirs: the music still stops
-                    if (Tuners.installed(app) == null) Thread { PServiceBridge.exec("setprop persist.vendor.debug.mode 0") }.start()
+                    // with ClusterTune / Pulse, or any app holding the CPU limits, the CPU is theirs: the music still stops
+                    if (Tuners.installed(app) == null) { hotWrote = true; Thread { PServiceBridge.exec("setprop persist.vendor.debug.mode 0") }.start() }
                 }
             } else if (t != null && t < HOT_C - 3) hotLogged = false
             // (Runs only while the CPU is awake — asleep, nothing heats up. 1.5-beta4: except Android's stuck Wi-Fi scanner on
@@ -596,7 +601,7 @@ object SleepEngine {
         (0 until a.length()).map { SleepSession.fromJson(a.getJSONObject(it)) }
     }.getOrDefault(emptyList())
 
-    /** The days the Standby panel's figures cover; 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
+    /** The days the Standby panel's figures cover; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
     const val STATS_DAYS = 7
     /** 1.5-beta3 step H1: a sleep shorter than this isn't recorded (the help text reads it). */
     internal const val SESSION_MIN_MS = 60_000L

@@ -255,6 +255,35 @@ object ScreenLog {
     fun undocked() = add("Undocked")
     fun dockLift(stays: Boolean) = add(if (stays) "Docked: AYN's cover on the bottom screen stays" else "Docked: AYN's cover on the bottom screen lifted")
 
+    // 1.5.1 (ram-g): the Gentler memory killer ([MemGuard]); [detail] is a script's answer or a refusal's key, never a sentence
+    // 1.5.1 (ram-b): a light start after memory closes (RestartRules), and the controller kept through a restart (HelperGrace)
+    fun lightStart(kills: Int, seconds: Long) = add(ScreenLogRules.lightStartLine(kills, seconds), capped = true)
+    fun helperKept() = add(ScreenLogRules.HELPER_KEPT, capped = true)
+
+    private fun memGuard(msg: String) = add("Gentler memory killer: $msg")
+    fun memGuardOn() = memGuard("on: Android waits 700 ms before closing apps (900 ms for the app in front)")
+    fun memGuardOff() = memGuard("off: back to AYN's 70 ms and 400 ms")
+    fun memGuardWaits() = memGuard("waits for a quiet moment")
+    fun memGuardOffered() = memGuard("offered once by a notification (an app was closed for memory)")   // 1.5.1 (offer)
+    fun memGuardAfterRestart() = memGuard("set again after the restart, at a quiet moment")
+    fun memGuardNotOn(detail: String) = memGuard("not turned on: $detail")
+    fun memGuardRefused(why: String, key: String?, found: String?) =
+        memGuard("not turned on: the memory settings file isn't the one Wayfinder knows ($why" + (key?.let { " $it" } ?: "") + (found?.let { " = $it" } ?: "") + ")")
+    fun memGuardBlocked(what: String) = memGuard("not turned on: another layer is on the file ($what), a restart of the Thor clears it")
+    fun memGuardCrashOff() = memGuard("turned off: the Thor restarted within ${MemGuardRules.STABLE_MS / 60_000} min of setting it")
+    fun memGuardStuck(detail: String) = memGuard("couldn't be turned off ($detail): a restart of the Thor turns it off")
+    fun memGuardSwitchOff() = memGuard("found on with the switch off: turning it off")
+    /** The report's header line's value: the switch and what it is doing (English). */
+    internal fun memGuardName(s: MemGuardRules.State, wanted: Boolean): String =
+        (if (wanted) "switch on, " else "switch off, ") + s.name.lowercase().replace('_', ' ')
+    fun memGuardNoBudget() = memGuard("not turned on: tried ${MemGuardRules.MAX_APPLIES_PER_BOOT} times since the Thor started")
+
+    // 1.5.1 (ram-c): what Android closed for memory ([MemLog]): a group in, the words in [ScreenLogRules]; one line per read
+    internal fun memOwn(g: MemLogRules.Group) = add(ScreenLogRules.memOwnLine(g, tz, System.currentTimeMillis()))
+    internal fun memClosed(groups: List<MemLogRules.Group>) {
+        if (groups.isNotEmpty()) add(ScreenLogRules.memClosedLine(groups, tz, System.currentTimeMillis()), capped = true)
+    }
+
     // ── the report (Copy report) ──
 
     /** The report: a few lines about this Thor and the settings that matter, then every line, oldest first. Main thread,
@@ -282,10 +311,29 @@ object ScreenLog {
             screens = AynModeWatch.states().entries.sortedBy { it.key }.map { "${screenName(it.key)} ${stateName(it.value)}" },
             layout = s.layout.name,
             docked = Dock.docked,
+            memGuard = memGuardName(MemGuard.state, MemGuard.wantedNow),   // 1.5.1 (ram-g)
         )
         val lines = all(ctx)
-        return ScreenLogRules.report(h, lines, tz, leftOutNow())
+        // 1.5.1 (ram-c): what Android closed for memory, from memory too (MemLog's last read)
+        val memory = ScreenLogRules.memSection(MemLog.entries, tz, MemLog.rootOk, MemLog.readAt)
+        return ScreenLogRules.report(h, lines, tz, leftOutNow(), memory)
     }
+}
+
+/** 1.5.1 (ram-g): why the Gentler memory killer stopped ([MemGuard]), for its Screen log lines: English, in this file like
+ *  every word of the log (PotExtractor leaves it out). */
+internal object MemGuardWhy {
+    const val NO_ANSWER = "no answer"
+    const val MOUNTINFO = "mountinfo unreadable"
+    const val COPY = "copy"
+    const val HAL = "perf HAL didn't come back"
+    const val FILE = "file unreadable"
+    const val NOT_OURS = "values not ours"
+    const val NOT_STOCK = "values not AYN's"
+    const val CHECK = "check failed"
+    fun services(answer: String) = "services: $answer"
+    fun mount(state: String) = "mount $state"
+    fun afterRevert(why: String) = "after the revert: $why"
 }
 
 /** The Screen log's pure rules (ScreenLogRulesTest): the ring, its repeats and its cap, a line, the report. */
@@ -307,6 +355,13 @@ internal object ScreenLogRules {
 
     fun leftOut(n: Int): String = if (n == 1) "1 line left out (too many in a minute)" else "$n lines left out (too many in a minute)"
     fun times(n: Int): String = " ($n times)"
+
+    /** 1.5.1 (ram-b): a light start ([RestartRules]): after [kills] memory closes in a minute, or one just after a start. */
+    fun lightStartLine(kills: Int, seconds: Long): String =
+        if (kills >= 2) "Android closed Wayfinder for memory $kills times in a minute: a light start for $seconds s"
+        else "Android closed Wayfinder for memory just after it started: a light start for $seconds s"
+    /** 1.5.1 (ram-b): the root input helper waited and the new Wayfinder took it over ([HelperGraceRules]). */
+    const val HELPER_KEPT = "Controller kept working while Wayfinder restarted"
 
     /** The report's Device: the model alone when it already starts with the maker ("AYN" + "AYN Thor" is "AYN Thor"; fix
      *  2026-12-06b, device pass nit 1), else both. */
@@ -381,10 +436,13 @@ internal object ScreenLogRules {
         val watching: Boolean, val lastChangeAt: Long,
         val gesture: String, val idle: String?, val wakeDouble: Boolean, val appRulesOff: Int,
         val screens: List<String>, val layout: String, val docked: Boolean,
+        /** 1.5.1 (ram-g): the Gentler memory killer's switch and state (null: not said). */
+        val memGuard: String? = null,
     )
 
-    /** [leftOutSince]: lines the cap left out after the last one (none came since to count them). */
-    fun report(h: Header, oldestFirst: List<String>, tz: TimeZone, leftOutSince: Int = 0): String = buildString {
+    /** [leftOutSince]: lines the cap left out after the last one (none came since to count them). [memory]: 1.5.1 (ram-c), the
+     *  memory kill log's section ([memSection]), after the lines. */
+    fun report(h: Header, oldestFirst: List<String>, tz: TimeZone, leftOutSince: Int = 0, memory: List<String> = emptyList()): String = buildString {
         append("Wayfinder screen report (copied ${stamp(h.copiedAt, tz, false)})\n")
         append("Wayfinder ${h.version}\n")
         append("Device: ${h.device}, ROM ${h.rom}, Android ${h.android}\n")
@@ -397,8 +455,102 @@ internal object ScreenLogRules {
             (if (h.wakeDouble) "on" else "off") + "; app rules Off: " +
             (if (h.appRulesOff == 0) "none" else if (h.appRulesOff == 1) "1 app" else "${h.appRulesOff} apps") + "\n")
         append("Screens: " + (h.screens.joinToString().ifEmpty { "not read" }) + "; layout ${h.layout}; docked: " + (if (h.docked) "yes" else "no") + "\n")
+        h.memGuard?.let { append("Gentler memory killer: $it\n") }                     // 1.5.1 (ram-g)
         append("Lines (oldest first):\n")
         oldestFirst.forEach { append(it).append('\n') }
         if (leftOutSince > 0) append("Since the last line: ${leftOut(leftOutSince)}\n")
+        memory.forEach { append(it).append('\n') }                                     // 1.5.1 (ram-c)
+    }
+
+    // ── 1.5.1 (ram-c): the memory kill log's words ([MemLog]; English, like every word of this log) ──
+
+    /** Why Android closed it. */
+    fun memReason(kind: MemLogRules.Kind, raw: String?): String = when (kind) {
+        MemLogRules.Kind.CRITICAL -> "memory was critically short"
+        MemLogRules.Kind.STALL -> "the Thor was stuck waiting for memory"
+        MemLogRules.Kind.OTHER -> raw?.trim()?.takeIf { it.isNotEmpty() } ?: "reason unknown"
+        MemLogRules.Kind.UNKNOWN -> "reason unknown"
+        MemLogRules.Kind.ROLLED -> "reason unknown, the system log no longer has it"
+    }
+
+    fun memTimes(n: Int): String = if (n == 1) "once" else "$n times"
+    fun memOthers(n: Int): String = if (n == 1) "1 other app" else "$n other apps"
+
+    /** An app's name in a line: Wayfinder, its label, its package, or "another app". */
+    fun memName(g: MemLogRules.Group): String = when (g.who) {
+        MemLogRules.Who.WAYFINDER -> "Wayfinder"
+        MemLogRules.Who.OTHER -> "another app"
+        else -> g.name ?: g.pkg ?: "an app"
+    }
+
+    /** A time in a line: the clock alone on the day of [now], else with the date. */
+    fun memClock(at: Long, tz: TimeZone, now: Long): String {
+        val day = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = tz }
+        return SimpleDateFormat(if (day.format(Date(at)) == day.format(Date(now))) "HH:mm:ss" else "dd MMM HH:mm:ss", Locale.US)
+            .apply { timeZone = tz }.format(Date(at))
+    }
+
+    private fun memWhen(count: Int, first: Long, last: Long, tz: TimeZone, now: Long): String =
+        if (count == 1 || first == last) "at ${memClock(last, tz, now)}" else "between ${memClock(first, tz, now)} and ${memClock(last, tz, now)}"
+
+    /** The reason all of [groups] share, in brackets, or nothing. */
+    private fun memShared(groups: List<MemLogRules.Group>): String {
+        val kinds = groups.flatMap { it.kinds }.toSet()
+        if (kinds.size != 1) return ""
+        val k = kinds.single()
+        val raws = groups.flatMap { it.raws }.toSet()
+        if (k == MemLogRules.Kind.OTHER && raws.size != 1) return ""
+        return " (${memReason(k, raws.firstOrNull())})"
+    }
+
+    /** Wayfinder's own closings since the last read: one line. */
+    fun memOwnLine(g: MemLogRules.Group, tz: TimeZone, now: Long): String =
+        "Wayfinder was closed by Android to free memory " + (if (g.count == 1) "" else "${g.count} times ") +
+            memWhen(g.count, g.first, g.last, tz, now) + memShared(listOf(g)) + ", then started again"
+
+    /** The other apps closed since the last read (Wayfinder's own are [memOwnLine]): one line. */
+    fun memClosedLine(groups: List<MemLogRules.Group>, tz: TimeZone, now: Long): String {
+        val gs = groups.filter { it.who != MemLogRules.Who.WAYFINDER }
+        val count = gs.sumOf { it.count }
+        val parts = gs.filter { it.who != MemLogRules.Who.OTHER }.map { "${memName(it)} ${memTimes(it.count)}" } +
+            gs.filter { it.who == MemLogRules.Who.OTHER }.sumOf { it.count }.let { n -> if (n > 0) listOf(memOthers(n)) else emptyList() }
+        val first = gs.minOfOrNull { it.first } ?: now
+        val last = gs.maxOfOrNull { it.last } ?: now
+        return "Android closed apps to free memory: ${parts.joinToString(", ")}, " + memWhen(count, first, last, tz, now) + memShared(gs)
+    }
+
+    /** The card's line: what was closed in the last 24 h (null: nothing). */
+    fun memSummary(groups: List<MemLogRules.Group>): String? {
+        if (groups.sumOf { it.count } == 0) return null
+        val parts = groups.filter { it.who != MemLogRules.Who.OTHER }.map { "${memName(it)} ${memTimes(it.count)}" } +
+            groups.filter { it.who == MemLogRules.Who.OTHER }.sumOf { it.count }.let { n -> if (n > 0) listOf(memOthers(n)) else emptyList() }
+        return "Closed for memory in the last 24 h: " + parts.joinToString(", ")
+    }
+
+    /** One entry in the report: its time, who (a home or a game with its package), its size, lmkd's priority, why. */
+    fun memEntryLine(e: MemLogRules.MemEntry, tz: TimeZone): String {
+        val who = when (e.who) {
+            MemLogRules.Who.WAYFINDER -> "Wayfinder"
+            MemLogRules.Who.HOME -> "${e.name ?: e.pkg} (${e.pkg}, home app)"
+            MemLogRules.Who.GAME -> "${e.name ?: e.pkg} (${e.pkg}, game)"
+            MemLogRules.Who.OTHER -> "another app"
+        }
+        return "${stamp(e.at, tz, true)}  $who" + (e.rssKb?.let { ", ${(it + 512) / 1024} MB" } ?: "") +
+            (e.adj?.let { ", adj $it" } ?: "") + ", " + memReason(e.kind, e.reason)
+    }
+
+    /** The report's section: the last 7 days, newest first ([entries] as stored), whether other apps could be read, and
+     *  when it was last read ([readAt] 0: never). */
+    fun memSection(entries: List<MemLogRules.MemEntry>, tz: TimeZone, rootOk: Boolean?, readAt: Long): List<String> {
+        if (readAt <= 0L && entries.isEmpty()) return listOf("Memory not read yet")
+        val out = ArrayList<String>()
+        if (entries.isEmpty()) out += "Closed by Android for memory: nothing in the last 7 days"
+        else {
+            out += "Closed by Android for memory (last 7 days, newest first):"
+            entries.sortedByDescending { it.at }.forEach { out += memEntryLine(it, tz) }
+        }
+        if (rootOk == false) out += "Other apps: not readable without system access"
+        out += if (readAt > 0L) "Memory last read: ${stamp(readAt, tz, false)}" else "Memory not read yet"
+        return out
     }
 }

@@ -246,7 +246,8 @@ object PoCheck {
         val id = e.id
         if (known != null && id !in known) out += Finding(id, "not in the template (the English changed or went)", warning = true)
         if (L10n.isKept(id)) out += Finding(id, "a name that is never translated")
-        if (isIdentifier(id)) out += Finding(id, "an identifier, not a text")
+        // 1.5.1 (D#128): a lower-case word the app shows alone or in a list ("full", "low": [L10n.WORDS]) is a text
+        if (isIdentifier(id) && id !in L10n.WORDS) out += Finding(id, "an identifier, not a text")
         for ((k, s) in e.strs.withIndex()) {
             val english = if (k == 0 || e.idPlural == null) id else e.idPlural
             out += checkText(lang, english, s)
@@ -401,6 +402,8 @@ internal class PoPattern(val english: String, val translated: String) {
 
 /** A language's translations, ready to look up: exact texts, patterns (indexed by a word), a cache of finished texts. */
 class Catalogue(val lang: String, entries: List<PoEntry>) {
+    /** 1.5.1 (D#128): the language's own rules for capitals (Turkish "i" → "İ"). */
+    val locale: java.util.Locale = java.util.Locale.forLanguageTag(lang)
     private val exact = HashMap<String, String>()
     private val inContext = HashMap<String, String>()
     private val plurals = HashMap<String, List<String>>()
@@ -439,7 +442,7 @@ class Catalogue(val lang: String, entries: List<PoEntry>) {
         if (text.isEmpty() || L10n.isKept(text) || L10n.isNameCombo(text)) return text
         exact[text]?.let { return it }
         synchronized(cache) { cache[text] }?.let { return it }
-        val r = pattern(text, 0) ?: list(text) ?: text
+        val r = pattern(text, 0) ?: list(text) ?: recased(text, 0) ?: text
         // review of step K (privacy 1): only a text that found a translation is kept; any other text (one that isn't the
         // app's words) is never held here
         if (r != text) synchronized(cache) { cache[text] = r }
@@ -461,12 +464,15 @@ class Catalogue(val lang: String, entries: List<PoEntry>) {
     /** 1.5-beta4 (D#128 F8): a value that is a list or a path ("2 steps · repeats", "Controller › Battery") piece by piece. */
     private fun value(v: String, depth: Int): String =
         // 1.5-beta4 (D#128 P4): a name in a finished text ("Pressed Options", "Key Next") stays as printed
-        if (L10n.isKept(v) || L10n.isName(v)) v else exact[v] ?: (if (depth < 2) pattern(v, depth + 1) ?: list(v, depth + 1) else null) ?: v
+        if (L10n.isKept(v) || L10n.isName(v)) v
+        else exact[v] ?: (if (depth < 2) pattern(v, depth + 1) ?: list(v, depth + 1) ?: recased(v, depth + 1) else null) ?: v
 
-    private fun pattern(text: String, depth: Int): String? {
+    /** [holding]: only a pattern whose English holds it (1.5.1, [spoken]: a sentence with commas, not a list's piece). */
+    private fun pattern(text: String, depth: Int, holding: String? = null): String? {
         val words = PoPattern.WORD.findAll(text).map { it.value }.toSet()
         var best: PoPattern? = null; var vals: Map<Int, String>? = null
         fun consider(p: PoPattern) {
+            if (holding != null && holding !in p.english) return
             if (best != null && best!!.literal >= p.literal) return
             p.match(text)?.let { best = p; vals = it }
         }
@@ -492,16 +498,55 @@ class Catalogue(val lang: String, entries: List<PoEntry>) {
             // 1.5-beta4 (D#128 P3): a piece the code adds with its separator (" · repeats", " · off": a lower-case word alone
             // is no entry) is found with it; its translation then holds the separator
             val withSep = if (own == null && i > 0) (seps[i - 1] + piece).let { exact[it] ?: pattern(it, depth) } else null
+            // 1.5.1 (D#128): else the piece by its other first letter ("plain" → "Plain", [recased]); a last piece cut short
+            // ("help…", NavPaths.moreValue) without its "…", the "…" put back
+            val other = if (own == null && withSep == null) recased(piece, depth) ?: (if (i == parts.lastIndex && piece.length > 1 && piece.endsWith("…"))
+                piece.dropLast(1).let { p -> exact[p] ?: pattern(p, depth) ?: recased(p, depth) }?.let { "$it…" } else null) else null
             if (withSep != null) { out.setLength(out.length - seps[i - 1].length); out.append(withSep); changed = true }
-            else { out.append(own ?: piece); if (own != null) changed = true }
+            else { val got = own ?: other; out.append(got ?: piece); if (got != null) changed = true }
             seps.getOrNull(i)?.let { out.append(it) }
         }
         return if (changed) out.toString() else null
     }
 
+    /**
+     * 1.5.1 (D#128): [text] found by its first letter in the other case, when nothing else matched. A text the code
+     * capitalised after building it ("Hold Home + Back for 3 seconds" → "hold {1} for {2}") gets its translation with a
+     * capital (the language's own: [locale]); a label the code put in lower case ("top" in "Opens on the top screen", a
+     * list's "plain") gets the capitalised entry's translation AS WRITTEN: a translation is never lowered (a German noun
+     * keeps its capital). A word whose capitalised entry means something else has its own lower-case entry ([L10n.WORDS]),
+     * found first. Only texts that start with a Latin letter (the English), never a kept name.
+     */
+    private fun recased(text: String, depth: Int): String? {
+        val c = text.firstOrNull() ?: return null
+        if (c !in 'a'..'z' && c !in 'A'..'Z' || text.length > RECASE_MAX) return null
+        val up = c in 'A'..'Z'
+        val other = (if (up) c.lowercaseChar() else c.uppercaseChar()) + text.substring(1)
+        if (L10n.isKept(other) || L10n.isName(other)) return null
+        val found = exact[other] ?: pattern(other, depth) ?: (if (depth < 2) list(other, depth + 1) else null) ?: return null
+        return if (up) found.replaceFirstChar { it.titlecase(locale) } else found
+    }
+
+    /**
+     * 1.5.1 (D#128): what TalkBack says, made of pieces joined by ", " ("The Thor, player 1, battery full, charging"):
+     * an entry for the whole text first (exact, or a pattern that has the separator in its own English: "Temperatures: CPU
+     * {1}, GPU {2}, {3}"), else each piece on its own ([translate]), joined as they were. A pattern without the separator
+     * never takes the whole text: "battery {1}" would take "full, charging" as its value.
+     */
+    fun spoken(text: String, sep: String = ", "): String {
+        if (sep !in text) return translate(text)
+        exact[text]?.let { return it }
+        if (L10n.isKept(text)) return text
+        pattern(text, 0, holding = sep)?.let { return it }
+        return text.split(sep).joinToString(sep) { translate(it) }
+    }
+
     companion object {
-        /** What joins a list's pieces (" · ") or a path's steps (" › "). */
-        val LIST_SEP = Regex(" [·›] ")
+        /** What joins a list's pieces (" · ") or a path's steps (" › "); 1.5.1 (D#128): also after a no-break space
+         *  (an app's summary, AppProfilesScreen: its "·" never starts a line). */
+        val LIST_SEP = Regex("[ \u00A0][·›] ")
+        /** 1.5.1 (D#128): longer texts are never looked up by their other first letter (a user's text, a log). */
+        const val RECASE_MAX = 200
         const val CACHE = 1024
         /** [po]'s translations into [lang], the bad entries dropped ([PoCheck]). */
         fun of(lang: String, po: String, known: Set<String>? = null): Catalogue = Catalogue(lang, PoCheck.accepted(lang, Po.parse(po).entries, known))
@@ -620,6 +665,36 @@ object L10n {
 
     /** [text] in the language picked; English: [text] itself. */
     fun t(text: String): String = cat?.translate(text) ?: text
+    /** 1.5.1 (D#128): TalkBack's words joined by ", " piece by piece ([Catalogue.spoken]); English: [text] itself. */
+    fun tSpoken(text: String): String = cat?.spoken(text) ?: text
+
+    /** 1.5.1 (D#128): the language's rules for capitals (English: [java.util.Locale.ENGLISH]). */
+    val locale: java.util.Locale get() = cat?.locale ?: java.util.Locale.ENGLISH
+    /** 1.5.1 (D#128): [s] (a text already looked up) in capitals, by the language's rules: a section header, the Hub's strip.
+     *  Capitals come AFTER the lookup: the English entry is "Battery", never "BATTERY". */
+    fun upper(s: String): String = s.uppercase(locale)
+
+    /**
+     * 1.5.1 (D#128): the lower-case words the app shows alone, as a value or as a list's piece ("100 % · full", "battery
+     * low", "Effect: breathing" is found by its capital instead): each has its own entry in the template (PotExtractor,
+     * with [WORDS_NOTE]), because its capitalised entry means something else ("Low", a level) or there is none
+     * ("Full" alone is no text). A translation is never lowered by the app: the word a list shows in lower case is
+     * translated as it reads there. Keep it to words the app really shows (LangPotTest.assembledTextsReachTheTemplate).
+     */
+    val WORDS: Set<String> = setOf("full", "charging", "resting", "empty", "low", "half", "good", "docked", "twice", "inverted",
+        "double-tap", "triple-tap", "free", "idle", "none")
+    /** What the template says of a [WORDS] entry. */
+    const val WORDS_NOTE = "a lower-case word the app puts into a longer text or a list (“100 % · full”); translate it as it reads there"
+    /**
+     * 1.5.1 (phase B): the units the quick panel draws alone beside a number, as their own text ("58" then "FPS", "212" then
+     * "GB"): an acronym is never a text to the template's extractor, so each has its entry here (PotExtractor, with
+     * [UNITS_NOTE]). French writes "Go" for "GB". Symbols without letters ("%", "°") and "W" need none. Phase B review: a
+     * value with its unit ("{1} FPS", "{1} GB", "{1} / {2} GB") is a text of its own too (PotExtractor's isText), so the
+     * unit also translates inside a longer value ("Storage 112 GB").
+     */
+    val UNITS: Set<String> = setOf("FPS", "GB")
+    /** What the template says of a [UNITS] entry. */
+    const val UNITS_NOTE = "a unit shown alone beside a number; keep it as short (about 4 letters)"
     /** A short word with two meanings ("Off" a state, "Off" a button): the entry with [context] first. */
     fun t(text: String, context: String): String = cat?.inContext(context, text) ?: text
     /** [one] or [other] by [n], in the language's own forms when an entry has them. */

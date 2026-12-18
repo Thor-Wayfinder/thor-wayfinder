@@ -583,7 +583,7 @@ internal fun tagText(c: ArtCtl, r: PadRemap, look: PadLook): Pair<String, Boolea
                 job != null -> "→ " + job.summary
                 other != null -> "→ $other"
                 becomes != null -> "→ $becomes$fire"
-                fire.isNotEmpty() -> fire.removePrefix(" · ").replaceFirstChar { it.uppercase() }
+                fire.isNotEmpty() -> fire.removePrefix(" · ").replaceFirstChar { it.uppercase() }   // the lookup finds "Rapid" (L10n.Catalogue.recased)
                 s == ThorButton.L3 && (r.invertLeftY || r.invertLeftX || r.swapSticks) -> if (r.swapSticks) "↔ Right stick"
                     else listOfNotNull("↕".takeIf { r.invertLeftY }, "↔".takeIf { r.invertLeftX }).joinToString(" ", "Inverted ")
                 s == ThorButton.R3 && (r.invertRightY || r.invertRightX || r.swapSticks) -> if (r.swapSticks) "↔ Left stick"
@@ -642,14 +642,15 @@ internal fun inspectorText(c: ArtCtl, r: PadRemap, look: PadLook, gyro: GyroPill
                 else if (other != null) "${if (s == ThorButton.L3) "Left" else "Right"} stick  →  $other"
                 // b3y (T20): a fire mode with no new target says the mode ("R2: rapid"), not "as usual"
                 else if (t == null) "${Vocab.name(s, look)}: ${InspectorWords.sameTarget(r.fireOf(s))}" else "${Vocab.name(s, look)}  →  $t") to
-                (r.fireOf(s)?.let { if (it.hasAlt) "${it.word.replaceFirstChar { c -> c.uppercase() }} → ${r.alt[s]?.short(look) ?: "nothing yet"}" else it.label } ?: "")
+                // 1.5.1 (D#128): whole texts ("{1} → {2}" alone has no words to translate)
+                (r.fireOf(s)?.let { f -> if (!f.hasAlt) f.label else altWords(f, r.alt[s]?.short(look) ?: "nothing yet") } ?: "")
         }
         ArtSrc.Gyro -> "Gyro: ${r.gyro.summary()}" to "Mouse or stick from moving the Thor"
         // dev build 16 review (WP5-1): the pill's own words ("Motion → …" / "Motion · off") — "Motion — Motion → …" before
         ArtSrc.PadGyro -> (gyro?.text ?: "Motion · off") to "Turn and tilt the controller to aim"
         ArtSrc.Dpad -> "D-pad" to PadRemap.DIRS.count { r.changedAt(it) }.let { n ->
             listOfNotNull((if (n == 1) "1 direction changed" else "$n directions changed").takeIf { n > 0 }, "swapped with the left stick".takeIf { r.dpadStick }, "also the left stick".takeIf { r.dpadAlso })
-                .joinToString(" · ").ifEmpty { "Each direction can do something else" }.replaceFirstChar { it.uppercase() } }
+                .joinToString(" · ").ifEmpty { "Each direction can do something else" }.replaceFirstChar { it.uppercase() } }   // a sentence start the lookup re-cases
         is ArtSrc.Part -> {
             val to = r.part(src.code)?.let { d -> r.partTarget(src.code)?.short(look) ?: PadRemap.partWord(d, look) }
             (if (to == null) "${c.title(look)}: as usual" else "${c.title(look)}  →  $to") to (r.partFire(src.code)?.label ?: "")
@@ -710,3 +711,6 @@ internal fun Modifier.padArtInput(art: PadArt, sel: ArtId, focus: FocusRequester
             }
         }
 }
+
+/** A button's 2nd job in the inspector's line: "Twice → Map", "Hold → Map". 1.5.1 (D#128): whole texts, one entry each. */
+internal fun altWords(f: Fire, job: String): String = if (f == Fire.DOUBLE) "Twice → $job" else "Hold → $job"

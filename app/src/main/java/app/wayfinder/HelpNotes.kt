@@ -6,7 +6,7 @@ package app.wayfinder
  * translation template leaves this file out (PotExtractor, as L10n.kt). HelpText reads them ([HelpText.noSheet] …).
  */
 internal object HelpNotes {
-    /** Ids that open nothing, each with its reason (NONE, HIDDEN, LATER of HELP_OVERHAUL_PLAN 2.1). */
+    /** Ids that open nothing, each with its reason (NONE, HIDDEN, LATER). */
     val noSheet: Map<String, String> = mapOf(
         NavCards.EVERY.id to "a door to its page; its value lists what is inside",
         NavCards.COMBOS.id to "a door to its page",
@@ -41,6 +41,13 @@ internal object HelpNotes {
         NavCards.PAD_SPARES.id to "three jobs, the stand-ins and the trade rule",
         // 1.5-beta4 (2026-12-03): Mouse mode's triggers and its stick-click hold live here
         "features:deck" to "Keyboard & mouse, and Mouse mode where it can't open: its two clicks and its stick-click hold",
+        // 1.5.1 (kb, GitHub #160): the switch and, under it while on, what the bar says (Full / Short / Empty)
+        NavCards.KB_BAR.id to "two controls in one card: the switch and what the bar says (GitHub #160)",
+        // 1.5.1 (Thor Guard): its last line says it can't be used with another memory tool (Thor Guard's Memory hash-checks the file)
+        NavCards.MEM_GUARD.id to "what it changes, its risk and crash guard, and that it can't run with another memory tool",
+        // 1.5.1 (custom pages, 2026-12-14 night): the page row's + and Page options join Arrange's keys
+        "panel:arrange" to "the panel's pages, Arrange's keys and touch, new and named pages, the top row",
+        NavCards.KB_DPAD.id to "every button of the keyboard, then the held directions, the clipboard page and its combo (GitHub #160)",
         // 1.5-beta4 (GitHub D#158): Korean joins Japanese and Chinese; its seven Shift letters count as seven words
         // 1.5-beta4 (b4l, 2026-12-04): the button under the drawing says where it goes ("Lights and more")
         "gc:page" to "the page's whole walk: the drawing, reset, controllers, Change a button and the button to the settings below",
@@ -48,12 +55,14 @@ internal object HelpNotes {
         "sleep:lid" to "the guard, its heat check, its default and the magnetic cable exception",   // 1.5-beta3 (GitHub D#149)
         // 1.5 (GitHub #159, 2026-12-06b): one sentence for AYN's bottom screen off undone as it comes on (device pass W1)
         "help:black" to "every way back for a dark bottom screen, and AYN's bottom screen off undone as it comes on",
-        // 1.5-beta3 (dfix3, 2026-11-27): his #149 sentence about the power button, after the device check D0
+        // 1.5.1 (ram-c): the Screen log also notes what Android closed for memory
+        NavCards.HELP_SCREEN_LOG.id to "what the screens did, the report, and what Android closed for memory",
+        // 1.5-beta3 (dfix3, 2026-11-27): the #149 sentence about the power button, after the device check D0
         NavCards.LID_MAGNET.id to "the window both ways, what ignored means, and the power button sentence (checked on the Thor)",
         // 1.5-beta3 (dfix3, 2026-11-27): one switch, two bars
         NavCards.IDLE.id to "the timer's start, every wait (the home screen app's own setting too) and how a touch wakes it",
         NavCards.NAVBAR.id to "two jobs on one switch: the navigation bar guard and the gesture bar, with its popup's two choices, flicker, restart and uninstall notes",
-        // 1.5-beta3 (panel rework, SPEC 9.2): a fourth choice
+        // 1.5-beta3 (panel rework): a fourth choice
         NavCards.BUTTON_COLOURS.id to "four choices: Your own's pickers and the letter rule, its Other buttons groups (1.5-beta4), and Thor rainbow's printed letters",
         NavCards.PANEL_ARRANGE.id to "the whole new panel in one sheet: pages, Arrange's keys and touch, new pages, the top row",
         // 1.5-beta3 (GitHub #153): where Wayfinder opens with one screen or on a TV

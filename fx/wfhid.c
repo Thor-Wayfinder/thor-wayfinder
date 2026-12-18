@@ -21,7 +21,7 @@
 //   o 0 | o 1                 a single Joy-Con upright / sideways
 //   L <0..4>                  player lights (Nintendo controllers; DualSense player LEDs; DualShock 4 lightbar colour)
 //   i 0 | i 1                 motion sensors off / on (Nintendo controllers)
-//   g <0|1|2> <sens> <flags>  aim with motion: off / left / right stick; sensitivity 1..50; flags 1 invert x,
+//   g <0|1|2> <sens> <flags>  aim with motion: off / left / right stick; sensitivity 1..250 (HX_GYRO_SENS_MAX); flags 1 invert x,
 //                             2 invert y, 4 swap the axes
 //   p <code> <0|1>            a virtual press from Wayfinder (its macros, turbo for a key / action button); p 0 0 = all go.
 //                             dev build 17: "p 158 <0|1>" = a Back handed to the game, out even while its Home is held
@@ -424,7 +424,7 @@ static int command(char *line, long now) {
     }
     if (line[0] == 'g' && line[1] == ' ') {
         int st, sens, fl;
-        if (sscanf(line + 2, "%d %d %d", &st, &sens, &fl) == 3 && st >= 0 && st <= 2 && sens >= 1 && sens <= 50 && fl >= 0 && fl <= 7) {
+        if (sscanf(line + 2, "%d %d %d", &st, &sens, &fl) == 3 && st >= 0 && st <= 2 && sens >= 1 && sens <= HX_GYRO_SENS_MAX && fl >= 0 && fl <= 7) {
             /* dev build 17 (theme G): its controls off (Home + Back held 5 s): kept for "u", no motion aim meanwhile */
             HX.gyro_want = st; if (!HX.muted) HX.ws.gyro_stick = st;
             HX.gyro_sens = sens; HX.gyro_flags = fl;

@@ -65,6 +65,9 @@ enum class ThorAction(val title: String, val description: String) {
     FOCUS_SWITCH_DOWN("Controller to the bottom screen", "The controller now works the bottom screen"),
     FOCUS_LOCK_TOGGLE("Lock the controller", "Keep the controller on its screen: touching the other one won't move it"),
     KEYBOARD("Keyboard & mouse", "Keys and a trackpad for the game, on the other screen"),
+    /** 1.5.1 (kb, GitHub #160): Wayfinder Keyboard's keys for the text box in use, on a combo; the same combo hides them.
+     *  Never bound by default. */
+    SHOW_KEYBOARD("Show the keyboard", "Wayfinder Keyboard's keys for the text box in use. The same combo hides them"),
     QUICK_MENU("Quick panel", "Brightness, volume, performance, fan and your shortcuts on the bottom screen, or on the TV or monitor you play on"),
     BRIGHTER("Brighter", "Both screens brighter, keeping their difference"),
     DIMMER("Dimmer", "Both screens dimmer, keeping their difference"),
@@ -126,7 +129,8 @@ object ActionRegistry {
         ThorAction.RECORD_SCREEN, ThorAction.CLOSE_OTHER, ThorAction.AYN_DRAWER, ThorAction.HOME_HERE,
         ThorAction.SWIPE_UP, ThorAction.SWIPE_DOWN, ThorAction.SWIPE_LEFT, ThorAction.SWIPE_RIGHT,
         ThorAction.TOGGLE_TOP_SCREEN, ThorAction.WAYFINDER_OFF, ThorAction.NOTHING,
-        ThorAction.GUIDE_BUTTON, ThorAction.BOTH_DARK, ThorAction.MEDIA_PLAY_PAUSE, ThorAction.MEDIA_NEXT, ThorAction.MEDIA_PREVIOUS -> true
+        ThorAction.GUIDE_BUTTON, ThorAction.BOTH_DARK, ThorAction.MEDIA_PLAY_PAUSE, ThorAction.MEDIA_NEXT, ThorAction.MEDIA_PREVIOUS,
+        ThorAction.SHOW_KEYBOARD -> true                                // 1.5.1 (kb)
         else -> false
     }
 }

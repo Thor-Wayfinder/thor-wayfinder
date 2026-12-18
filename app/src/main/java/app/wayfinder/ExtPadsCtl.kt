@@ -416,11 +416,13 @@ object ExtPadsCtl {
         version.intValue++                                      // the away rows and pages say the new keep
     }
 
-    /** Aim with motion: stick (0 off · 1 left · 2 right), sensitivity 1..50, flags (1 invert x · 2 invert y · 4 swap).
+    /** Aim with motion: stick (0 off · 1 left · 2 right), sensitivity 1..250 (1.5.1; was 1..50), flags (1 invert x · 2 invert y · 4 swap).
      *  dev build 16 (WP4): a data class — its page's value ([gyro]) or one game's / app's ([gyroFor], critique M4). */
-    /** Aim with motion's sensitivity: its range and the value before any change; 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
+    /** Aim with motion's sensitivity: its range and the value before any change; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
     const val GYRO_MIN = 1
-    const val GYRO_MAX = 50
+    /** 1.5.1: full stick at about 16 °/s, the Thor's ×10 reach (was 50); 10 stays the default. Mirrors wfhid's
+     *  HX_GYRO_SENS_MAX (GyroRangeTest). */
+    const val GYRO_MAX = 250
     const val GYRO_DEFAULT = 10
     data class Gyro(val stick: Int = 0, val sens: Int = GYRO_DEFAULT, val flags: Int = 0) {
         /** As stored ("gyro_<key>") and sent ("E gyro <key> <wire>"). */

@@ -11,7 +11,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.PowerManager
@@ -26,7 +25,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.app.NotificationCompat
 import java.util.concurrent.ConcurrentHashMap
 
-/** Screens back after a restart (maybeRestoreLayoutAtBoot): 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
+/** Screens back after a restart (maybeRestoreLayoutAtBoot): 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
 internal object BootRestore {
     /** How long after the service starts the screens are put back (AYN's boot launches settle first). */
     const val WAIT_MS = 20_000L
@@ -38,7 +37,7 @@ class ForegroundAppService : AccessibilityService() {
 
     companion object {
         private const val TAG = "ThorFgSvc"
-        /** The AYN button's hold (no combos on it); 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
+        /** The AYN button's hold (no combos on it); 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
         internal const val AYN_HOLD_MS = 600L
         private const val PRIMARY_DISPLAY = 0   // built-in main (top) screen
         /** GitHub #150: the one look at the screens' homes after the service connects ([seedLauncherFronts]). */
@@ -67,6 +66,9 @@ class ForegroundAppService : AccessibilityService() {
         /** GitHub #153: the screens now ([Screens], one source of truth), written by [refreshDisplays] only. */
         @Volatile var screens: ScreenState = ScreenState.NONE
             private set
+        /** 1.5.1 (final review): [refreshDisplays] has read the screens once in this process ([screens] is no longer NONE's
+         *  guess); its first read compares with the layout the last process saw instead. */
+        @Volatile private var screensRead = false
         /** [screens] as Compose state, set on the main thread (refreshDisplays also runs on threads): a page that reads it is
          *  drawn again when a TV comes or goes, as [Dock.dockedForUi]. Null before the service read the screens ([Screens.now]). */
         private val screensState = androidx.compose.runtime.mutableStateOf<ScreenState?>(null)
@@ -75,6 +77,16 @@ class ForegroundAppService : AccessibilityService() {
         fun screensChanged() { instance?.let { s -> s.handler.post { s.refreshDisplays() } } }
         /** GitHub #153: where the user looks now ([mainScreen]); the top screen when the service doesn't run. Any thread. */
         fun mainScreenNow(): Int = instance?.mainScreen() ?: PRIMARY_DISPLAY
+        /** 1.5.1 (device pass 2026-12-13, GitHub #156): the controller back onto the open panel's screen, when it takes the
+         *  controller. ClusterTune's list opened on the panel after an Allow tapped on the other screen: that tap had moved the
+         *  focus there, and B went to ClusterTune (it closed) while the list stayed open. Any thread. */
+        fun panelFocusBack() {
+            val s = instance ?: return
+            s.handler.post {
+                val d = QuickPanelWindow.displayId
+                if (QuickPanelWindow.isOpen && QuickPanelWindow.takes && d != null) s.focusPanel(d, 0)
+            }
+        }
 
         @Volatile private var instance: ForegroundAppService? = null
         /** 1.5-beta3 (bottom_black): the process's uncaught-exception hook is in (once): a crash takes every black cover down
@@ -241,6 +253,40 @@ class ForegroundAppService : AccessibilityService() {
             }.getOrNull()
         }
 
+        /** 1.5.1 (GitHub #169): where [pkg]'s focused text box is on screen [display] (that screen's pixels), for the half-screen
+         *  keys' half ([app.wayfinder.keyboard.KeyboardRules.keysArea]); null when accessibility shows none there (a game that
+         *  draws its own box). The same walk as [editorDisplay], that screen's windows only, never a keyboard window nor an
+         *  accessibility overlay (Wayfinder's own: no getRoot on them). getRoot waits on the app in front (the #159 stalls):
+         *  never on the main thread, [editorBoundsLater] reads it. */
+        private fun editorBounds(s: ForegroundAppService, pkg: String, display: Int): android.graphics.Rect? =
+            runCatching {
+                val wins = s.windowsNow()?.get(display) ?: return@runCatching null
+                wins.firstNotNullOfOrNull { w ->
+                    if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD || w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return@firstNotNullOfOrNull null
+                    val root = w.root
+                    if (root == null || root.packageName != pkg) null
+                    else root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+                        ?.let { n -> android.graphics.Rect().also { n.getBoundsInScreen(it) } }
+                }
+            }.getOrNull()
+
+        /** 1.5.1 (GitHub #169, review): [editorBounds] read on [editorReads], off the main thread (a slow app in front stalled the
+         *  pad tick and the keys there); [done] on the main thread with the box (null: none). False: no service, or the read
+         *  couldn't start ([done] never runs: the keys keep the lower half). Main thread. */
+        fun editorBoundsLater(pkg: String, display: Int, done: (android.graphics.Rect?) -> Unit): Boolean {
+            val s = instance ?: return false
+            return try {
+                s.editorReads.execute {
+                    val t0 = android.os.SystemClock.uptimeMillis()
+                    val r = editorBounds(s, pkg, display)
+                    val ms = android.os.SystemClock.uptimeMillis() - t0
+                    if (ms >= 500) Log.i(TAG, "editor read slow: $ms ms")
+                    s.handler.post { done(r) }
+                }
+                true
+            } catch (e: java.util.concurrent.RejectedExecutionException) { false }
+        }
+
         /** Open a game's companion on the bottom screen now. 1.5-beta3 dfix (GSL-040): asked from a Wayfinder page ("Open it
          *  now", [takes]), it takes the controller as the Hub does ([CompanionActivity.EXTRA_TAKES]); the automatic one beside
          *  a game and the in-game guide's "Full page" never do (the game keeps it). */
@@ -319,7 +365,14 @@ class ForegroundAppService : AccessibilityService() {
         /** The app the quick panel was opened over (for "Now playing" and "Keep for this game"). b19 (V02): its rule is
          *  [appOn]'s, which an "Open Wayfinder" combo reads too. */
         fun panelApp(): String? = instance?.let { s -> s.appOn(s.panelReturnTo ?: PRIMARY_DISPLAY) }
-        /** 1.5-beta3 (panel rework SPEC 2.6, 7.4): the Hub's "Arrange on the panel" / "Show me how": the panel starts so
+        /** 1.5.1 (final review): [panelApp] with the screen it is on, for the "Close this app" tile: read once per panel
+         *  opening ([PanelShortcuts.startPanel]); the tile's name and its close use this one target. */
+        fun panelTarget(): Pair<Int, String>? = instance?.let { s -> s.appAndScreenOn(s.panelReturnTo ?: PRIMARY_DISPLAY) }
+        /** 1.5.1 (final review): the "Close this app" tile's close: exactly the [target] the tile named ([closeCurrentApp]). */
+        fun closePanelApp(target: Pair<Int, String>) { instance?.let { s -> s.handler.post { s.closeCurrentApp(target = target) } } }
+        /** 1.5.1 (GitHub D165): the "Power off" tile's second press ([powerOffNow]). */
+        fun powerOff() { instance?.powerOffNow() }
+        /** 1.5-beta3 (panel rework): the Hub's "Arrange on the panel" / "Show me how": the panel starts so
          *  ([QuickPanelWindow.ask]: now when open, else at the next opening), then opens if it is closed. */
         fun openQuickPanel(start: PanelStart) {
             instance?.let { s -> s.handler.post {
@@ -348,9 +401,6 @@ class ForegroundAppService : AccessibilityService() {
         /** 1.5-beta4 (T3): an app's window is on display [d] ([appWindowOn]: a TV with its own content; none = it mirrors the top
          *  screen). False with the service off. The keyboard asks it only with a TV and a field on the top screen. */
         fun ownAppsOn(d: Int): Boolean = instance?.appWindowOn(d) == true
-
-        /** Clear background app tasks (keeps launcher, this app, and on-screen apps). */
-        fun requestClearAll(): Boolean = instance?.startClearInBackground() ?: false
 
         /**
          * Single execution path for every action, whether triggered by the UI,
@@ -407,6 +457,8 @@ class ForegroundAppService : AccessibilityService() {
                 ThorAction.FOCUS_LOCK_TOGGLE -> { svc.handler.post { svc.toggleFocusLock() }; true }
                 ThorAction.SCREENSHOT -> { svc.handler.post { svc.takeScreenshot() }; true }
                 ThorAction.KEYBOARD -> { svc.handler.post { svc.toggleInputDeck() }; true }
+                // 1.5.1 (kb, GitHub #160): Wayfinder Keyboard's keys for the box in use; the same combo hides them
+                ThorAction.SHOW_KEYBOARD -> { svc.handler.post { svc.showKeyboardByCombo() }; true }
                 ThorAction.BRIGHTER -> { svc.stepBrightness(+1); true }
                 ThorAction.DIMMER -> { svc.stepBrightness(-1); true }
                 ThorAction.TOP_BRIGHTER -> { svc.stepBrightness(+1, PRIMARY_DISPLAY); true }
@@ -528,6 +580,20 @@ class ForegroundAppService : AccessibilityService() {
     private fun refuse(words: String) {
         Log.d(TAG, "screens: layout ${screens.layout}, refused: $words")
         Overlays.pill(words, CueOrigin.Screen(mainScreen()))
+    }
+
+    /** 1.5.1 (kb, GitHub #160): the "Show the keyboard" combo: the keys up = they close; else they open for the text box in
+     *  use. Wayfinder Keyboard not the keyboard in use (its service runs only then), or no box: a pill says so, nothing else
+     *  changes. Main thread. */
+    private fun showKeyboardByCombo() {
+        val ime = app.wayfinder.keyboard.ThorKeyboardService.instance
+        when (app.wayfinder.keyboard.KeyboardRules.comboAsk(service = ime != null, visible = ime?.keysUp() == true, box = ime?.hasBox() == true)) {
+            app.wayfinder.keyboard.KeyboardRules.ComboAsk.CLOSE -> ime?.close()
+            app.wayfinder.keyboard.KeyboardRules.ComboAsk.SHOW -> ime?.showByCombo()
+            app.wayfinder.keyboard.KeyboardRules.ComboAsk.NOT_IN_USE ->
+                refuse(app.wayfinder.keyboard.KeyboardWords.notInUse(Nav.place(HubPage.KEYBOARD, inWayfinder = true)))
+            app.wayfinder.keyboard.KeyboardRules.ComboAsk.NO_BOX -> refuse(app.wayfinder.keyboard.KeyboardWords.NO_BOX)
+        }
     }
 
     /** Where Wayfinder's own window opens (Screens › Where Wayfinder opens): two screens, the top or the bottom one as chosen
@@ -1048,10 +1114,9 @@ class ForegroundAppService : AccessibilityService() {
     )
 
 
-    /** The app that really has the controller (its top window), null for Wayfinder itself. */
-    private fun controllerApp(): String? {
-        val d = controllerDisplay()
-        val top = appOnDisplay(d)
+    /** The app that really has the controller (its top window), null for Wayfinder itself. Main thread: [top] is what the
+     *  tick's read found on the controller's screen [d] (1.5.1, GitHub #159: read on [tickReads], not here). */
+    private fun controllerApp(d: Int, top: String?): String? {
         tickTop = d to top                       // GitHub #150: what was read, and where (the tick's fill)
         wayfinderOnTop = top == packageName
         // #150: the screen it read, not buttonHost.currentApp() (that one now has the home's combos): the tick as before
@@ -1140,12 +1205,54 @@ class ForegroundAppService : AccessibilityService() {
     private var waitTicks = 0
     private var lastProfileKey: String? = null
     private var lastOrderKey: String? = null
+    /** 1.5.1 (GitHub #159): one read of the tick at a time; a stop drops a read on its way ([PadTickGate]). Main thread. */
+    private val padTick = PadTickGate()
+    /** 1.5.1 (GitHub #159): the tick's window read (getWindowsOnAllDisplays + getRoot, which wait on the app in front: 2 s
+     *  stalls of the main thread were seen there). One daemon thread at most, gone when idle. */
+    /** 1.5.1 (GitHub #169, review): the half-screen keys' read of the text box ([editorBoundsLater]), off the main thread as
+     *  [tickReads]. One daemon thread at most, gone when idle. */
+    private val editorReads = java.util.concurrent.ThreadPoolExecutor(0, 1, 5, java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue()) { r -> Thread(r, "wf-editor-read").apply { isDaemon = true } }
+    private val tickReads = java.util.concurrent.ThreadPoolExecutor(0, 1, 5, java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue()) { r -> Thread(r, "wf-tick-read").apply { isDaemon = true } }
+    /** 1.5.1 (GitHub #161, review): "When unused"'s reads (the look for an app's own screen, the timer's end owner read), on
+     *  a thread of their own: on [editorReads] a slow owner read held the half-screen keys' read back. One daemon thread at
+     *  most, gone when idle. */
+    private val idleReads = java.util.concurrent.ThreadPoolExecutor(0, 1, 5, java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue()) { r -> Thread(r, "wf-idle-read").apply { isDaemon = true } }
+    /** Main thread: the tick stops; a read on its way (#159) lands nowhere (nothing loaded asleep, the layer not restarted). */
+    private fun stopPadTick() { handler.removeCallbacks(padProfileTick); padTick.stop() }
+    /** Main thread: a fresh tick now; a read on its way (#159) lands nowhere, the fresh tick runs right after it. */
+    private fun kickPadTick() { stopPadTick(); handler.post(padProfileTick) }
     private val padProfileTick = object : Runnable {
         override fun run() {
+            if (padTick.run() == PadTickGate.Run.WAIT) return          // 1.5.1 (#159): one read at a time
+            val d = controllerDisplay(); val g = padTick.gen
+            if (!mayReadWindows()) { land(g, d, null); return }        // the start-asleep hold, decided on the main thread as before
+            try {
+                tickReads.execute {
+                    var top: String? = null
+                    val t0 = android.os.SystemClock.uptimeMillis()
+                    try { top = appOnDisplay(d) }                       // the a11y reads that wait on the app in front, off main
+                    finally {
+                        val ms = android.os.SystemClock.uptimeMillis() - t0
+                        if (ms >= 1000) Log.i(TAG, "tick read slow: $ms ms")
+                        val t = top; handler.post { land(g, d, t) }     // ALWAYS lands, or the tick stops for good
+                    }
+                }
+            } catch (e: java.util.concurrent.RejectedExecutionException) { padTick.failed() }
+        }
+        /** Main thread: the rest of the tick, on what the read found ([top] on the controller's screen [d], read under [g]). */
+        fun land(g: Int, d: Int, top: String?) {
+            when (padTick.landed(g, d, controllerDisplay())) {
+                PadTickGate.Landed.DROP -> return
+                PadTickGate.Landed.AGAIN -> { handler.post(this); return }
+                PadTickGate.Landed.APPLY -> {}
+            }
             // The REAL top app of the controller's screen: the tracked one ignores Wayfinder's own
             // windows, so with the Hub open over a game the game's remap applied to the Hub — A
             // became B (= Back) in the remap editor itself (2026-09-24). Wayfinder never gets one.
-            val app = controllerApp()
+            val app = controllerApp(d, top)
             // GitHub #150: a home never seen on the controller's screen (its event lost to the 100 ms throttle, a start with the
             // screen off): the top window just read fills it. Fill only (a PiP or a dialog over a home must not clear it); never
             // in a move or Recents (Recents is the launcher's)
@@ -2398,6 +2505,7 @@ class ForegroundAppService : AccessibilityService() {
             when (i.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     screenOn = false
+                    idleOwnScreens = null   // 1.5.1 (review): a sleep can come before the next look; the first look after the wake only notes
                     ScreenLog.screensOff()                                     // 1.5 (GitHub #159)
                     endMouseMode(MouseModeRules.End.SLEEP)                     // 1.5-beta4 (item 8, H9 vi): sleep ends Mouse mode
                     app.wayfinder.deck.DeckHold.end(app.wayfinder.deck.DeckHoldRules.End.SCREEN_OFF)   // b19 (H1a): the controller back to the game
@@ -2413,7 +2521,7 @@ class ForegroundAppService : AccessibilityService() {
                     SoundRecorder.screenOff()                                  // 1.5-beta3 (F20): a recording with sound stops and saves
                     // b18i (D1): a game the screens' going off paused isn't one that paused itself for Game controls
                     pauseWatch = null; pauseFor = null
-                    handler.removeCallbacks(padProfileTick)
+                    stopPadTick()
                     MainWatch.setActive(false)                                 // 1.5-beta3 (bottom_black M2): the heartbeat rests
                 }
                 Intent.ACTION_SCREEN_ON -> {
@@ -2439,8 +2547,9 @@ class ForegroundAppService : AccessibilityService() {
                     lowWatch()
                     app.wayfinder.lights.StickLights.resume(this@ForegroundAppService); SleepEngine.onScreenOn(); GyroEngine.setScreenOn(true)
                     WifiScanGuard.onScreenOn()                                 // 1.5-beta4: one more look at the Wi-Fi scanner
+                    MemGuard.onScreenOn()                                      // 1.5.1 (ram-g): a waiting switch looks for its quiet moment
                     applyFps()     // the lights ask for the screen colour again themselves
-                    handler.removeCallbacks(padProfileTick); handler.post(padProfileTick)
+                    kickPadTick()
                     if (lockOnWake) { lockOnWake = false; handler.postDelayed({ applyFocusLock(announce = false) }, 300) }
                     focusOnWake?.let { d -> focusOnWake = null; handler.postDelayed({ focusDisplay(d) { syncFocusModel() } }, 300) }
                     // fix round b4f (GitHub #150 ANR loop): what a start asleep owes the wake; at the unlock if locked (review)
@@ -2560,17 +2669,19 @@ class ForegroundAppService : AccessibilityService() {
         } catch (e: Exception) { sampling = false }
     }
 
-    /** 1.5-beta3 (panel rework SPEC 7.4): the apps on the screens (no home, nothing ignored) for This session's clock
+    /** 1.5-beta3 (panel rework): the apps on the screens (no home, nothing ignored) for This session's clock
      *  ([PanelSession.seen]), with the battery when they changed. */
     private fun sessionsSeen() {
         val on = displayApps.values.filter { Shell.isPkg(it) && it !in launcherPackages && it !in ignoredPackages }.toSet()
         if (on == sessionsOn) return   // only a change says anything (it notes who came and who left)
+        // 1.5.1 (ram-c): a game left the screens: the memory kill log reads a few seconds later (homes are not in here)
+        if (((sessionsOn ?: emptySet()) - on).any { p -> gameApps.getOrPut(p) { GameApps.isGame(this, p) } }) MemLog.gameLeft()
         sessionsOn = on
         PanelSession.seen(on, android.os.SystemClock.elapsedRealtime(), batteryPercent())
     }
     private var sessionsOn: Set<String>? = null
 
-    /** 1.5-beta3 (SPEC 7.4): the battery's charge (%) from the sticky ACTION_BATTERY_CHANGED (no receiver kept); null = unknown. */
+    /** 1.5-beta3 (panel rework): the battery's charge (%) from the sticky ACTION_BATTERY_CHANGED (no receiver kept); null = unknown. */
     private fun batteryPercent(): Int? = runCatching {
         val i = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return@runCatching null
         val level = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
@@ -2579,6 +2690,9 @@ class ForegroundAppService : AccessibilityService() {
     }.getOrNull()
 
     private fun onTopAppMaybeChanged() {
+        // 1.5.1 (ram-g): a quiet moment starts over when the apps on the screens change, or during a swap (before the swap's
+        // return). Device pass: checkIdle calls this every 2 s, so a bare call here never let a quiet moment come
+        MemGuard.topChanged(if (swapInProgress) null else displayApps.toSortedMap().toString())
         if (swapInProgress) return   // displayApps churns mid-swap; the watcher catches up
         QuickPanelWindow.displayId?.let { d -> if (displayApps[d] != panelOver && displayApps[d] != null) QuickPanelWindow.close() }
         NavBarGuard.poke()           // 1.3 (GitHub #23): a navigation bar that came back although hidden
@@ -2590,7 +2704,7 @@ class ForegroundAppService : AccessibilityService() {
         applyDnd()
         applyFps()
         applyLights()
-        sessionsSeen()               // 1.5-beta3 (panel rework SPEC 7.4): This session's clock
+        sessionsSeen()               // 1.5-beta3 (panel rework): This session's clock
         // 1.3 (GitHub #25): the game inside an emulator counts — detected a moment later, it re-applies
         // GitHub #150: one source with topAppPolicy (a home at Usual too, so Off → Usual edited at home is seen)
         val top = policyApp()?.let { GameProfiles.activeKey(it) }
@@ -2637,17 +2751,78 @@ class ForegroundAppService : AccessibilityService() {
     /** Re-apply after the user edits the policy of the app that's on top right now. */
     fun reapplyTopAppPolicy() = handler.post { policyTopApp = null; onTopAppMaybeChanged() }
 
+    /** 1.5.1 (review): the timer's end read of the covering second screen's owner (its Keep on), off the main thread: the read
+     *  for which end and the owner it found ([checkIdle]; its rule is read at use, on the main thread), and one on its way.
+     *  Main thread. */
+    private var idleOwnerRead: Pair<HomeScreenApps.IdleEnd, String?>? = null
+    private var idleOwnerAsked = false
+    /** 1.5.1 (GitHub #161, review): the app second screens ([presentationWindows]) seen on the bottom screen
+     *  [idleOwnScreensOn] at the last look, by window id (null: no look yet), and a look on its way. Main thread. */
+    private var idleOwnScreens: Set<Int>? = null
+    private var idleOwnScreensOn = -1
+    private var idleScanAsked = false
+
+    /** 1.5.1 (GitHub #161, review): looks for an app's own screen on the bottom screen [second], on [idleReads] (the window
+     *  list only, never a window's root), one look at a time; [ownScreensLanded] on the main thread. Main thread. */
+    private fun lookForOwnScreens(second: Int) {
+        // 1.5.1 (review): not while the screens sleep (no use to see); what shows at the wake is only noted
+        if (!screenOn) { idleOwnScreens = null; return }
+        if (idleScanAsked) return
+        idleScanAsked = true
+        try {
+            idleReads.execute {
+                val ids = runCatching { presentationWindows(second)?.map { it.id }?.toSet() }.getOrNull()
+                handler.post { idleScanAsked = false; if (ids != null && instance === this) ownScreensLanded(second, ids) }
+            }
+        } catch (e: java.util.concurrent.RejectedExecutionException) { idleScanAsked = false }
+    }
+
+    /** 1.5.1 (GitHub #161, review): an app that starts showing its own screen on the bottom (a new one of [ids]) is use: "When
+     *  unused" counts from now, and the timer's own cover lifts ([HomeScreenApps.timerCoverLifts]), never the user's blank,
+     *  Both dark, Dock's or a top app's Off. One that stays shown is no use (an emulator shows one all the time: the timer
+     *  still turns the bottom off). Wayfinder's own (the Hub's companion screen) never counts. Main thread. */
+    private fun ownScreensLanded(second: Int, ids: Set<Int>) {
+        val b = blanker ?: return
+        if (second != idleOwnScreensOn) { idleOwnScreensOn = second; idleOwnScreens = null }
+        val seen = idleOwnScreens
+        val blanked = b.isBlanked(second)
+        idleOwnScreens = HomeScreenApps.ownScreensSeen(seen, ids, blanked)
+        if (secondDisplayId() != second || !AppSettings.idleBlankEnabled || MainActivity.companionShowing()) return
+        if (!HomeScreenApps.newOwnScreen(seen, ids)) return
+        idleAppAt = android.os.SystemClock.uptimeMillis()
+        if (bothDarkState.policyMayAct() && HomeScreenApps.timerCoverLifts(idleBlanked, blanked,
+                dock = Dock.holdsBlank(second, b::isBlanked), topOff = topAppPolicy() == SecondScreenPolicy.BLANK)) {
+            Log.d(TAG, "idle: an app shows its own screen on the bottom, waking display $second")
+            b.wake(second, ScreenLog.Why.WHEN_UNUSED); idleBlanked = false
+        }
+    }
+
     private fun checkIdle() {
         onTopAppMaybeChanged()  // backstop for events missed mid-swap
-        if (!bothDarkState.policyMayAct()) return   // 1.5-beta3 (D-17): Both dark is the user's; the idle timer leaves it alone
+        if (!bothDarkState.policyMayAct()) { idleOwnScreens = null; return }   // 1.5-beta3 (D-17): Both dark is the user's; the idle timer leaves it alone (1.5.1 review: no look meanwhile, the first one after only notes)
         val second = secondDisplayId() ?: return
         val b = blanker ?: return
         // An app that asked to keep the 2nd screen on suspends the idle timer.
-        if (topAppPolicy() == SecondScreenPolicy.KEEP_ON) return
-        if (!AppSettings.idleBlankEnabled) {
-            if (idleBlanked) { b.wake(second, ScreenLog.Why.WHEN_UNUSED); idleBlanked = false }
+        // 1.5.1 (GitHub #161): the app on the bottom screen too, not only the top's (HomeScreenApps.idleKeptOn); a cover the
+        // timer put up before it came (or came back) there lifts again, never the user's own blank, an Off or Dock's
+        if (HomeScreenApps.idleKeptOn(topAppPolicy(), displayApps[second]?.let { GameProfiles.effective(it).second }, null)) {
+            // review: never under a top app's Off (its rule found the timer's cover up and kept it: coverStep KEEP)
+            if (idleBlanked && b.isBlanked(second) && !Dock.holdsBlank(second, b::isBlanked) && topAppPolicy() != SecondScreenPolicy.BLANK) {
+                Log.d(TAG, "idle: an app with Keep on is on the bottom screen, waking display $second")
+                b.wake(second, ScreenLog.Why.APP_RULE)
+                idleBlanked = false
+            } else if (!b.isBlanked(second)) idleBlanked = false
+            // 1.5.1 (review): the timer's cover kept up here (under a top app's Off, or Dock's) stays the timer's. Cleared
+            // anyway, nothing lifted it once the Off app left; now cleared only when it was woken or is gone
+            idleOwnScreens = null   // 1.5.1 (review): no look meanwhile; the first one after only notes what is there
             return
         }
+        if (!AppSettings.idleBlankEnabled) {
+            if (idleBlanked) { b.wake(second, ScreenLog.Why.WHEN_UNUSED); idleBlanked = false }
+            idleOwnScreens = null   // 1.5.1 (review): as above
+            return
+        }
+        lookForOwnScreens(second)   // 1.5.1 (GitHub #161, review): an app starting its own screen on the bottom is use
         // typing with the controller on the bottom-screen keyboard / deck: no touches, but in use
         // (the black cover went over the keyboard — review 2026-09-25)
         if (keyboardOverlay?.displayId == second || inputDeck?.isShowing == true) return
@@ -2667,12 +2842,40 @@ class ForegroundAppService : AccessibilityService() {
         val threshold = AppSettings.idleBlankSeconds * 1000L
         if (!b.isBlanked(second)) {
             if (idleMs >= threshold) {
+                // 1.5.1 (GitHub #161): an app whose second screen covers the bottom (its activity elsewhere) and says Keep on
+                // counts as use. Read only here, at the timer's end: the owner's read is a call into its app (frontOf's note);
+                // a kept screen is looked at again one full time later, not every 2 s. An unknown owner ("") never counts
+                // 1.5.1 (review): that read waits on the owner's app (2 s on a busy emulator, the GitHub #159 stalls): made on
+                // [idleReads], one at a time, it lands as [idleOwnerRead] for this very end (the screen, its app, its last use:
+                // [HomeScreenApps.IdleEnd]). The next check uses it, all of the above looked at again by then
+                val end = HomeScreenApps.IdleEnd(second, app, last)
+                val read = idleOwnerRead?.takeIf { it.first == end }
+                when (HomeScreenApps.idleOwnerStep(fits = read != null, asked = idleOwnerAsked)) {
+                    HomeScreenApps.OwnerStep.WAIT -> return
+                    HomeScreenApps.OwnerStep.ASK -> {
+                        idleOwnerAsked = true
+                        try {
+                            idleReads.execute {
+                                val got = runCatching { presentationOwner(second)?.takeIf { it.isNotEmpty() } }.getOrNull()
+                                handler.post { idleOwnerAsked = false; idleOwnerRead = end to got }
+                            }
+                        } catch (e: java.util.concurrent.RejectedExecutionException) { idleOwnerAsked = false }
+                        return
+                    }
+                    HomeScreenApps.OwnerStep.USE -> idleOwnerRead = null
+                }
+                // 1.5.1 (review): the owner only was read; its rule is read now, so an edit made since the read counts
+                val cover = read?.second?.let { GameProfiles.effective(it).second }
+                if (HomeScreenApps.idleKeptOn(null, null, cover)) { idleAppAt = now; idleBlanked = false; return }
                 Log.d(TAG, "idle ${idleMs}ms ≥ ${threshold}ms → auto-blank display $second")
                 b.blank(second, ScreenLog.Why.WHEN_UNUSED); idleBlanked = true
             } else idleBlanked = false
-        } else if (idleBlanked && idleMs < threshold && !AppSettings.wakeDoubleTap) {
+        } else if (HomeScreenApps.timerCoverLifts(idleBlanked, blanked = true, dock = Dock.holdsBlank(second, b::isBlanked),
+                topOff = topAppPolicy() == SecondScreenPolicy.BLANK) && idleMs < threshold && !AppSettings.wakeDoubleTap) {
             // A touch arrived after our auto-blank (backstop; the overlay's own
             // tap-to-wake usually beats us to it) → wake.
+            // 1.5.1 (review): only the timer's own cover, never under a top app's Off or Dock's blank (a Keep on app that
+            // left the bottom restarts the count, it is no touch); a real tap still wakes through the cover's own tap-to-wake
             Log.d(TAG, "touch after auto-blank → wake display $second")
             b.wake(second, ScreenLog.Why.WHEN_UNUSED); idleBlanked = false
         }
@@ -2727,7 +2930,7 @@ class ForegroundAppService : AccessibilityService() {
         }.apply { isDaemon = true }.start()
         PadLayerCtl.mouseMode(this, true)
         ExtPadsCtl.refreshOwn(this)
-        handler.removeCallbacks(padProfileTick); handler.post(padProfileTick)
+        kickPadTick()
         vibrateShort()
         val look = ButtonNames.lookOfSrc(src)
         // 1.5-beta4 (fix round; 2026-12-03): the triggers the remap really binds and the stick clicks that turn it off,
@@ -2754,7 +2957,7 @@ class ForegroundAppService : AccessibilityService() {
         // loaded asleep: the controls stay cleared (above) until the wake's tick sets the app's. A new spec sent to wfpad at
         // screen off made it press again on the copy what was still held (a trigger's key could wake the Thor) and say where
         // the sticks were (a game's mouse stick then made a new Trackpad asleep)
-        if (end.restoresLayer && end != MouseModeRules.End.SLEEP) { handler.removeCallbacks(padProfileTick); handler.post(padProfileTick) }
+        if (end.restoresLayer && end != MouseModeRules.End.SLEEP) kickPadTick()
         if (end.says) { vibrateShort(); Overlays.pill(MouseModeRules.OFF, CueOrigin.Press(src), group = "mouse", done = true) }
     }
     /** A game controller Android sees that isn't the Thor's own (AYN's 2020 pads) nor virtual: one Wayfinder could read. */
@@ -2780,13 +2983,21 @@ class ForegroundAppService : AccessibilityService() {
         else handler.post { performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) }
     }.apply { isDaemon = true }.start()
 
+    /** 1.5.1 (GitHub D165): power off from the panel ("Power off" tile, two presses): Android's clean shutdown through the
+     *  root bridge (`svc power shutdown`, a clean shutdown), else Android's own power menu, which asks itself. */
+    private fun powerOffNow() = Thread {
+        Log.d(TAG, "power off: from the panel (bridge ${PServiceBridge.isAvailable()})")
+        if (PServiceBridge.isAvailable()) PServiceBridge.exec("svc power shutdown")
+        else handler.post { performGlobalAction(GLOBAL_ACTION_POWER_DIALOG) }
+    }.apply { isDaemon = true }.start()
+
     // ── AYN's native screen mode ─────────────────────────────────────────
     // Long-press on the AYN button makes AYN's assistant blank a screen with its
     // own touch-swallowing overlay ("primaryScreenTopLayout"), recorded in
     // Settings.System `dual_screen_display_mode`: 0 both on, 1 bottom off, 2 top
     // off. Waking via Wayfinder resets it to 0, so our gesture/toggle also undo AYN's blank.
     // 1.5 (GitHub #159): read and written in one place ([AynMode]): read directly first, else through the system service
-    // (the old note here said apps can't read it; THOR_PLATFORM_NOTES §2 says AYN's System keys are readable); each write
+    // (the old note here said apps can't read it; AYN's System keys are readable by apps); each write
     // of 0 says why in the Screen log; [AynModeWatch] undoes AYN's bottom-off as it comes on.
     private fun aynScreenMode(): Int = AynMode.read(this) ?: 0
 
@@ -2951,8 +3162,9 @@ class ForegroundAppService : AccessibilityService() {
         if (turningOff) return                          // a second press while it goes
         turningOff = true
         Setup.markOffByUser(this)
-        // the tick's follow() would start the input layer again before we go (it flips after 1.5 s)
-        handler.removeCallbacks(padProfileTick)
+        // the tick's follow() would start the input layer again before we go (it flips after 1.5 s); 1.5.1 (#159): and a read
+        // on its way lands nowhere
+        stopPadTick()
         endMouseMode(MouseModeRules.End.WAYFINDER_OFF)  // 1.5-beta4 (item 8): before the layer pauses
         PadLayerCtl.pauseForOff(this)                   // AYN's own controller comes back; the mode is kept
         Overlays.pill("Wayfinder is off: open Wayfinder to turn it back on", CueOrigin.Press(ButtonNames.handSrc))
@@ -2962,7 +3174,7 @@ class ForegroundAppService : AccessibilityService() {
         handler.postDelayed({ runCatching { disableSelf() }.onFailure {
             Log.w(TAG, "disableSelf: $it"); turningOff = false; Setup.clearOffByUser(this@ForegroundAppService)
             PadLayerCtl.resumeAfterOff(this@ForegroundAppService, send = true)
-            handler.removeCallbacks(padProfileTick); handler.post(padProfileTick) } }, 1500)
+            kickPadTick() } }, 1500)
     }
     private var turningOff = false
 
@@ -3214,7 +3426,7 @@ class ForegroundAppService : AccessibilityService() {
         runCatching { getSystemService(DisplayManager::class.java).registerDisplayListener(screensWatch, handler) }
         MainWatch.started()                            // 1.5 (rc3 device nit): no "busy" line for Wayfinder's own start
         MainWatch.setActive(screenOn)                  // 1.5-beta3 (bottom_black M2): the main thread's heartbeat (logs only)
-        handler.postDelayed({ checkAynBottomOff(0, start = true) }, 5_000)   // bottom screen black, M5: once at the start (backstop)
+        handler.postDelayed({ checkAynBottomOff(0, start = true) }, 5_000)   // bottom_black M5: once at the start (backstop)
         focusCue?.dismissAll()                         // a reconnect must not orphan the old cue's pills
         // dev build 17 (WP10): the one overlay host — on the one controllerDisplay(), the displays that exist now
         focusCue = FocusCue(this, ctlDisplay = { controllerDisplay() },
@@ -3243,10 +3455,16 @@ class ForegroundAppService : AccessibilityService() {
         handler.postDelayed({ applyLights(force = true) }, 1500)
         screenshotter = Screenshotter(this)
         AppSettings.init(this)
+        // 1.5.1 (ram-b): a lighter, staggered start (RestartRules): three non-essential starts wait 3 s, longer after repeated
+        // memory closes (its line goes in the Screen log just below)
+        val start = StartGuard.begin(this)
         // 1.5 (GitHub #159): the Screen log (after the settings: its start line names whose the AYN button is), then the watch
         // on AYN's screen mode and the screens' power
         ScreenLog.init(this)
         ScreenLog.started(BuildConfig.VERSION_NAME, AppSettings.aynButtonOurs)
+        if (start.quiet) ScreenLog.lightStart(start.kills, start.deferMs / 1000)   // 1.5.1 (ram-b)
+        // 1.5.1 (ram-c): what Android closed for memory, read 20 s after the start (the Screen log)
+        MemLog.start(this, launchers = { launcherPackages.toSet() }, isGame = { p -> gameApps.getOrPut(p) { GameApps.isGame(this, p) } })
         AynModeWatch.start(this)
         // fix round 12-03f: the first battery check after AppSettings.init (it loads Features): lowWatch reads the sticky
         // reading at once, and before it Features.lights was still its default (on), so Stick lights off got a red flash
@@ -3254,16 +3472,20 @@ class ForegroundAppService : AccessibilityService() {
         ControlsStore.init(this)
         buttonEngine = ButtonEngine(buttonHost)  // settings available even if the UI was never opened
         AppConfigStore.init(this)
-        LinkedVolume.start(this)                        // Volume keys move both screens
-        Layouts.init(this)                              // BEFORE anything records a layout
+        LinkedVolume.init(this)                         // 1.5.1 (ram-b): settings now, its start in deferredStart
+        Layouts.init(this)                             // BEFORE anything records a layout
         PerfProfiles.restoreIfLeftOver(this)            // Undo an override left by a crash
         // 1.4.1 (GitHub #79): the user's saturation back after AYN's own boot value (twice: AYN applies it late)
         handler.postDelayed({ Saturation.restore(this) }, 20_000); handler.postDelayed({ Saturation.restore(this) }, 60_000)
         PerfProfiles.keepCustomFan(this)                // 1.3: a Custom fan survives performance changes
         ButtonNames.init(this)                          // 1.3 (GitHub #27)
         SleepEngine.start(this)                         // Sleep & standby
-        WifiScanGuard.start(this)                       // 1.5-beta4: Android's stuck Wi-Fi scanner (Sleep & standby)
-        SpeakerTune.start(this)                         // speaker fix (replaces the external DSP)
+        DirectAuto.start(this)                          // 1.5.1 (disc): Rest the battery by itself (does nothing while Off)
+        MemGuard.start(this)                            // 1.5.1 (ram-g): Gentler memory killer (Help & status)
+        SpeakerTune.init(this)                          // 1.5.1 (ram-b): settings now (panel and EQ calls need them)
+        // 1.5.1 (ram-b): linked volume, the Wi-Fi scan guard and the speaker fix a few seconds later ([deferredStart]);
+        // onDestroy's removeCallbacksAndMessages cancels it, each start is idempotent
+        handler.postDelayed({ deferredStart() }, start.deferMs)
         // "Keep the bottom screen on" survives restarts (the holder overlay doesn't).
         if (AppSettings.keepBottomOn) setStayAwake(true)
         maybeRestoreLayoutAtBoot()
@@ -3318,7 +3540,9 @@ class ForegroundAppService : AccessibilityService() {
         InputMonitor.onHelperConnected = {
             handler.post { fpsWatching = null; ambientPhys = null; applyFps(); applyLights(force = true) }
             InputMonitor.send(if (screenOn) "S 1" else "S 0")
-            if (PadLayerCtl.wanted) PadLayerCtl.apply(this)
+            // 1.5.1 (review): a process that already said what it wants says it again after a link drop (a "G off" sent
+            // while the link was down was lost); a new process never sends G off at connect
+            if (PadLayerCtl.wanted || PadLayerCtl.ownState) PadLayerCtl.apply(this)
             ExtPadsCtl.apply(this)                  // external controllers
         }
         // The helper may ALREADY be connected (the app was opened before this service — a fresh
@@ -3350,6 +3574,15 @@ class ForegroundAppService : AccessibilityService() {
     }
 
     override fun onInterrupt() {}
+
+    /** 1.5.1 (ram-b): the starts [onServiceConnected] leaves for later ([RestartRules]): 3 s after every start, longer after
+     *  repeated memory closes, so a restart does not stack them on a game's load. Each is idempotent. Main thread. */
+    private fun deferredStart() {
+        if (instance !== this) return   // a newer instance runs its own
+        LinkedVolume.start(this)                        // Volume keys move both screens
+        WifiScanGuard.start(this)                       // 1.5-beta4: Android's stuck Wi-Fi scanner (Sleep & standby)
+        SpeakerTune.start(this)                         // speaker fix (replaces the external DSP)
+    }
 
     /** 1.5-beta3 (bottom_black): the screens' changes (a TV plugged or gone, a screen re-made): the covers follow them. */
     private val screensWatch = object : DisplayManager.DisplayListener {
@@ -3386,6 +3619,7 @@ class ForegroundAppService : AccessibilityService() {
         // every timer of this instance (the 500 ms profile tick, idle watcher, reconcilers…) and every
         // listener pointing at it: a rebound service must never run beside a dead one
         handler.removeCallbacksAndMessages(null)
+        stopPadTick(); tickReads.shutdownNow()          // 1.5.1 (#159): a read on its way lands nowhere
         // The shared hooks are cleared ONLY if no newer instance took over: Android can create the
         // new service before this one's onDestroy runs (a rebind), and clearing them then killed
         // every combo of the new one (release test 2026-09-24).
@@ -3398,6 +3632,7 @@ class ForegroundAppService : AccessibilityService() {
             // killed its linked volume, and its lights — review 2026-09-25)
             LinkedVolume.stop()
             WifiScanGuard.stop()                                         // 1.5-beta4 review: no root look, no moved thread, no Restart once off
+            MemGuard.stop()                                              // 1.5.1 (ram-g): timers only, the bind stays (never a revert)
             // 1.5-beta4 (D#154): the low battery alert ends first (only here: a newer instance may be running it)
             LightSettings.onLowChanged = null
             app.wayfinder.lights.StickLights.alertOff()
@@ -3423,6 +3658,7 @@ class ForegroundAppService : AccessibilityService() {
             // off too, and held this dead service through its hooks); a new instance starts it again (historyHooks)
             PanelHistory.gameInFront = { false }; PanelHistory.fpsNow = { null }
             PanelHistory.stop()
+            DirectAuto.stop()                       // 1.5.1 (disc): Direct power back if it holds it (clears its playing hook)
             PadLayerCtl.setProfile("")
             ExtPadsCtl.setGameProfile("")
             PerfProfiles.apply(this, null, null, null)
@@ -3587,7 +3823,7 @@ class ForegroundAppService : AccessibilityService() {
 
         if (displayId != null) {
             if (!Shell.isPkg(pkg)) return
-            // 1.5-beta3 (panel rework SPEC 7.2 A): the top task's root names the app — a helper window another package opens
+            // 1.5-beta3 (panel rework): the top task's root names the app — a helper window another package opens
             // over the tracked app (a sign-in, a banner) no longer takes its place; root is asked when it can tell
             val named = when (val f = frontOf(displayId, pkg)) {
                 is ForegroundRules.Front.Take -> f.pkg
@@ -3609,7 +3845,7 @@ class ForegroundAppService : AccessibilityService() {
         }
     }
 
-    /** 1.5-beta3 (panel rework SPEC 7.2 A): [p] is in front on screen [d], named by [eventPkg]'s window event (its own, or
+    /** 1.5-beta3 (panel rework): [p] is in front on screen [d], named by [eventPkg]'s window event (its own, or
      *  its task's root): tracked, routed, the first game's tip, the focus model and what follows the app in front. A root
      *  that names the app already tracked there changes nothing (a helper window inside the game's task). */
     private fun tookFront(d: Int, p: String, eventPkg: String) {
@@ -3623,7 +3859,25 @@ class ForegroundAppService : AccessibilityService() {
         // An app coming to the front on a screen takes input focus there (Android's
         // rule) — keep the focus model honest without waiting for a touch.
         if (!swapInProgress) focusModel = d
+        if (d == secondDisplayId()) broughtToBottom(p)   // 1.5.1 (GitHub #161, general)
         onTopAppMaybeChanged()
+    }
+
+    /** 1.5.1 (GitHub #161, general): an app the user just brought to the front on the bottom screen (a touch on either screen
+     *  within [HomeScreenApps.BROUGHT_MS]) is use: "When unused" counts from now, and the timer's own cover lifts. Never the
+     *  user's blank, Both dark, Dock's or a top app's Off: only [idleBlanked], the timer's. */
+    private fun broughtToBottom(p: String) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val touch = maxOf(InputMonitor.lastEventUptime(InputMonitor.DEV_BOTTOM_TOUCH), InputMonitor.lastEventUptime(InputMonitor.DEV_TOP_TOUCH))
+        if (!HomeScreenApps.broughtByUser(now, touch)) return
+        idleApp = p; idleAppAt = now
+        val second = secondDisplayId() ?: return
+        val b = blanker ?: return
+        if (idleBlanked && b.isBlanked(second) && bothDarkState.policyMayAct() && !Dock.holdsBlank(second, b::isBlanked)
+            && topAppPolicy() != SecondScreenPolicy.BLANK) {
+            Log.d(TAG, "idle: $p brought to the bottom screen by the user, waking display $second")
+            b.wake(second, ScreenLog.Why.WHEN_UNUSED); idleBlanked = false
+        }
     }
 
     // ── Per-screen brightness ───────────────────────────────────────
@@ -3903,7 +4157,7 @@ class ForegroundAppService : AccessibilityService() {
         }
     }
 
-    // ── Game controls while playing (plan §6h) ──
+    // ── Game controls while playing ──
     // device pass (P2-2): read off the main thread too (controllerDisplay: the engines, Home's thread)
     @Volatile private var controlsReturnTo: Int? = null
     /** 1.5-beta3 (GitHub D#116): the game's screen for a page on [page]'s screen: where Game controls goes back to, else the
@@ -4093,7 +4347,7 @@ class ForegroundAppService : AccessibilityService() {
         val now = android.os.SystemClock.uptimeMillis()
         val after = now - w.openedAt
         if (controlsNewGame != null) return
-        // release log, no app name: how late the game came (for D2 / THOR_PLATFORM_NOTES)
+        // release log, no app name: how late the game came (for D2 and the platform notes)
         if (!w.inTime(now)) { Log.w(TAG, "game controls: the game was found $after ms after the page opened, too late — the page stays"); return }
         if (!w.onItsPage(MainActivity.gameControlsPage())) {
             Log.w(TAG, "game controls: the game was found $after ms after the page opened, on another page now — the page stays")
@@ -4133,7 +4387,12 @@ class ForegroundAppService : AccessibilityService() {
 
     /** The app on screen [d], for the quick panel ([panelApp]) and an "Open Wayfinder" combo (b19, V02): null over Wayfinder,
      *  a launcher or Wayfinder's Hub. */
-    private fun appOn(d: Int): String? {
+    private fun appOn(d: Int): String? = appAndScreenOn(d)?.second
+
+    /** 1.5.1 (final review): [appOn]'s app with the screen it is on (a screen covered by a dual-screen game's second screen:
+     *  the top one, where that game is). The panel's "Close this app" tile names and closes this one target
+     *  ([panelTarget], read once per panel opening). */
+    private fun appAndScreenOn(d: Int): Pair<Int, String>? {
         fun ok(p: String?) = p?.takeIf { it !in launcherPackages && it != packageName }
         // build 18 (E3, pF07): over Wayfinder's Hub there's no app to play or keep for — the tracked app is the one behind
         // the Hub (Wayfinder is never tracked): "Now playing" and "Keep" named a game that wasn't in front
@@ -4142,12 +4401,12 @@ class ForegroundAppService : AccessibilityService() {
         // not the frontend underneath ("Now playing: iiSU" over WatermelonDS)
         val covered = d != PRIMARY_DISPLAY && runCatching { coveredByPresentation(d) }.getOrDefault(false)
         val on = if (covered) PRIMARY_DISPLAY else d
-        // 1.5-beta3 (panel rework SPEC 7.2 C): the tracked app must still have a window there, else what is on top is named
+        // 1.5-beta3 (panel rework): the tracked app must still have a window there, else what is on top is named
         // (a helper window's package left behind: "Google Play services" over a game). One window read per panel opening
-        return ok(windowNamed(on, ok(displayApps[on])))
+        return ok(windowNamed(on, ok(displayApps[on])))?.let { on to it }
     }
 
-    /** SPEC 7.2 C: [tracked] on screen [d] as [ForegroundRules.panelName] says, from the screen's application windows; while
+    /** Panel rework: [tracked] on screen [d] as [ForegroundRules.panelName] says, from the screen's application windows; while
      *  the panel opens or is open the answer is kept for that screen and tracked app (one read per opening). */
     private fun windowNamed(d: Int, tracked: String?): String? {
         if (tracked == null) return null
@@ -4159,10 +4418,10 @@ class ForegroundAppService : AccessibilityService() {
         if (named != tracked) Log.d(TAG, "Display $d: $tracked has no window there, the panel names $named")
         return named
     }
-    /** SPEC 7.2 C: this panel opening's answer of [windowNamed] (screen, tracked app, named); cleared when the panel closes. */
+    /** Panel rework: this panel opening's answer of [windowNamed] (screen, tracked app, named); cleared when the panel closes. */
     private var panelNameMemo: Triple<Int, String, String?>? = null
 
-    /** 1.5-beta3 (SPEC 7.1): the packages of screen [d]'s application windows, top to bottom, Wayfinder's and the ignored
+    /** 1.5-beta3 (panel rework): the packages of screen [d]'s application windows, top to bottom, Wayfinder's and the ignored
      *  ones left out; a null = a window that could not be read (a busy game's). Null: the screen's list could not be read. */
     private fun appWindowsOn(d: Int): List<String?>? {
         val wins = try { windowsNow()?.get(d) } catch (e: Exception) { null } ?: return null
@@ -4462,7 +4721,7 @@ class ForegroundAppService : AccessibilityService() {
         val back = panelReturnTo ?: PRIMARY_DISPLAY
         val lockWas = panelLock
         panelReturnTo = null; panelOver = null; panelLock = null
-        panelNameMemo = null   // 1.5-beta3 (SPEC 7.2 C): the next opening reads the windows again
+        panelNameMemo = null   // 1.5-beta3 (panel rework): the next opening reads the windows again
         stopPanelFps()   // 1.5-beta3 (step P): the helper stops counting for the panel (the counter's own count goes on)
         if (!panelTook) return   // touch-only (#31): the game never lost the controller
         // b19: the panel's lock tile changed the lock (applied now): the user's choice, the Hub's lend ends
@@ -4604,14 +4863,16 @@ class ForegroundAppService : AccessibilityService() {
 
     /** 1.5-beta3 (step P): the 10-minute history's questions (its own thread asks): a screen on and a game in front of one. */
     private val gameApps = ConcurrentHashMap<String, Boolean>()
+    /** 1.5.1 (disc): a screen on and a game in front of one (the history's question, shared with DirectAuto). */
+    private fun gameOnAScreen(): Boolean =
+        screenOn && displayApps.values.any { p -> Shell.isPkg(p) && p !in launcherPackages && p !in ignoredPackages &&
+            gameApps.getOrPut(p) { GameApps.isGame(this, p) } }
     private fun historyHooks() {
-        PanelHistory.gameInFront = {
-            screenOn && displayApps.values.any { p -> Shell.isPkg(p) && p !in launcherPackages && p !in ignoredPackages &&
-                gameApps.getOrPut(p) { GameApps.isGame(this, p) } }
-        }
+        PanelHistory.gameInFront = { gameOnAScreen() }
+        DirectAuto.playing = { gameOnAScreen() }        // 1.5.1 (disc): "Rest the battery by itself" While playing
         PanelHistory.fpsNow = { listOfNotNull(PanelFps.lastRate(0), PanelFps.lastRate(1)).maxOrNull() }
         PanelCards.load(this)
-        // 1.5-beta3 (panel rework SPEC 7.4): the switch, or Temperatures placed on any page
+        // 1.5-beta3 (panel rework): the switch, or Temperatures placed on any page
         PanelHistory.apply(this, PanelCards.historyWanted(this))
     }
 
@@ -4690,7 +4951,8 @@ class ForegroundAppService : AccessibilityService() {
         val cfgs = perfFrom.map { GameProfiles.effective(it) }      // a running game's own values first
         // the most demanding of the apps on the screens wins; none asks → AYN's own setting stays
         val own = cfgs.mapNotNull { it.perf }.maxByOrNull { it.ordinal }
-        // ClusterTune / Pulse installed → no clocks, no AYN mode from us (fan and Hz still)
+        // QA2: ClusterTune / Pulse installed → no clocks, no AYN mode from us (fan and Hz still). 1.5.1 (GitHub #170):
+        // the same when another app holds the CPU limits (Tuners.OTHER); its next apply gives the user's mode back (perf_ours)
         val tuner = Tuners.installed(this) != null
         val pulse = Tuners.ownsFanAndHz(this)
         PerfProfiles.apply(this, if (tuner) null else own,
@@ -4849,7 +5111,7 @@ class ForegroundAppService : AccessibilityService() {
 
     private fun resolvedDisplay(pkg: String, displayId: Int, fresh: Boolean) {
         if (swapInProgress || displayApps[displayId] == pkg || !Shell.isPkg(pkg)) return
-        // 1.5-beta3 (panel rework SPEC 7.2 A): as an event on that screen, the top task's root names the app
+        // 1.5-beta3 (panel rework): as an event on that screen, the top task's root names the app
         when (val f = frontOf(displayId, pkg)) {
             is ForegroundRules.Front.Take -> tookResolved(displayId, f.pkg, pkg, fresh)
             ForegroundRules.Front.Keep -> Log.d(TAG, "Display $displayId: $pkg over ${displayApps[displayId]}, kept (resolved)")
@@ -4868,7 +5130,7 @@ class ForegroundAppService : AccessibilityService() {
         if (isNew) maybeFirstGameTip(p, d)
     }
 
-    /** 1.5-beta3 (panel rework SPEC 7.2 A): [pkg]'s window event on screen [d], decided by [ForegroundRules.front]. [root] =
+    /** 1.5-beta3 (panel rework): [pkg]'s window event on screen [d], decided by [ForegroundRules.front]. [root] =
      *  the top task's root just read (null: a read of the last [ForegroundRules.TASK_ROOT_CACHE_MS] for this screen and
      *  package is used); [mayAsk] = root may be asked (false after its answer). During a swap, as before: the event names
      *  the app (displayApps churns mid-swap, the watch catches up). */
@@ -4889,7 +5151,7 @@ class ForegroundAppService : AccessibilityService() {
             taskRoot = null, bridgeAvailable = mayAsk && cached == null && PServiceBridge.isAvailable())
     }
 
-    /** 1.5-beta3 (SPEC 7.2 A): root is asked for screen [d]'s top task root, off the main thread; meanwhile the tracked app
+    /** 1.5-beta3 (panel rework): root is asked for screen [d]'s top task root, off the main thread; meanwhile the tracked app
      *  stays (nothing re-applies, the panel stays open). The answer is kept [ForegroundRules.TASK_ROOT_CACHE_MS] for ([d],
      *  [pkg]) and decides, unless a newer event changed the screen meanwhile; [take] runs with the app it names. */
     private fun askTaskRoot(d: Int, pkg: String, take: (String) -> Unit = { tookFront(d, it, pkg) }) {
@@ -4914,14 +5176,14 @@ class ForegroundAppService : AccessibilityService() {
             }
         }.apply { isDaemon = true }.start()
     }
-    /** SPEC 7.2 A: the task roots root named, per (screen, event package): the root ("" = none read) and when (uptime ms).
+    /** Panel rework: the task roots root named, per (screen, event package): the root ("" = none read) and when (uptime ms).
      *  Written on the main thread; concurrent, as displayApps, for any other reader. Old entries are overwritten, never
      *  piled up (one per screen and package seen over another app). */
     private val taskRoots = ConcurrentHashMap<Pair<Int, String>, Pair<String, Long>>()
-    /** SPEC 7.2 A: the reads of [askTaskRoot] on their way (one per screen and package). */
+    /** Panel rework: the reads of [askTaskRoot] on their way (one per screen and package). */
     private val taskRootAsks: MutableSet<Pair<Int, String>> = ConcurrentHashMap.newKeySet()
 
-    /** 1.5-beta3 (SPEC 7.2 A): the root package of the top task on screen [d], from `dumpsys activity activities` (root; one
+    /** 1.5-beta3 (panel rework): the root package of the top task on screen [d], from `dumpsys activity activities` (root; one
      *  line): the bottom-most activity of the first task listed under "Display #d" (the list is top to bottom). Null: no root
      *  daemon, the read failed, or it names no app (a home, Wayfinder, an ignored package). */
     private fun topTaskRoot(d: Int): String? {
@@ -5064,22 +5326,34 @@ class ForegroundAppService : AccessibilityService() {
      *  read, or null. */
     private fun presentationOwner(displayId: Int): String? = try {
         if (MainActivity.companionShowing()) null
-        else {
-            val known = setOf(AccessibilityWindowInfo.TYPE_APPLICATION, AccessibilityWindowInfo.TYPE_INPUT_METHOD,
-                AccessibilityWindowInfo.TYPE_SYSTEM, AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY,
-                AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER, AccessibilityWindowInfo.TYPE_MAGNIFICATION_OVERLAY)
-            // b18g (GitHub #49): the whole screen from ScreenSize; the configuration's read made the top one 1240 px wide
-            val full = ScreenSize.real(this, displayId)
-            val area = full?.let { it.x.toLong() * it.y } ?: 0L
-            windowsNow()?.get(displayId).orEmpty().firstNotNullOfOrNull { w ->
-                if (w.type in known) return@firstNotNullOfOrNull null
-                val r = android.graphics.Rect().also { w.getBoundsInScreen(it) }
-                val pkg = w.root?.let { n -> n.packageName?.toString().also { n.recycle() } }
-                // unreadable (a busy game's Presentation) = covered too, owner unknown ("")
-                (pkg ?: "").takeIf { it != packageName && area > 0 && r.width().toLong() * r.height() >= area * 8 / 10 }
-            }
+        else presentationWindows(displayId).orEmpty().firstNotNullOfOrNull { w ->
+            val pkg = w.root?.let { n -> n.packageName?.toString().also { n.recycle() } }
+            // unreadable (a busy game's Presentation) = covered too, owner unknown ("")
+            (pkg ?: "").takeIf { it != packageName }
         }
     } catch (e: Exception) { null }
+
+    /** 1.5.1 (review): the windows on [displayId] that look like an app's second screen ([presentationOwner]'s test, shared
+     *  with the idle timer's look for a new one): no known type (Wayfinder's own overlays are accessibility overlays, its
+     *  pages applications), covering at least 80 % of it. The window list only, never a window's root (no call into the
+     *  app). Null: the list unreadable. */
+    private fun presentationWindows(displayId: Int): List<AccessibilityWindowInfo>? {
+        val wins = windowsNow()?.get(displayId) ?: return null
+        val known = setOf(AccessibilityWindowInfo.TYPE_APPLICATION, AccessibilityWindowInfo.TYPE_INPUT_METHOD,
+            AccessibilityWindowInfo.TYPE_SYSTEM, AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY,
+            AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER, AccessibilityWindowInfo.TYPE_MAGNIFICATION_OVERLAY)
+        // 1.5.1 (review): by type first, and the Hub's companion screen by its title (no call into an app): ScreenSize.real
+        // makes a new Context, read only when a window is left (the idle timer looks every 2 s)
+        val cand = wins.filter { it.type !in known && it.title?.toString() != CompanionPresentation.WINDOW_TITLE }
+        if (cand.isEmpty()) return emptyList()
+        // b18g (GitHub #49): the whole screen from ScreenSize; the configuration's read made the top one 1240 px wide
+        val full = ScreenSize.real(this, displayId)
+        val area = full?.let { it.x.toLong() * it.y } ?: 0L
+        return cand.filter { w ->
+            val r = android.graphics.Rect().also { w.getBoundsInScreen(it) }
+            HomeScreenApps.coversScreen(r.width(), r.height(), area)
+        }
+    }
 
     /** 1.5-beta2 (GitHub #139, review R2): an app's window is on [displayId] (a TV showing its own screen, not mirroring). The
      *  window's type only: a busy game's unreadable window counts too. Wayfinder's overlays (the panel) are not apps. */
@@ -5139,7 +5413,7 @@ class ForegroundAppService : AccessibilityService() {
             // is gone for that; once Recents is gone, [recheckAfterRecents] reads the screen
             if (d == recentsDisplay || d == recentsLeftOn) continue
             val wins = sparse.get(d) ?: continue           // screen unknown right now: leave it
-            // 1.5-beta3 (panel rework SPEC 7.2 B): the screen's application windows, top to bottom. One that can't be read,
+            // 1.5-beta3 (panel rework): the screen's application windows, top to bottom. One that can't be read,
             // Wayfinder's own (its Hub over a game) or an ignored one (a permission dialog) can't say what is under it: null
             val apps = ArrayList<String?>()
             var lp: String? = null   // GitHub #150: that launcher (the top-most), the one in front once the app is dropped
@@ -5164,7 +5438,7 @@ class ForegroundAppService : AccessibilityService() {
         if (changed) onTopAppMaybeChanged()
     }
 
-    /** 1.5-beta3 (SPEC 7.2 B): a window went from screen [d]: [tracked]'s window is not there any more and [top]'s is on top.
+    /** 1.5-beta3 (panel rework): a window went from screen [d]: [tracked]'s window is not there any more and [top]'s is on top.
      *  [top] is in front — named by its task's root when root can tell (a helper of the game's own task names the game, as
      *  an event does: [frontOf]). Nothing changes if the screen changed meanwhile. */
     private fun uncovered(d: Int, tracked: String, top: String) {
@@ -5367,6 +5641,15 @@ class ForegroundAppService : AccessibilityService() {
         // Game controls closed went home and left the game, and one just after a page opened sent a MODE the Hub ate
         override fun homeTapToGame(src: Int): Boolean =
             src > 0 && ExtPadsCtl.homeTapsToGame(this@ForegroundAppService, src, appOnDisplay(controllerDisplay()) == packageName, TourPractice.inFront)
+        /** 1.5.1 (disc): GitHub D165, "Home opens the panel" (Quick panel page; on by default). The engine asks after a
+         *  binding and a "Game + combos" Home; toggleQuickPanel puts the panel on the TV (docked) or the bottom screen with the
+         *  controller. A connected controller counts: its own player (src > 0) or one playing as the Thor's (by its switch, so
+         *  the Thor's own Home tap counts too then: both are src 0). */
+        override fun homeOpensPanel(src: Int): Boolean =
+            TvHomeRules.opensPanel(1, bound = false, toGame = false, docked = Dock.docked,
+                fromController = src > 0 || ExtPadsCtl.seatPadHere() != null,
+                takes = PanelRules.takes(AppSettings.panelTakesController, Dock.docked), on = AppSettings.tvHomePanel,
+                panelOpen = QuickPanelWindow.isOpen, allowed = Features.allows(ThorAction.QUICK_MENU), tour = TourPractice.inFront)
         /** b19 fix (H1a): Home went to Android unowned (no combo of Home in this app: its combos Off): a Home tap there gives
          *  Keyboard & mouse's hold back as [nativePress] does, or the deck kept the controller from the launcher and the game. */
         override fun homeUnowned(src: Int) { if (src == 0) app.wayfinder.deck.DeckHold.end(app.wayfinder.deck.DeckHoldRules.End.HOME) }
@@ -5571,7 +5854,7 @@ class ForegroundAppService : AccessibilityService() {
      * (N64 core, threaded renderer): the move makes it rebuild its video driver; paused at
      * that moment (a swap's incoming app covering it first), its main thread waits for the
      * core, which waits for the main thread — ANR, black screen (Conker, 2026-09-24;
-     * reproduced on the first swap, traces in THOR_PLATFORM_NOTES). A plain move never
+     * reproduced on the first swap, traces kept). A plain move never
      * pauses it, so these just leave first.
      */
     private val PAUSE_FRAGILE = setOf("com.retroarch", "com.retroarch.aarch64", "com.retroarch.ra32")
@@ -6094,13 +6377,16 @@ class ForegroundAppService : AccessibilityService() {
         if (out == null) Overlays.pill("AYN's drawer can't open (system access missing)", CueOrigin.Press(ButtonNames.handSrc))
     }.apply { isDaemon = true }.start()
 
-    fun closeCurrentApp(other: Boolean = false) {
+    fun closeCurrentApp(other: Boolean = false, target: Pair<Int, String>? = null) {
+        // 1.5.1 (final review): the panel's "Close this app" tile passes the app it named and its screen ([panelTarget]): that
+        // app is closed, not another read (a covered bottom screen named the top game but closed the app under its cover)
+        if (target != null && QuickPanelWindow.isOpen) QuickPanelWindow.close()
         // 1.3: from the quick panel, the app it's about (the controller is on the panel's own screen)
-        val here = if (QuickPanelWindow.isOpen) (panelReturnTo ?: PRIMARY_DISPLAY).also { QuickPanelWindow.close() }
+        val here = target?.first ?: if (QuickPanelWindow.isOpen) (panelReturnTo ?: PRIMARY_DISPLAY).also { QuickPanelWindow.close() }
             else focusedDisplayId()
         // 1.4 (Reddit): or the OTHER screen's app
         val d = if (!other) here else (if (here == PRIMARY_DISPLAY) secondDisplayId() ?: return else PRIMARY_DISPLAY)
-        val pkg = (appOnDisplay(d) ?: displayApps[d])
+        val pkg = (target?.second ?: appOnDisplay(d) ?: displayApps[d])
             ?.takeIf { Shell.isPkg(it) && it != packageName && it !in ignoredPackages && it !in launcherPackages }
         if (pkg == null) { Overlays.pill("Nothing to close on this screen", CueOrigin.Screen(d), group = "close"); return }
         val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
@@ -6208,8 +6494,17 @@ class ForegroundAppService : AccessibilityService() {
         // 1.5-beta4 (T6): each plugged-in screen's type (the Odin 3's TV type is the main unknown of GitHub #153)
         if (ids != availableDisplayIds || s != screens) facts.filter { it.id != PRIMARY_DISPLAY && it.valid && !it.private && !SecondDisplay.builtIn(it) }.forEach { f -> Log.w(TAG, "screens: type of ${f.id}: ${ScreenRules.typeName(f.type)}") }
         val oldPanel = panelBottomId
+        // 1.5.1 (GitHub #162): a dock or an undock moves the controller ([dockFocus]). 1.5.1 (final review): a new process's
+        // first read compares with the layout the last process saw this boot ([DockFocusRules.lastSeen]), not with the unread
+        // ONE: a restart while docked is no dock
+        val first = !screensRead
+        val oldLayout = (if (first) DockFocusRules.lastSeen(runCatching { layoutSeenFile().readText() }.getOrNull(), bootCount()) else null)
+            ?: screens.layout
+        screensRead = true
         availableDisplayIds = ids
         screens = s
+        if (first || oldLayout != s.layout) runCatching { layoutSeenFile().writeText(DockFocusRules.seenLine(bootCount(), s.layout)) }
+        if (oldLayout != s.layout) handler.post { dockFocus(oldLayout, s.layout) }
         bottomDisplayId = bottom
         panelBottomId = s.panelBottom
         handler.post { screensState.value = screens }   // the latest, on the main thread
@@ -6224,6 +6519,53 @@ class ForegroundAppService : AccessibilityService() {
         launcherFronts.keepOnly(availableDisplayIds)   // GitHub #150: a screen gone (a TV unplugged): its home goes
         // 1.5-beta4 (T5): the keys' screen went with them up: they close (the pad stayed theirs until B). Main thread, the latest
         handler.post { keyboardOverlay?.displayId?.let { d -> if (d !in availableDisplayIds) app.wayfinder.keyboard.ThorKeyboardService.instance?.overlayScreenGone(d) } }
+    }
+
+    /** 1.5.1 (GitHub #162): the follow-up look of a dock ([dockFocus]), one at a time. */
+    private val dockFocusFollow = Any()
+
+    /** 1.5.1 (final review): where [refreshDisplays] keeps the layout it saw ([DockFocusRules.seenLine]), and this boot's
+     *  number (Android's boot count, -1 unread: then nothing read back counts). */
+    private fun layoutSeenFile() = java.io.File(noBackupFilesDir, "screens_layout")
+    private fun bootCount(): Int =
+        runCatching { android.provider.Settings.Global.getInt(contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1)
+
+    /**
+     * 1.5.1 (GitHub #162): the layout went from [old] to [new] ([refreshDisplays]). Docked, both built-in screens go dark,
+     * and the controller's keys stayed where they were (the bottom screen, or display 0 behind Wayfinder's own top lock while
+     * the TV shows its own content): the Thor's controls did nothing until a screen was woken and tapped. Now the lock is
+     * applied again (docked its target is the main screen, [lockTarget]) or, unlocked, the controller goes to the main
+     * screen; once more after Dock's first check if the real focus still isn't there ([DockFocusRules.followUp]). At the
+     * undock the user's own lock target comes back. Main thread.
+     */
+    private fun dockFocus(old: ScreenLayout, new: ScreenLayout) {
+        if (instance !== this) return
+        fun act(a: DockFocusRules.Act) = when (a) {
+            DockFocusRules.Act.APPLY_LOCK -> applyFocusLock(announce = false)
+            DockFocusRules.Act.MOVE_TO_MAIN -> focusDisplay(mainScreen()) { syncFocusModel() }
+            DockFocusRules.Act.NONE -> Unit
+        }
+        val a = DockFocusRules.onLayout(old, new, AppSettings.focusLockEnabled && !lockSuspended())
+        handler.removeCallbacksAndMessages(dockFocusFollow)
+        if (a == DockFocusRules.Act.NONE) return
+        Log.w(TAG, "screens: $old → $new, controller: $a")
+        act(a)
+        if (new != ScreenLayout.DOCKED) return
+        handler.postAtTime({
+            if (instance !== this || screens.layout != ScreenLayout.DOCKED) return@postAtTime
+            Thread {
+                val real = rootFocusedDisplay()
+                val ayn = aynLockOn()
+                handler.post {
+                    if (instance !== this || screens.layout != ScreenLayout.DOCKED) return@post
+                    val holds = AppSettings.focusLockEnabled && !lockSuspended()
+                    val main = mainScreen()
+                    if (!DockFocusRules.followUp(real, main, ayn, holds, PRIMARY_DISPLAY)) return@post
+                    Log.w(TAG, "screens: docked, controller focus on $real (AYN's top lock ${if (ayn) "on" else "off"}), main $main: again")
+                    act(if (holds) DockFocusRules.Act.APPLY_LOCK else DockFocusRules.Act.MOVE_TO_MAIN)
+                }
+            }.apply { isDaemon = true }.start()
+        }, dockFocusFollow, android.os.SystemClock.uptimeMillis() + DockFocusRules.FOLLOW_UP_MS)
     }
 
     private val packagesReceiver = object : android.content.BroadcastReceiver() {

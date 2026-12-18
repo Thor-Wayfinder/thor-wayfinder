@@ -77,12 +77,12 @@ object NavCards {
     val HANDLES = NavCard("handles", HubPage.EXTPADS, "Wayfinder handles controllers")
     val ORDER = NavCard("order", HubPage.EXTPADS, "Player order")
     /** 1.5-beta3 b3zb (T16, 2026-11-29): how long a controller that goes away keeps its player place, right under
-     *  [ORDER]. The owner's label, "Keep a player's place when a controller leaves" (8 words), cut to the 5-word title cap
+     *  [ORDER]. Its full label, "Keep a player's place when a controller leaves" (8 words), cut to the 5-word title cap
      *  (NavPathsTest cardsAreWellFormed); its line and its sheet say the rest. */
     val KEEP_PLACE = NavCard("keepplace", HubPage.EXTPADS, "Keep a player's place")
     val TV = NavCard("tv", HubPage.EXTPADS, "On a TV or monitor")
     val COMBINE = NavCard("combine", HubPage.EXTPADS, "Combine Joy-Cons", inMore = true)              // 1.5-beta3 (F4)
-    /** b18m: a controller connected for the first time starts with [PAD_SEAT] on (games keep seeing only the Thor's). The requested
+    /** b18m: a controller connected for the first time starts with [PAD_SEAT] on (games keep seeing only the Thor's). Its full
      *  label, "New controllers play as the Thor's controller" (7 words), cut to the 5-word title cap (NavPathsTest
      *  cardsAreWellFormed); its On line says it whole: "… plays as the Thor's controller". */
     val SEAT_NEW = NavCard("seatnew", HubPage.EXTPADS, "New controllers play as Thor's", inMore = true)   // 1.5-beta3 (F4)
@@ -105,7 +105,7 @@ object NavCards {
     /** 1.5-beta3 (M1): Appearance › Hub screen and Hints › Combos on the other screen as one card (the same two prefs). */
     val WHERE_OPENS = NavCard("screens:opens", HubPage.SCREENS, "Where Wayfinder opens", inMore = true)
     /** 1.5-beta3 b3zb (GitHub #153, 2026-11-29): which of the device's own screens turn off while a TV is plugged in
-     *  ([DockScreens]). The owner's label, "When a TV or monitor is plugged in" (8 words), cut to the 5-word title cap (NavPathsTest
+     *  ([DockScreens]). Its full label, "When a TV or monitor is plugged in" (8 words), cut to the 5-word title cap (NavPathsTest
      *  cardsAreWellFormed); its line and its sheet say the rest. Slice 7d-2: drawn on every device; without a second screen of its own
      *  ([CardShown.panels] false) it asks what a plugged-in screen is ([ExternalIs]). */
     val DOCK_SCREENS = NavCard("screens:dock", HubPage.SCREENS, "With a TV plugged in", inMore = true)
@@ -121,12 +121,12 @@ object NavCards {
     val THEME = NavCard("appearance:theme", HubPage.APPEARANCE, "Theme")
     val OWN_COLOURS = NavCard("appearance:own", HubPage.APPEARANCE, "Your own colours")
     val BUTTON_COLOURS = NavCard("appearance:buttons", HubPage.APPEARANCE, "Button colours")   // 1.5-beta2 (GitHub #134)
-    /** 1.5-beta3 (step L): the colour sets, a card of their own right under Theme (hidden under Your
+    /** 1.5-beta3 (step L; menu = plan): the colour sets, a card of their own right under Theme (hidden under Your
      *  colours). */
     val COLOUR_SET = NavCard("appearance:colours", HubPage.APPEARANCE, "Colour set")
-    /** 1.5-beta3 (step L, PLAIN_LOOK_PLAN phase 2): Glass or Plain; the three glass settings are its rows (glassmove = style). */
+    /** 1.5-beta3 (step L): Glass or Plain; the three glass settings are its rows (glassmove = style). */
     val STYLE = NavCard("appearance:style", HubPage.APPEARANCE, "Style")
-    /** 1.5-beta3 (step L): a switch of Style, shown while Plain is on. */
+    /** 1.5-beta3 (step L; hc = plain): a switch of Style, shown while Plain is on. */
     val HIGH_CONTRAST = NavCard("appearance:contrast", HubPage.APPEARANCE, "High contrast")
     // 1.5-beta3 (step L, glassmove = style): rows of the Style card (were in More options; ids kept, links and Search land there)
     val BACKDROP = NavCard("appearance:backdrop", HubPage.APPEARANCE, "Glass backdrop")
@@ -138,7 +138,9 @@ object NavCards {
     val RECENTS_HINT = NavCard("hints:recents", HubPage.HINTS, "Recent apps: the controller hint")
     val LIMIT80 = NavCard("battery:limit", HubPage.BATTERY, "Stop charging at 80 %")
     val DIRECT = NavCard("battery:direct", HubPage.BATTERY, "Direct power when plugged in")
-    // 1.5-beta2 (big test t2): "Lid closed: Direct power off" (battery:lid_direct, Q3) removed before release
+    /** 1.5.1 (disc): GitHub D163, Direct power turned on by a rule (ChargeAuto.kt), right under DIRECT. */
+    val DIRECT_AUTO = NavCard("battery:direct_auto", HubPage.BATTERY, "Rest the battery by itself")   // not "Direct …": "direct" finds the Direct power card first
+    // 1.5-beta2 (big test t2, 2026-10-26): "Lid closed: Direct power off" (battery:lid_direct, Q3) removed before release
     val LID_PAUSE = NavCard("sleep:lidpause", HubPage.SLEEP, "Lid closed: pause media")
     val LID_MAGNET = NavCard("sleep:magnet", HubPage.SLEEP, "Magnetic charging cable")   // 1.5-beta3 (GitHub D#149)
     /** 1.5-beta4 (2026-12-05): Android's stuck Wi-Fi scanner ([WifiScanGuard]); always drawn. */
@@ -158,19 +160,23 @@ object NavCards {
     val KB_DECK = NavCard("keyboard:deck", HubPage.KEYBOARD, "Keyboard & mouse for games")
     /** b18h (GitHub #49, #99): the trackpad's Pointer speed — Keyboard & mouse for games (DeckEditor.kt; 1.5-beta3, F10: its fold). */
     val KB_SPEED = NavCard("keyboard:pointer_speed", HubPage.KEYBOARD, Say.POINTER_SPEED, inMore = true, fold = KB_DECK.title)
+    /** 1.5.1 (disc): GitHub D164, a one-finger scroll strip along the trackpad's right edge (deck/EdgeScroll.kt). */
+    val KB_EDGE = NavCard("keyboard:edge_scroll", HubPage.KEYBOARD, "Scroll strip", inMore = true, fold = KB_DECK.title)
     val KB_PADS = NavCard("keyboard:pads", HubPage.KEYBOARD, "Each app's pad", inMore = true, fold = KB_DECK.title)
     val KB_MYPAD = NavCard("keyboard:my_pad", HubPage.KEYBOARD, "My pad", inMore = true, fold = KB_DECK.title)
     /** 1.5-beta3 (F14, GitHub #65): which pads and trackpad modes Keyboard & mouse shows (all by default; DeckEditor.kt). */
     val KB_SHOWN = NavCard("keyboard:pads_shown", HubPage.KEYBOARD, "Which pads show", inMore = true, fold = KB_DECK.title)
     /** b18i (D3, GitHub #99): the thin keyboard window on the typing screen (some games need it) — under Where it opens. */
     val KB_BAR = NavCard("keyboard:thin_bar", HubPage.KEYBOARD, Say.THIN_BAR)
+    /** 1.5.1 (GitHub #169): half-screen keys with one screen or docked on a TV, on by default (KeyboardPage.kt). */
+    val KB_COMPACT = NavCard("keyboard:compact", HubPage.KEYBOARD, Say.COMPACT_KEYS)
     /** 1.5-beta2 (Q7, GitHub D#125 / #106): a row of numbers above the letters, off by default (KeyboardPage.kt). */
     val KB_NUMBERS = NavCard("keyboard:number_row", HubPage.KEYBOARD, "Number row above the letters")
     /** 1.5-beta4 (batch 7, swipe typing, GitHub D#123; H14 i): slide across the letters to type a word, on by default. */
     val KB_SWIPE = NavCard("keyboard:swipe", HubPage.KEYBOARD, "Swipe to type")
     /** 1.5-beta4 (batch 7): swipe offers no offensive word while on (the default). */
     val KB_SWIPE_BLOCK = NavCard("keyboard:swipe_block", HubPage.KEYBOARD, "Block offensive words")
-    /** 1.5-beta3 (step L): the keys' look, three pictures (Glass, Plain,
+    /** 1.5-beta3 (step L; keystyle2 = pictures): the keys' look, three pictures (Glass, Plain,
      *  Black keys), with its two rows: the key colours and "See-through keys" (kbname). Both keyboards (kbscope = both). */
     val KB_LOOK = NavCard("keyboard:look", HubPage.KEYBOARD, "How the keys look")
     val KB_COLOURS = NavCard("keyboard:colours", HubPage.KEYBOARD, "Key colours")
@@ -181,6 +187,8 @@ object NavCards {
     val HELP_ACCESS = NavCard("help:access", HubPage.HELP, "System access")
     /** 1.5 (GitHub #159): the Screen log card, under "Bottom screen stays black" (Hub.kt's ScreenLogCard). */
     val HELP_SCREEN_LOG = NavCard("help:screenlog", HubPage.HELP, "Screen log")
+    /** 1.5.1 (ram-g): the Gentler memory killer, under the Screen log (Hub.kt's MemGuardCard, MemGuard.kt). */
+    val MEM_GUARD = NavCard("help:memguard", HubPage.HELP, "Gentler memory killer")
     // build 18 (B3): Help's rows Search opens
     val UPDATES = NavCard("help:updates", HubPage.HELP, "Check for updates")
     val BACKUP = NavCard("help:backup", HubPage.HELP, "Back up now")
@@ -200,9 +208,11 @@ object NavCards {
     val AUTO_BACKUP = NavCard("help:autobackup", HubPage.HELP, "Automatic backups")
     val PANEL_AYN = NavCard("panel:ayn", HubPage.PANEL, "AYN button opens the panel")
     val PANEL_TAKES = NavCard("panel:takes", HubPage.PANEL, "The panel takes the controller")     // 1.5-beta3 (F9): no fold
+    /** 1.5.1 (disc): GitHub D165, a Home tap (a connected controller's, or docked) opens the panel (ButtonEngine TvHomeRules). */
+    val PANEL_TV_HOME = NavCard("panel:tv_home", HubPage.PANEL, "Home opens the panel")
     /** 1.5-beta3 (M6, step P): the panel's cards, arranged by drag and drop on the Quick panel page (the panel's own Arrange). */
     val PANEL_CARDS = NavCard("panel:cards", HubPage.PANEL, "Panel cards")
-    /** 1.5-beta3 (panel rework, SPEC 5 / 9.1): the Quick panel page's way to the panel's pages: Arrange on the panel, Show me
+    /** 1.5-beta3 (panel rework): the Quick panel page's way to the panel's pages: Arrange on the panel, Show me
      *  how, Reset the panel. Drawn while [PanelPages.ON] ([PANEL_CARDS] then is not: [simplifyHidden] says which). */
     val PANEL_ARRANGE = NavCard("panel:arrange", HubPage.PANEL, "Arrange the panel")
     /** 1.5-beta2 (b2d pass, polish; Q8, GitHub #51): the AYN button's double tap row (Combos, under its tap and hold; the
@@ -223,7 +233,7 @@ object NavCards {
     val APP_COMBOS = NavCard("game:combos", NavPages.GAME, "Wayfinder combos")
     val APP_LIGHTS = NavCard("game:lights", NavPages.GAME, "Stick lights")
     // 1.5-beta3 (F5): an app's two rare settings, in its page's More options (per-app values unchanged)
-    // b3zb (gc_words 1.10 and 3d): "When the app moves", paired with Game settings' [GC_MOVE]
+    // b3zb: "When the app moves", paired with Game settings' [GC_MOVE]
     val APP_MOVE = NavCard("game:move", NavPages.GAME, "When the app moves", inMore = true)
     val APP_BACK = NavCard("game:back", NavPages.GAME, "Back button", inMore = true)
     // build 18 (B11, MORE-12): Game controls' section is "Game settings" — "More" named the Hub page too
@@ -251,6 +261,7 @@ object NavCards {
         KB_SPEED,                                                          // b18h
         GC_SCREEN,                                                         // b18i (D1)
         KB_BAR,                                                            // b18i (D3)
+        KB_COMPACT,                                                        // 1.5.1 (#169)
         SEAT_NEW,                                                          // b18m
         KB_NUMBERS,                                                        // 1.5-beta2 (Q7)
         LIGHTS_LOW,                                                        // 1.5-beta4 (D#154)
@@ -272,7 +283,9 @@ object NavCards {
         DOCK_SCREENS,                                                      // 1.5-beta3 b3zb (GitHub #153)
         KB_SWIPE, KB_SWIPE_BLOCK,                                          // 1.5-beta4 (batch 7, D#123)
         HELP_SCREEN_LOG,                                                   // 1.5 (GitHub #159)
-        WIFI_GUARD)                                                        // 1.5-beta4 (the Wi-Fi scanner hang)
+        WIFI_GUARD,                                                        // 1.5-beta4 (the Wi-Fi scanner hang)
+        MEM_GUARD,                                                         // 1.5.1 (ram-g)
+        DIRECT_AUTO, KB_EDGE, PANEL_TV_HOME)                               // 1.5.1 (disc)
 
     /** dev build 17 (WP9): a card by its id — a deep link's `card` extra (an unknown id: null, ignored). */
     fun byId(id: String?): NavCard? = all.firstOrNull { it.id == id }

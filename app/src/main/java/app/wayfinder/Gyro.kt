@@ -16,6 +16,7 @@ import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sign
 import kotlin.math.sqrt
 
@@ -51,7 +52,8 @@ data class GyroSettings(
     val mode: GyroMode = GyroMode.OFF,
     val on: GyroOn = GyroOn.ALWAYS,
     val button: ThorButton = ThorButton.L2,
-    /** 1 = default speed (mouse: 12 px per degree; stick: full tilt at 150 °/s). */
+    /** 1 = default speed (mouse: 12 px per degree; stick: full tilt at 150 °/s ÷ speed), up to ×10 (1.5.1; was ×4). At full
+     *  tilt the game's own camera speed is the limit: more speed only gets there sooner. */
     val sens: Float = 1f,
     /** Up / down speed relative to left / right. */
     val vScale: Float = 1f,
@@ -64,6 +66,9 @@ data class GyroSettings(
     /** 1.5-beta3 (GitHub D#117): a still zone, °/s (0 none, up to 5): slower motion moves nothing, so a Thor held still
      *  never drifts the aim; faster motion starts from zero (no jump at the edge). */
     val stillZone: Int = 0,
+    /** 1.5.1: stick modes, the game's stick curve to make up for (0 off, 1 mild, 2 steep: the game's curve to undo): many games slow small stick
+     *  moves (a squared curve), so a small turn of the Thor moved the camera very little. Applied after the deadzone jump. */
+    val curve: Int = 0,
 ) {
     val isOn get() = mode != GyroMode.OFF
     /** The gyro pill and Changes. b3zb (gc_words 1.2): the panel's own words. */
@@ -81,8 +86,26 @@ data class GyroSettings(
         .put("s", sens.toDouble()).put("v", vScale.toDouble()).put("iy", invertY).put("ax", axis.name)
         .put("st", steady).put("dz", gameDeadzone)
         .apply { if (stillZone != 0) put("sz", stillZone) }                   // 1.5-beta3 (D#117): an older app ignores it
+        .apply { if (curve != 0) put("cv", curve) }                           // 1.5.1: an older app ignores it
 
     companion object {
+        /** 1.5.1: Speed's lowest and highest (was ×4). Every read (prefs, backups, shares) clamps to these in [fromJson]. */
+        const val SENS_MIN = .2f
+        const val SENS_MAX = 10f
+        /** The Speed stepper's steps (1.5.1: up to [SENS_MAX]). */
+        val SENS_STEPS = listOf(.3f, .4f, .5f, .6f, .7f, .8f, .9f, 1f, 1.2f, 1.4f, 1.6f, 1.8f, 2f, 2.5f, 3f, 3.5f, 4f,
+            5f, 6f, 7f, 8f, 10f)
+        /** 1.5.1: the "Game's stick curve" words, the game's curve (not "Light" / "Strong": Steadiness's in L10n; not "A bit":
+         *  it reads as the A button). */
+        val CURVES = listOf("Off", "Mild", "Steep")
+
+        /** 1.5.1: the stick curve on [m] (0..1, past the deadzone): 1 = power 1/1.5 (undoes a game's x^1.5), 2 = square root
+         *  (undoes a squared curve), else unchanged. Keeps 0 → 0 and 1 → 1, never below [m]. */
+        fun stickCurve(m: Float, curve: Int): Float {
+            val v = m.coerceIn(0f, 1f)
+            return when (curve) { 1 -> v.pow(1f / 1.5f); 2 -> sqrt(v); else -> v }
+        }
+
         /** Buttons that can switch the gyro (the D-pad and Home / Back can't). */
         val BUTTONS = listOf(ThorButton.L2, ThorButton.R2, ThorButton.L1, ThorButton.R1, ThorButton.L3, ThorButton.R3,
             ThorButton.A, ThorButton.B, ThorButton.X, ThorButton.Y, ThorButton.SELECT, ThorButton.START)
@@ -96,10 +119,11 @@ data class GyroSettings(
             if (on.trigger && b != ThorButton.L2 && b != ThorButton.R2) b = ThorButton.L2
             return GyroSettings(e(GyroMode.values(), "m", d.mode), on, b,
                 // "NaN" in a file passed coerceIn and crashed the app when saved (review 2026-09-25)
-                o.optDouble("s", 1.0).takeIf { it.isFinite() }?.toFloat()?.coerceIn(.2f, 4f) ?: 1f,
+                o.optDouble("s", 1.0).takeIf { it.isFinite() }?.toFloat()?.coerceIn(SENS_MIN, SENS_MAX) ?: 1f,
                 o.optDouble("v", 1.0).takeIf { it.isFinite() }?.toFloat()?.coerceIn(.3f, 2f) ?: 1f,
                 o.optBoolean("iy"), e(GyroAxis.values(), "ax", d.axis), o.optInt("st", 1).coerceIn(0, 3),
-                o.optInt("dz", 15).coerceIn(0, 40), o.optInt("sz", 0).coerceIn(0, 5))
+                o.optInt("dz", 15).coerceIn(0, 40), o.optInt("sz", 0).coerceIn(0, 5),
+                o.optInt("cv", 0).coerceIn(0, 2))
         }
     }
 }
@@ -364,9 +388,12 @@ object GyroEngine : SensorEventListener {
             GyroMode.RIGHT_STICK, GyroMode.LEFT_STICK -> {
                 var fx = x / 150f; var fy = y / 150f
                 val m = hypot(fx, fy)
-                if (m < .004f) { fx = 0f; fy = 0f } else {
+                // 1.5.1: the zero is the same rate as at ×4 (0.15 °/s) for any higher Speed, so a calibration leftover
+                // can't cross it and the deadzone jump can't turn it into a constant drift; up to ×4 unchanged
+                if (m < .004f * maxOf(1f, s.sens / 4f)) { fx = 0f; fy = 0f } else {
                     val adz = s.gameDeadzone / 100f
-                    val out = (adz + (1 - adz) * min(1f, m)) / m
+                    // 1.5.1: the stick curve (off by default) inside the range left past the deadzone jump
+                    val out = (adz + (1 - adz) * GyroSettings.stickCurve(min(1f, m), s.curve)) / m
                     fx *= out; fy *= out
                 }
                 output(fx, fy, true)

@@ -199,8 +199,31 @@ object PanelFpsRules {
     /** The minute counted for [had] (its last look at [lastAt]) is the panel's app's ([app]) and fresh: kept. */
     fun keeps(had: String?, lastAt: Long, app: String, now: Long): Boolean = had == app && lastAt > 0L && now - lastAt <= 2_500L
 
-    /** The card's line under the big number: "average 59 · lowest 48" (lowest only with the gaps). */
-    fun line(v: FpsView): String = listOfNotNull(v.average?.let { "average $it" }, v.lowest?.let { "lowest $it" }).joinToString(" · ")
+    /** The card's line under the big number: "Average 59 · lowest 48" (lowest only with the gaps). 1.5.1 (panel polish round
+     *  3, item 9): a caption starts with a capital, ONE whole entry per form ("Average {1} · lowest {2}", "Average {1}",
+     *  "Lowest {1}"). */
+    fun line(v: FpsView): String {
+        val avg = v.average
+        val low = v.lowest
+        return when {
+            avg != null && low != null -> "Average $avg · lowest $low"
+            avg != null -> "Average $avg"
+            low != null -> "Lowest $low"
+            else -> ""
+        }
+    }
+
+    /** The old Small card's pieces after its number ("average 59 · lowest 48", each piece an entry of its own). */
+    private fun pieces(v: FpsView): String =
+        listOfNotNull(v.average?.let { "average $it" }, v.lowest?.let { "lowest $it" }).joinToString(" · ")
+
+    /** 1.5.1 (phase B): [line]'s short form for a narrow slot, ONE whole entry per form ("avg 59 · low 48", "avg 59");
+     *  null = no average yet. */
+    fun shortLine(v: FpsView): String? {
+        val avg = v.average ?: return null
+        val low = v.lowest
+        return if (low != null) "avg $avg · low $low" else "avg $avg"
+    }
 
     /** The card's caption: "Last minute", or "Since the panel opened" until a minute is known. Review fix (step P): a
      *  minute begun before the panel (the counter's, or after the game changed its layer) and not full yet = "Last 20 seconds". */
@@ -214,6 +237,19 @@ object PanelFpsRules {
     /** What "lowest" means, said once (the card's TalkBack line, Arrange under the card, the Hub page). */
     const val LOWEST_HELP = "Lowest: the slowest 1 % of frames in the last minute."
 
+    /** 1.5.1 (panel polish B2): A on the widget turned the counter over the game [on] or off: the pill
+     *  that confirms it (the card no longer writes "counter on" / "counter off"). */
+    fun toggled(on: Boolean): String = if (on) "Frame rate shown on the game" else "Frame rate hidden on the game"
+
+    /** Review fix (phase B2, decision b: colour never the only signal): a slow frame rate in words, its caption in the state's
+     *  colour, longest first ("Frame rate · low", then "FPS low"); [level] = [app.wayfinder.ui.rateLevel] against the screen's
+     *  refresh rate (2 warn, 3 danger); null = normal or idle (the usual caption). Pure (PanelColourRulesTest). */
+    fun alert(level: Int): Caption? = when (level) {
+        2 -> Caption(listOf("Frame rate · low", "FPS low"), Tone.WARN)
+        3 -> Caption(listOf("Frame rate · very low", "FPS very low"), Tone.DANGER)
+        else -> null
+    }
+
     /** A Frame rate card under the line in Arrange: nothing counts it until it is on the panel. */
     const val WAITING = "Counts the game under the panel once you add it"
 
@@ -221,7 +257,7 @@ object PanelFpsRules {
     fun small(v: FpsView): String = when {
         !v.game -> "No game"
         v.now == null -> "Counting…"
-        v.now == 0 -> "Idle" + line(v).let { if (it.isEmpty()) "" else " · $it" }
-        else -> "${v.now} FPS" + line(v).let { if (it.isEmpty()) "" else " · $it" }
+        v.now == 0 -> "Idle" + pieces(v).let { if (it.isEmpty()) "" else " · $it" }
+        else -> "${v.now} FPS" + pieces(v).let { if (it.isEmpty()) "" else " · $it" }
     }
 }

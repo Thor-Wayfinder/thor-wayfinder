@@ -32,14 +32,12 @@ data class KbLayout(
     /** Step K: the bottom row's comma and full stop keys (Arabic's comma, Japanese 、 and 。, Chinese ， and 。). */
     val comma: String = ",",
     val fullStop: String = ".",
-    /** Step K: marked " · new" in Keyboard's language list. 1.5-beta4 (K4, decision H28 a): only that tag now (on ja, zh and
-     *  ko until 1.5 stable); which installs get the layout by default is [since]'s. */
-    val isNew: Boolean = false,
     /** 1.5-beta4 (Korean): what Shift (and L2) types on a key of a script with no capitals ([cased] false): ㄱ gives ㄲ. The
      *  Shift key shows with it; sentence-start capitals stay [cased]'s only (a sentence never starts with ㄲ). */
     val shiftKeys: Map<String, String> = emptyMap(),
     /** 1.5-beta4 (K4): the release the layout came in, for the defaults ([defaultLayoutIds]): 0 = before step K, 1 = 1.5-beta3
-     *  (ja, zh), 2 = 1.5-beta4 (ko). An install gets it by default only when it is at least that new ([installSinceOf]). */
+     *  (ja, zh), 2 = 1.5-beta4 (ko). An install gets it by default only when it is at least that new ([installSinceOf]).
+     *  1.5.1: the " · new" tag that sat beside it (isNew, H28 a: until 1.5 stable) came off. */
     val since: Int = 0,
 ) {
     /** 1.5-beta4: the Shift key is on this layout (capitals, or a [shiftKeys] map). */
@@ -194,7 +192,7 @@ val ALL_LAYOUTS: List<KbLayout> = listOf(
     KbLayout(
         "ja", "日本語 (ローマ字)", "JA", listOf("ja"), rows(QWERTY_1, QWERTY_2, QWERTY_3),
         alternates = mapOf("。" to "ー 「 」 ・ ！ ？ …", "、" to "， ・"),
-        currency = "¥", cased = false, engine = Composers.JA, comma = "、", fullStop = "。", isNew = true, since = 1,
+        currency = "¥", cased = false, engine = Composers.JA, comma = "、", fullStop = "。", since = 1,
     ),
     // 1.5-beta3 (step K part 2, F12, GitHub D#124): pinyin typed on QWERTY without tones (ü as v, or from the hold of v
     // and u), Simplified words and characters as candidates ([Pinyin]). No Shift, like Japanese. Comma ， (its hold: the
@@ -203,7 +201,7 @@ val ALL_LAYOUTS: List<KbLayout> = listOf(
     KbLayout(
         "zh_pinyin", "中文 (拼音)", "ZH", listOf("zh-CN", "zh-Hans", "zh-SG"), rows(QWERTY_1, QWERTY_2, QWERTY_3),
         alternates = mapOf("v" to "ü", "u" to "ü", "，" to "' 、", "。" to "？ ！ ： ； “ ” （ ） 《 》 、 …"),
-        currency = "¥", cased = false, engine = Composers.ZH, comma = "，", fullStop = "。", isNew = true, since = 1,
+        currency = "¥", cased = false, engine = Composers.ZH, comma = "，", fullStop = "。", since = 1,
     ),
     // 1.5-beta4 (GitHub D#158): Korean 2-set (Dubeolsik, KS X 5002 key positions: consonants on the left hand, vowels on the
     // right, ㅠ the only vowel on the left). The keys carry compatibility jamo; syllables are built as they are typed
@@ -214,7 +212,7 @@ val ALL_LAYOUTS: List<KbLayout> = listOf(
         "ko", "한국어 (두벌식)", "KO", listOf("ko"),
         rows("ㅂ ㅈ ㄷ ㄱ ㅅ ㅛ ㅕ ㅑ ㅐ ㅔ", "ㅁ ㄴ ㅇ ㄹ ㅎ ㅗ ㅓ ㅏ ㅣ", "ㅋ ㅌ ㅊ ㅍ ㅠ ㅜ ㅡ"),
         alternates = KOREAN_SHIFT,
-        currency = "₩", cased = false, engine = Composers.KO, isNew = true, shiftKeys = KOREAN_SHIFT, since = 2,
+        currency = "₩", cased = false, engine = Composers.KO, shiftKeys = KOREAN_SHIFT, since = 2,
     ),
 )
 

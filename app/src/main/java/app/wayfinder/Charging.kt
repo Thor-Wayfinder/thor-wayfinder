@@ -60,8 +60,10 @@ object Charging {
     fun pluggedLine(n: Now): String =
         "the Thor draws now, on the charger" + (if (n.direct) " · the battery rests" else n.phrase?.let { " · $it" } ?: "")
 
-    fun directLine(n: Now): String = when {
+    /** 1.5.1 (disc): [byItself] = "Rest the battery by itself" holds it on now (DirectAuto.held). */
+    fun directLine(n: Now, byItself: Boolean = false): String = when {
         !n.direct -> "Off: plugged in, the battery charges"
+        byItself && n.plugged -> "On by itself: the charger runs the Thor, the battery rests" + (n.level?.let { " at $it %" } ?: "")
         n.plugged -> "On: the charger runs the Thor now; the battery rests" + (n.level?.let { " at $it %" } ?: "")
         else -> "On: plugged in, the Thor runs from the charger and the battery rests"
     }

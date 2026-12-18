@@ -77,7 +77,8 @@ internal fun PadOutline(family: PicFamily, away: Boolean = false, state: PadMark
     val pic = remember(family, t, away) { PadPictures.small(family, t).let { if (away) PadPictures.dashed(it) else it } }
     val mark = remember(state, t) { PadMarkRules.stateMark(state, t) }
     val inner = inside?.let { rememberPadPicture(it, selected) }
-    Row(Modifier.clearAndSetSemantics { if (talk != null) contentDescription = app.wayfinder.ui.tr(talk) }.alpha(if (away) 0.5f else 1f),
+    // 1.5.1 (D#128): the mark's words are a list joined by ", " (PadMarkRules.talk): piece by piece
+    Row(Modifier.clearAndSetSemantics { if (talk != null) contentDescription = app.wayfinder.ui.trSpoken(talk) }.alpha(if (away) 0.5f else 1f),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Box {
             PadPictureView(pic, Modifier.width(pictureWidth.dp).height((pictureWidth * 0.72f).dp), talk = null)
@@ -111,8 +112,8 @@ internal fun PadMark(family: PicFamily, no: ControllerRules.PlayerNo?, battery: 
                      away: Boolean = false, pictureWidth: Int = 40, state: PadMarkRules.State = PadMarkRules.State.FREE,
                      selected: Boolean = false, inside: PicFamily? = null) {
     val n = no ?: ControllerRules.PlayerNo(0)
-    val talk = PadMarkRules.talk(family, n, battery, charging, away, state) + (inside?.let { ", played by ${it.talk}" } ?: "")
-    Row(Modifier.clearAndSetSemantics { contentDescription = app.wayfinder.ui.tr(talk) },
+    val talk = listOfNotNull(PadMarkRules.talk(family, n, battery, charging, away, state), inside?.let { "played by ${it.talk}" }).joinToString(", ")
+    Row(Modifier.clearAndSetSemantics { contentDescription = app.wayfinder.ui.trSpoken(talk) },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         PadOutline(family, away, state, selected, pictureWidth, inside = inside)
         PadBadges(n, battery, charging, selected)

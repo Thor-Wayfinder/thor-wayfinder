@@ -11,11 +11,17 @@ including the copies inside the app.
 
 ## ja
 
-ja_words.tsv.gz: 42,486 readings, 50,000 words; 1,248,856 bytes of text, 380,156 gzip'd
+ja_words.tsv.gz: 42,486 readings, 50,000 words; 1,259,484 bytes of text, 382,687 gzip'd
 ja_kanji.tsv.gz: 3,724 readings; 128,705 bytes of text, 65,693 gzip'd
 
 Source: Mozc (https://github.com/google/mozc), master branch as fetched on 2026-11-24 (no commit recorded; checksums
 below). Files: src/data/dictionary_oss/dictionary00.txt to dictionary09.txt and src/data/single_kanji/single_kanji.tsv.
+For the word order (1.5.1), from the same repository, master branch as fetched on 2026-12-13 (no commit recorded;
+checksums below): src/data/dictionary_oss/connection_single_column.txt and src/data/dictionary_oss/id.def, from
+https://raw.githubusercontent.com/google/mozc/master/src/data/dictionary_oss/ ; neither is shipped.
+For the word order, also src/data/rules/boundary.def from
+https://raw.githubusercontent.com/google/mozc/master/src/data/rules/boundary.def , fetched on 2026-12-14 (last
+commit on that path d9363ae; BSD 3-Clause, Google Inc.; not shipped, only the order made with it).
 Data sources and licences: https://raw.githubusercontent.com/google/mozc/master/src/data/dictionary_oss/README.txt and
 https://raw.githubusercontent.com/google/mozc/master/LICENSE (BSD 3-Clause; the NAIST / IPAdic notice with the ICOT
 "NO WARRANTY" section; the Okinawa dictionary in the public domain).
@@ -26,9 +32,18 @@ is Mozc's word cost: lower = more usual; costs are not comparable across parts o
 own): the 33,000 lowest-cost words ending in a kanji, a katakana or the long mark (not proper nouns); the
 5,000 lowest-cost proper nouns (Mozc's left ids 1920 to 1929: names, places, organisations); the
 12,000 lowest-cost words ending in hiragana (inflected forms), leaving out 3,444 volitional
-stems (作ろ) whose full form (作ろう) is in the dictionary. 50,000 pairs, grouped by reading, words by cost.
+stems (作ろ) whose full form (作ろう) is in the dictionary. 50,000 pairs, grouped by reading.
+Word order (1.5.1): the words of a reading by Mozc's score of the word as the whole text, lowest first: its word cost
+plus the connection costs from the start of the text (id 0) to its left id and from its right id to the end (id 0),
+plus Mozc's boundary penalties for a word that is the whole text: the PREFIX penalty of its left id and the SUFFIX
+penalty of its right id (boundary.def: the first rule whose pattern matches the id's part of speech in id.def, 0 when
+none); the lowest over its dictionary lines (ties by the word's UTF-16 code units). Before 1.5.1, the word cost alone.
+Leading part (1.5.1): when a reading is the leading part of a longer one, it does not end the text, so 382
+readings whose order without the end-of-text charges (no SUFFIX penalty, no connection to the end) differs carry that
+order as a third column (reading TAB words TAB words): yonda finds 読ん before 四.
 Filters (ja_kanji): single_kanji.tsv as it is (kanji kept in its order, duplicates dropped), readings sorted.
-Changes: only words with kanji kept, 50,000 entries chosen as above; the columns other than reading and word dropped.
+Changes: only words with kanji kept, 50,000 entries chosen as above, the words of a reading in the order above; the
+columns other than reading and word dropped.
 
 Input checksums (sha256, file names as given to the script):
   9e07ce292932c4fff327ed8cb06274c09acca556bd8bdf7c7ef1f6173eae3b61  d00.txt
@@ -42,6 +57,9 @@ Input checksums (sha256, file names as given to the script):
   50a31bb5fc1646721b00be371a5695dffab1292bda143e1e59cc70cbbdd8643f  d08.txt
   4e5fcd4cbfbf11395166a37b506f547fc54d20edc0884f5184ecd3fc705f0d9a  d09.txt
   bfa6a4be1319a144f770ba281dfc04091a05320e334357f949b293dc5f9c3d0c  sk.tsv
+  07aa59453223ecbff74739b5219da7bfdc6a3691a6f8a13a56fc2d4d509432c5  connection_single_column.txt
+  07a05a268c3783b7e02b36e4aa591555a2dd19a1f3c93891576740761c154f2d  id.def
+  756608fa8359c9a8c0af5661522412db860939f32833a4cb75ff63219d8dbd14  boundary.def
 
 ## wl
 

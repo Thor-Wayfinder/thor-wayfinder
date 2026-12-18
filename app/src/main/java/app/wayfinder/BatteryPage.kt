@@ -95,6 +95,7 @@ private fun NowCard() {
             Text("Battery ${n.level?.let { "$it %" } ?: "…"} · CPU: " + when {
                 caps == null || maxima == null -> "…"
                 !limited -> "its usual top speed"
+                tuner == Tuners.OTHER -> "limited by another app"     // 1.5.1 (GitHub #170): a whole text, not a name
                 tuner != null -> "limited by $tuner"
                 else -> "below its top speed (AYN's performance mode)"
             }, color = g.textSecondary, style = MaterialTheme.typography.bodySmall)

@@ -64,7 +64,12 @@ private val ANIMATED = setOf(LightMode.BREATHING, LightMode.STROBE, LightMode.SP
  *  b18p (GitHub #109): without the rings' nodes, that none were found; found but locked, that (LightsWords, Words.kt). */
 fun lightsSummary(): String = if (StickLights.locked) LightsWords.LOCKED_ROW
     else if (!StickLights.available) LightsWords.NOT_FOUND_ROW
-    else "Effect: " + LightSettings.global.mode.label.let { if (it.startsWith("AYN")) it else it.lowercase() }
+    else "Effect: " + effectWord(LightSettings.global.mode.label)
+
+/** The effect's name in the row's lower case ("breathing"); AYN's own keep their capitals. 1.5.1 (D#128): its own line, so the
+ *  template sees "Effect: {1}"; the lookup finds the name by its capital ("Breathing": L10n.Catalogue.recased). */
+private fun effectWord(label: String): String =
+    if (label.startsWith("AYN")) label else label.lowercase()
 
 /**
  * Stick lights. [pkg] null = the global setting; otherwise that app's own lights — dev build 17 (WP11, rule 7): or a game's

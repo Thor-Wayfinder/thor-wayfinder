@@ -577,6 +577,12 @@ int main(void) {
     JC[13 + 24 + 10] = (uint8_t)(yaw & 0xFF); JC[13 + 24 + 11] = (uint8_t)((yaw >> 8) & 0xFF); hx_report(0, JC, 49);
     CHECK(HX.ws.gyro_x > 7000 && HX.ws.gyro_x < 9000, "gyro: 100 °/s ≈ a quarter of the stick (%d)", HX.ws.gyro_x);
     CHECK(ABSV[WF_RX] == HX.ws.gyro_x, "gyro: added to the right stick (%d)", ABSV[WF_RX]);
+    /* 1.5.1: the top sensitivity (250, was 50): the same 100 °/s saturates, clamped, no overflow */
+    HX.gyro_sens = HX_GYRO_SENS_MAX; hx_report(0, JC, 49);
+    CHECK(HX.ws.gyro_x == 32767, "gyro: at the top sensitivity 100 °/s is the whole stick (%d)", HX.ws.gyro_x);
+    HX.gyro_sens = 50; hx_report(0, JC, 49);
+    CHECK(HX.ws.gyro_x == 32767, "gyro: sensitivity 50, about 39000 clamped to the stick (%d)", HX.ws.gyro_x);
+    HX.gyro_sens = 10;
 
     // ── Home: the Thor's (combos) or the game's ─────────────────────
     fresh(); hx_add_source(0, 0x000d, 0x0000, NIMBUS, sizeof NIMBUS); hx_apply_map();
@@ -2215,6 +2221,111 @@ int main(void) {
         HX.idle = 1; CHECK(hx_hello(&a, &n, &v) == 0, "O-Y-2 hello: nothing while the controller is away"); HX.idle = 0;
         HX.pad_down = 1; CHECK(hx_hello(&a, &n, &v) == 0, "O-Y-2 hello: nothing while its pad is down"); HX.pad_down = 0;
         hx_emit = NULL; CHECK(hx_hello(&a, &n, &v) == 0, "O-Y-2 hello: nothing without a pad"); hx_emit = emit;
+    }
+
+    // ── 1.5.1 (GitHub #167): a pad in DirectInput mode streaming its motion: the setup steps answered themselves, and an
+    //    8BitDo's Y read as L1 ──
+    {
+        /* report 1: 16 buttons, a hat (4 bits + 4 padding), X Y Z Rz 8-bit, then the tail: 12 vendor bytes (A), GD Vx..Vbrz
+           16-bit (B), or duplicate GD X Y Z 16-bit (C: motion reusing the stick usages) */
+        static const uint8_t HEAD[] = { 0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x01,
+            0x05, 0x09, 0x19, 0x01, 0x29, 0x10, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x10, 0x81, 0x02,
+            0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x04, 0x95, 0x01, 0x81, 0x42,
+            0x75, 0x04, 0x95, 0x01, 0x81, 0x03,
+            0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x32, 0x09, 0x35, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x04, 0x81, 0x02 };
+        static const uint8_t TAIL_A[] = { 0x06, 0x00, 0xff, 0x09, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x0c, 0x81, 0x02, 0xc0 };
+        static const uint8_t TAIL_B[] = { 0x05, 0x01, 0x09, 0x40, 0x09, 0x41, 0x09, 0x42, 0x09, 0x43, 0x09, 0x44, 0x09, 0x45,
+            0x16, 0x00, 0x80, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x06, 0x81, 0x02, 0xc0 };
+        static const uint8_t TAIL_C[] = { 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x32,
+            0x16, 0x00, 0x80, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x03, 0x81, 0x02, 0xc0 };
+        const uint8_t *tails[3] = { TAIL_A, TAIL_B, TAIL_C }; int tlen[3] = { sizeof TAIL_A, sizeof TAIL_B, sizeof TAIL_C };
+        uint8_t desc[160]; uint32_t rnd = 12345;
+        for (int t = 0; t < 3; t++) {
+            int dl = (int)sizeof HEAD; memcpy(desc, HEAD, sizeof HEAD); memcpy(desc + dl, tails[t], (size_t)tlen[t]); dl += tlen[t];
+            fresh(); hx_add_source_bus(0, 5, 0x2dc8, 0x6009, desc, dl); hx_apply_map();
+            int rl = t == 2 ? 14 : 20;
+            uint8_t r[20]; memset(r, 0, sizeof r); r[0] = 1; r[3] = 8; r[4] = r[5] = r[6] = r[7] = 128;
+            HX.now_ms = 1000; hx_report(0, r, rl);
+            hx_learn_start(); nlines = 0;
+            int drift = 0;
+            for (int k = 0; k < 100; k++) {
+                HX.now_ms += 8;
+                for (int b = 8; b < rl; b++) { rnd = rnd * 1103515245u + 12345u; r[b] = (uint8_t)(rnd >> 16); }
+                if (t == 1) { drift += 400; r[8] = (uint8_t)drift; r[9] = (uint8_t)(drift >> 8); }   /* an accelerometer moving */
+                hx_report(0, r, rl);
+            }
+            CHECK(!said("C "), "#167 %c: motion streaming at rest answers nothing (%s)", 'A' + t, nlines ? LINES[0] : "-");
+            r[1] = 0x10; HX.now_ms += 8; hx_report(0, r, rl);                         /* button 5 (printed Y) */
+            { char w[32]; snprintf(w, sizeof w, "C %d 1", hx_find(0, 9, 5));
+              CHECK(said(w), "#167 %c: a real press is heard (%s)", 'A' + t, w); }
+            r[1] = 0; nlines = 0; r[4] = 255; HX.now_ms += 8; hx_report(0, r, rl);    /* the left stick pushed */
+            { char w[32]; snprintf(w, sizeof w, "C %d 255", hx_find(0, 1, 0x30));
+              CHECK(said(w), "#167 %c: the stick is heard (%s)", 'A' + t, w); }
+            hx_learn_stop();
+        }
+        /* C: the duplicate X Y Z are found restless at the start; a stick let go once then is not */
+        {
+            int dl = (int)sizeof HEAD; memcpy(desc, HEAD, sizeof HEAD); memcpy(desc + dl, TAIL_C, sizeof TAIL_C); dl += sizeof TAIL_C;
+            fresh(); hx_add_source_bus(0, 5, 0x2dc8, 0x6009, desc, dl); hx_apply_map();
+            uint8_t r[14]; memset(r, 0, sizeof r); r[0] = 1; r[3] = 8; r[4] = 255; r[5] = r[6] = r[7] = 128;
+            HX.now_ms = 5000; hx_report(0, r, 14); hx_learn_start(); nlines = 0;
+            static const uint8_t back[] = { 220, 180, 140, 126, 128, 128, 128 };
+            for (int k = 0; k < 40; k++) {
+                HX.now_ms += 8; if (k < 7) r[4] = back[k];
+                for (int b = 8; b < 14; b++) { rnd = rnd * 1103515245u + 12345u; r[b] = (uint8_t)(rnd >> 16); }
+                hx_report(0, r, 14);
+            }
+            int dupx = hx_find(0, 1, 0x30) + 0; int nd = 0;
+            for (int i = 0; i < HX.nf; i++) if (HX.F[i].bits == 16) nd += HX.learn_noisy[i];
+            CHECK(nd == 3 && !HX.learn_noisy[dupx], "#167 C: the three restless axes found (%d), the stick let go is not", nd);
+            for (int i = 0; i < HX.nf; i++) if (HX.F[i].bits == 16)
+                CHECK(hx_restless_tol(&HX.F[i]) == hx_tol(&HX.F[i]), "final review: a 16-bit field keeps the #167 threshold (%d)", hx_restless_tol(&HX.F[i]));
+            hx_learn_stop();
+        }
+        /* 1.5.1 (final review): an 8-bit stick jittering 3 counts at rest (126 <-> 129, every report) is no restless axis,
+           and is heard when pushed after the start's watch */
+        {
+            int dl = (int)sizeof HEAD; memcpy(desc, HEAD, sizeof HEAD); memcpy(desc + dl, TAIL_A, sizeof TAIL_A); dl += sizeof TAIL_A;
+            fresh(); hx_add_source_bus(0, 5, 0x1234, 0x0001, desc, dl); hx_apply_map();
+            uint8_t r[20]; memset(r, 0, sizeof r); r[0] = 1; r[3] = 8; r[4] = r[5] = r[6] = r[7] = 128;
+            HX.now_ms = 9000; hx_report(0, r, 20); hx_learn_start(); nlines = 0;
+            for (int k = 0; k < 50; k++) { HX.now_ms += 8; r[4] = (k & 1) ? 129 : 126; hx_report(0, r, 20); }
+            int lx = hx_find(0, 1, 0x30);
+            CHECK(hx_restless_tol(&HX.F[lx]) >= 3 && !HX.learn_noisy[lx], "final review: 3-count jitter on an 8-bit stick is not restless");
+            CHECK(!said("C "), "final review: the jitter answers nothing (%s)", nlines ? LINES[0] : "-");
+            r[4] = 255; HX.now_ms += 8; hx_report(0, r, 20);
+            { char w[32]; snprintf(w, sizeof w, "C %d 255", lx);
+              CHECK(said(w), "final review: the jittery stick is heard when pushed (%s)", w); }
+            hx_learn_stop();
+        }
+        /* not learning: a plain HID pad's vendor field is no control, its buttons and sticks are */
+        {
+            int dl = (int)sizeof HEAD; memcpy(desc, HEAD, sizeof HEAD); memcpy(desc + dl, TAIL_A, sizeof TAIL_A); dl += sizeof TAIL_A;
+            fresh(); hx_add_source_bus(0, 5, 0x2dc8, 0x6009, desc, dl); hx_apply_map();
+            int vend = -1; for (int i = 0; i < HX.nf; i++) if (HX.F[i].page == 0xff00) { vend = i; break; }
+            CHECK(vend >= 0 && !hx_is_control(vend) && hx_is_control(hx_find(0, 9, 1)) && hx_is_control(hx_find(0, 1, 0x35))
+                  && hx_is_control(hx_find(0, 1, 0x39)), "#167: the vendor page is no control; buttons, sticks, the hat are");
+            fresh(); hx_add_source_bus(0, 5, 0x057e, 0x2009, 0, 0);
+            CHECK(hx_is_control(hx_find(0, NP, 0x01)), "#167: a Nintendo pad's own fields (our page 0xFF00) still are");
+        }
+        /* the default buttons: an 8BitDo by printed letter (Pro 3: Nintendo's places; Ultimate 2: Xbox's) */
+        {
+            int dl = (int)sizeof HEAD; memcpy(desc, HEAD, sizeof HEAD); memcpy(desc + dl, TAIL_A, sizeof TAIL_A); dl += sizeof TAIL_A;
+            fresh(); hx_add_source_bus(0, 5, 0x2dc8, 0x6009, desc, dl); hx_apply_map();
+            CHECK(HX.map_f[T_E] == hx_find(0, 9, 1) && HX.map_f[T_S] == hx_find(0, 9, 2) && HX.map_f[T_N] == hx_find(0, 9, 4)
+                  && HX.map_f[T_W] == hx_find(0, 9, 5), "#167 Pro 3: A right, B bottom, X top, Y left");
+            CHECK(HX.map_f[T_L1] == hx_find(0, 9, 7) && HX.map_f[T_R1] == hx_find(0, 9, 8) && HX.map_f[T_L2] == hx_find(0, 9, 9)
+                  && HX.map_f[T_R2] == hx_find(0, 9, 10) && HX.map_f[T_SE] == hx_find(0, 9, 11) && HX.map_f[T_ST] == hx_find(0, 9, 12)
+                  && HX.map_f[T_HO] == hx_find(0, 9, 13) && HX.map_f[T_L3] == hx_find(0, 9, 14) && HX.map_f[T_R3] == hx_find(0, 9, 15),
+                  "#167 8BitDo: L1 R1 L2 R2 Select Start Home L3 R3 = buttons 7..15");
+            int used3 = 0; for (int t = 0; t < NT; t++) used3 |= HX.map_f[t] == hx_find(0, 9, 3) || HX.map_f[t] == hx_find(0, 9, 6);
+            CHECK(!used3, "#167 8BitDo: buttons 3 and 6 (its back paddles) do nothing by default");
+            fresh(); hx_add_source_bus(0, 3, 0x2dc8, 0x6012, desc, dl); hx_apply_map();
+            CHECK(HX.map_f[T_S] == hx_find(0, 9, 1) && HX.map_f[T_E] == hx_find(0, 9, 2) && HX.map_f[T_W] == hx_find(0, 9, 4)
+                  && HX.map_f[T_N] == hx_find(0, 9, 5) && HX.map_f[T_L1] == hx_find(0, 9, 7), "#167 Ultimate 2: A bottom, B right, X left, Y top");
+            fresh(); hx_add_source_bus(0, 5, 0x1234, 0x0001, desc, dl); hx_apply_map();
+            CHECK(HX.map_f[T_S] == hx_find(0, 9, 1) && HX.map_f[T_L1] == hx_find(0, 9, 5), "#167: another maker keeps the common order");
+        }
     }
 
     printf("%s: %d checks, %d failed\n", fails ? "FAILED" : "OK", checks, fails);

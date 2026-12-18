@@ -10,7 +10,7 @@ import java.io.File
  * tools/build_wfpad.sh) from the assets to the app's files, asks the root helper's [PadLayer]
  * to run it, and tells it the profile of the app that has the controller.
  *
- * On by default (plan §9, decision 1) with a master switch; holding Home + Back 5 s turns it
+ * On by default with a master switch; holding Home + Back 5 s turns it
  * off (and the switch with it) — handled inside wfpad, so it works even if the app hangs.
  */
 object PadLayerCtl {
@@ -84,6 +84,7 @@ object PadLayerCtl {
 
     fun setMode(ctx: Context, m: Mode) {
         init(ctx)
+        appliedOwn = true   // 1.5.1 (review): before wanted is written, so a kept "on" read meanwhile is not adopted over it
         // 1.4: turned off → remember what it was, for "Turn on" (the Features switch, Help & status, the tour)
         if (m == Mode.NOWHERE && mode != Mode.NOWHERE) prefs?.edit()?.putString(BEFORE_OFF_KEY, mode.name)?.apply()
         mode = m
@@ -150,13 +151,14 @@ object PadLayerCtl {
         if (held != holding) Log.w(TAG, "input layer ${if (held) "held raw" else "back to its app"} (${mode.name})")   // no app names
         holding = held
         if (held) { candidate = null; return }
-        if (want == null || want == wanted) { candidate = null; return }
+        // 1.5.1 (review): where it heads, pure ([KeptCopyRules.toward]); nothing to change: no flip pending
+        val to = KeptCopyRules.toward(want, wanted, held) ?: run { candidate = null; return }
         val now = android.os.SystemClock.uptimeMillis()
-        if (candidate != want) { candidate = want; candidateSince = now; return }
+        if (candidate != to) { candidate = to; candidateSince = now; return }
         if (now - candidateSince < 1500) return
         candidate = null
-        wanted = want
-        Log.w(TAG, "input layer ${if (want) "on" else "off"} (${mode.name})")   // no app names in the log
+        wanted = to
+        Log.w(TAG, "input layer ${if (to) "on" else "off"} (${mode.name})")   // no app names in the log
         apply(ctx)
     }
 
@@ -169,6 +171,7 @@ object PadLayerCtl {
         init(ctx)
         candidate = null
         if (on) {
+            appliedOwn = true   // 1.5.1 (review): before wanted is read or written (no adopt in between)
             if (beforeMouse == null) beforeMouse = wanted
             holding = false; leftTicks = 0
             if (!wanted) { wanted = true; apply(ctx) }
@@ -227,10 +230,13 @@ object PadLayerCtl {
     /** (Re)send the wanted state — also called when the helper (re)connects. */
     fun apply(ctx: Context) {
         init(ctx)
+        appliedOwn = true   // 1.5.1 (review): this process said what it wants (setMode, follow's flips, Mouse mode come here)
         if (wanted) binary(ctx)?.let {
             InputMonitor.send("G name ${if (ExtPadsCtl.thorNamed(ctx)) 1 else 0}")   // before "G on": one start
             InputMonitor.send("G on")   // the helper finds the binary itself
-            InputMonitor.send("G map $profile")
+            // 1.5.1 (ram-b): not an empty map before this process read the app in front ([MapRules.sendAtApply]): a helper that
+            // kept the controller through Wayfinder's restart would lose the game's controls until the next tick
+            if (MapRules.sendAtApply(profile, profileKnown)) InputMonitor.send("G map $profile")
             GyroEngine.resync()
         } else InputMonitor.send("G off")
     }
@@ -239,6 +245,7 @@ object PadLayerCtl {
      *  and the mode is kept: the next service's [follow] turns it on again once an app that wants it has the controller. */
     fun pauseForOff(ctx: Context) {
         init(ctx)
+        appliedOwn = true   // 1.5.1 (review): first, before wanted is written
         wanted = false; holding = false; candidate = null; pausedForOff = true
         InputMonitor.send("G off")
         Log.w(TAG, "input layer off (Wayfinder turned off)")
@@ -275,6 +282,16 @@ object PadLayerCtl {
      *  it (a new one starts with none). Any thread. */
     @Volatile var onHoldGone: (() -> Unit)? = null
 
+    /** 1.5.1 (ram-b): this process has read the app in front once ([setProfile]). */
+    @Volatile private var profileKnown = false
+
+    /** 1.5.1 (review): this process has sent a layer state of its own ([apply], [pauseForOff]) or wfpad stopped it
+     *  (emergency-off). Until then an "on" status is a copy kept by the helper through Wayfinder's restart ([KeptCopyRules]). */
+    @Volatile private var appliedOwn = false
+    /** 1.5.1 (review): [appliedOwn], read only. The helper's connect sends this process's state again when it has one: a
+     *  "G off" lost while no helper was connected would leave the kept copy playing. A new process (false) sends nothing. */
+    val ownState: Boolean get() = appliedOwn
+
     /** The next [setProfile] is sent even if unchanged (1.3). */
     @Volatile private var forceNext = false
     fun forgetProfile() { forceNext = true }
@@ -282,7 +299,9 @@ object PadLayerCtl {
     /** The profile of the app that has the controller (tokens of fx/wfmap.h `wf_parse`;
      *  "" = no change to the pad). Sent only when it changes. */
     fun setProfile(spec: String): Boolean {
-        if (spec == profile && !forceNext) return false
+        // 1.5.1 (ram-b): the first one of this process always goes ([MapRules]), an empty one too
+        val first = !profileKnown; profileKnown = true
+        if (spec == profile && !forceNext && !first) return false
         forceNext = false
         profile = spec
         layoutOverride = FaceRules.layoutOf(spec)                // dev build 15 (WP2): the one parser (the helper's too)
@@ -301,13 +320,17 @@ object PadLayerCtl {
                 active = true; failReason = ""
                 controllerNumber = Regex("controller #(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                 compatMode = line.contains("compatibility mode")
+                // 1.5.1 (review): a copy the helper kept through Wayfinder's restart (ram-b) is adopted as running, so the tick's
+                // follow() turns it off for an app that doesn't want it (or holds it raw with Nowhere) and setProfile() sends the
+                // app in front's map. Left at "not wanted", it played the last game's swaps and turbo in every app.
+                if (KeptCopyRules.adopt(line, appliedOwn, wanted, pausedForOff)) { wanted = true; candidate = null }
             }
             line == "emergency-off" -> {
                 // 1.5-beta4 (item 8): Mouse mode ends with it, before a tick could ask for the layer again (the service lets go
                 // of the pointer in [onEmergencyOff])
                 MouseMode.dropForEmergency(); beforeMouse = null
                 if (mode != Mode.NOWHERE) prefs?.edit()?.putString(BEFORE_OFF_KEY, mode.name)?.apply()
-                active = false; wanted = false; holding = false; mode = Mode.NOWHERE
+                active = false; wanted = false; holding = false; mode = Mode.NOWHERE; appliedOwn = true   // 1.5.1 (review): never adopted after
                 prefs?.edit()?.putString(MODE_KEY, Mode.NOWHERE.name)?.apply()
                 onEmergencyOff?.invoke()
             }
@@ -370,4 +393,27 @@ internal object LayerRules {
      *  way ([passing]): Recents is the launcher's and Wayfinder's helper window is on top during a move, neither leaves. */
     fun leftNow(passing: Boolean, launcher: Boolean, wayfinder: Boolean, controlsOpen: Boolean): Boolean =
         !passing && left(launcher, wayfinder, controlsOpen)
+}
+
+/** 1.5.1 (ram-b): the profile line at [PadLayerCtl.apply]. A new Wayfinder process knows no profile yet (""), and a root helper
+ *  that kept the controller through its restart (HelperGraceRules) still plays the game's: an empty "G map" then would drop the
+ *  game's controls until the next tick. Sent only once the app in front was read ([known]) or when it is not empty. A fresh
+ *  helper starts with no profile anyway. Pure (HelperGraceRulesTest). */
+internal object MapRules {
+    fun sendAtApply(profile: String, known: Boolean): Boolean = known || profile.isNotEmpty()
+}
+
+/** 1.5.1 (review, ram-b): a new Wayfinder process starts with the layer "not wanted" under Games you set up or Nowhere, and
+ *  the helper connect only applies a wanted layer. A helper that kept wfpad through the restart then reports "on" with the
+ *  last game's map, and follow() never turned it off (the app's "off" equalled "not wanted"). Not torn down at the connect
+ *  either: back in that same game the kept copy is the point of ram-b. Pure (PadLayerKeptCopyTest). */
+internal object KeptCopyRules {
+    /** Adopt the [status] "on ..." as running: this process sent no state of its own yet ([applied]), doesn't want the layer
+     *  ([wanted]) and isn't paused by "Turn off" ([pausedForOff]). */
+    fun adopt(status: String, applied: Boolean, wanted: Boolean, pausedForOff: Boolean): Boolean =
+        status.startsWith("on ") && !applied && !wanted && !pausedForOff
+
+    /** Where [PadLayerCtl.follow] heads (after its 1.5 s): the app's answer [want] when it differs from [wanted] and the copy
+     *  isn't held raw ([held]); null = stays as it is. */
+    fun toward(want: Boolean?, wanted: Boolean, held: Boolean): Boolean? = if (held || want == null || want == wanted) null else want
 }

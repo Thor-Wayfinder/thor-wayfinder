@@ -21,6 +21,7 @@
 #define HX_MAXF 256
 #define HX_MAXR 128           /* the longest report looked at */
 #define HX_MAXSRC 2
+#define HX_GYRO_SENS_MAX 250  /* aim with motion's top sensitivity (1.5.1, was 50): mirrors ExtPadsCtl.GYRO_MAX */
 
 enum { K_BTN = 'b', K_AXIS = 'a', K_HAT = 'h' };
 
@@ -92,7 +93,12 @@ typedef struct {
     /* dev build 16 (theme E): holds while learning — a button down since [learn_down] (0 = up), its hold said already,
        heard before in this session ([learn_heard]; [learn_again]: this press is such a one) */
     long learn_down[HX_MAXF]; unsigned char learn_said[HX_MAXF], learn_again[HX_MAXF], learn_heard[HX_MAXF];
-    int face_x;             /* the Thor's face buttons are Xbox's (1) or Nintendo's (0) */
+    /* 1.5.1 (GitHub #167): the first moments of a learn session ([hx_learn_start] to [learn_settle], 0 = none): an axis
+       of a plain HID pad that shakes back and forth then, untouched (motion data, a counter), is [learn_noisy] and never
+       heard for the session; [learn_last] / [learn_dir] / [learn_flips]: its last value, its way, how often it turned */
+    long learn_settle; int32_t learn_last[HX_MAXF]; signed char learn_dir[HX_MAXF];
+    unsigned char learn_flips[HX_MAXF], learn_noisy[HX_MAXF];
+    int face_x;            /* the Thor's face buttons are Xbox's (1) or Nintendo's (0) */
     int sideways;           /* a single Joy-Con held sideways */
     /* gestures: SL + SR held (a Joy-Con → sideways) */
     long now_ms, slsr_since; int slsr_sent;
@@ -104,7 +110,7 @@ typedef struct {
     int prof_bad;           /* the last profile was refused ("P bad"): the one in use, sent again, is answered */
     /* motion (Nintendo report 0x30, once the IMU is on): the last sample */
     int imu_seen, imu_on; int16_t acc[3], gyr[3];
-    /* aim with motion (the engine's gyro_stick): sensitivity 1..50, flags 1 invert x · 2 invert y · 4 swap;
+    /* aim with motion (the engine's gyro_stick): sensitivity 1..HX_GYRO_SENS_MAX (1.5.1: 250, was 50), flags 1 invert x · 2 invert y · 4 swap;
        the gyro's resting offset, learnt while the controller is still */
     int gyro_sens, gyro_flags; int32_t gbias[3]; int gbias_n;
     /* battery 0..4 per controller (Nintendo report byte 2: high nibble 0 2 4 6 8, +1 charging), -1 unknown */
@@ -348,6 +354,17 @@ static void hx_map_sideways(int src, int pid) {
     }
 }
 
+/** 1.5.1 (GitHub #167): an 8BitDo pad printed like an Xbox pad (A at the bottom: the Ultimate line, its DirectInput
+ *  ids in SDL's controller database), the others printed like a Nintendo one (A on the right: Pro 2, Pro 3, SN30, N30).
+ *  The product ids as the pad reports them (HIDIOCGRAWINFO): SDL's GUID holds them byte-swapped ("1260" = 0x6012, the
+ *  Ultimate 2; "0960" = 0x6009, the Pro 3). Ultimate 3011-3013, Ultimate C 3015-3017, Ultimate 2C 301b-301d / 310a,
+ *  Ultimate 2 6012, Ultimate 3 901b. */
+static int hx_8bitdo_xbox_face(int pid) {
+    static const int x[] = { 0x3011, 0x3012, 0x3013, 0x3015, 0x3016, 0x3017, 0x6012, 0x310a, 0x301b, 0x301c, 0x301d, 0x901b };
+    for (unsigned k = 0; k < sizeof x / sizeof x[0]; k++) if (pid == x[k]) return 1;
+    return 0;
+}
+
 /** The default mapping, from what the fields ARE. */
 static void hx_default_map(void) {
     for (int t = 0; t < NT; t++) { HX.map_f[t] = -1; HX.map_inv[t] = 0; }
@@ -404,10 +421,18 @@ static void hx_default_map(void) {
        newer firmware A B _ X Y _ LB RB _ _ View Menu Xbox LS RS; the older layout A B X Y LB RB View Menu LS RS Xbox */
     static const int xbox[] = { T_S, T_E, -1, T_W, T_N, -1, T_L1, T_R1, -1, -1, T_SE, T_ST, T_HO, T_L3, T_R3 };
     static const int xbox1[] = { T_S, T_E, T_W, T_N, T_L1, T_R1, T_SE, T_ST, T_L3, T_R3, T_HO };
+    /* 1.5.1 (GitHub #167): 8BitDo in DirectInput mode (vid 2dc8; checked against SDL's controller database, Windows and
+       Linux entries for the Pro 2, Pro 3, Ultimate, Ultimate 2 and Ultimate 2C): buttons by their PRINTED letter, Linux's
+       order: A B _ X Y _ L1 R1 L2 R2 Select Start Home L3 R3 (3 and 6: back paddles, none). The common order read its Y
+       as L1. A pad printed like a Nintendo one (A right) puts them where Nintendo does; one printed like an Xbox pad
+       (A bottom, the Ultimate line: [hx_8bitdo_xbox_face]) where Xbox does */
+    static const int ebd_n[] = { T_E, T_S, -1, T_N, T_W, -1, T_L1, T_R1, T_L2, T_R2, T_SE, T_ST, T_HO, T_L3, T_R3 };
+    static const int ebd_x[] = { T_S, T_E, -1, T_W, T_N, -1, T_L1, T_R1, T_L2, T_R2, T_SE, T_ST, T_HO, T_L3, T_R3 };
     const int *order = common; int no = 13;
     if (HX.S[0].vid == 0x054c) { order = sony; no = 14; }
     else if (xbox_old) { order = xbox1; no = 11; }
     else if (HX.S[0].vid == 0x045e) { order = xbox; no = 15; }
+    else if (HX.S[0].vid == 0x2dc8) { order = hx_8bitdo_xbox_face(HX.S[0].pid) ? ebd_x : ebd_n; no = 15; }
     for (int k = 0; k < no; k++) {
         int f = hx_find(0, 9, k + 1);
         if (f < 0 || order[k] < 0) continue;
@@ -1050,9 +1075,59 @@ static void hx_learn_hold(int i, int down) {
     HX.learn_again[i] = HX.learn_heard[i]; HX.learn_heard[i] = 1;
 }
 
+/** 1.5.1 (GitHub #167): field [i] is a control a hand presses or moves. A Nintendo / PlayStation pad's built-in fields all
+ *  are; a plain HID pad's, by usage: any Button (page 9), the Generic Desktop sticks, sliders, hat and D-pad (0x30-0x39,
+ *  0x90-0x93), the Simulation pedals and triggers (0xBA-0xC5), a Consumer key (1 bit). Never a vendor page (0xFF00 up:
+ *  the same numbers as our NP / SP), the Sensor page, Generic Desktop motion (Vx..Vbrz) or anything else: a pad in
+ *  DirectInput mode that streams its gyro there had the setup steps answer themselves. */
+static int hx_is_control(int i) {
+    if (i < 0 || i >= HX.nf) return 0;
+    const hx_field *f = &HX.F[i]; int s = f->src, u = f->usage;
+    if (s >= 0 && s < HX_MAXSRC && (HX.S[s].nintendo || HX.S[s].sony)) return 1;
+    switch (f->page) {
+    case 0x09: return 1;
+    case 0x01: return (u >= 0x30 && u <= 0x39) || (u >= 0x90 && u <= 0x93);
+    case 0x02: return u >= 0xBA && u <= 0xC5;
+    case 0x0C: return f->kind == K_BTN;
+    default: return 0;
+    }
+}
+
+/** 1.5.1 (GitHub #167): how long a learn session's start is watched for restless axes, and how often such an axis turns
+ *  back then to be one (a stick let go springs back once or twice; motion jitter turns on every report) */
+#define HX_LEARN_SETTLE_MS 300
+#define HX_LEARN_FLIPS 3
+
+/** 1.5.1 (final review): how far a restless axis must swing each way to count: a 32nd of its range, at least [hx_tol]. On an
+ *  8-bit axis hx_tol is 2 counts, so a cheap stick or trigger jittering 3 counts at rest was found restless and never heard
+ *  in the whole session (1.5 heard it); motion data swings far more than a 32nd. */
+/* 1.5.1 (final review, check): a floor of 8 for small axes (an 8-bit stick's 3-count jitter is no motion); 16-bit fields keep
+   hx_tol (span/128 = 511), the threshold the #167 fix was proven at */
+static int32_t hx_restless_tol(const hx_field *f) { int32_t m = hx_tol(f); return m < 8 ? 8 : m; }
+
+/** 1.5.1 (GitHub #167): while the start of a learn session is watched, axis [i] of a plain HID pad moving more than its
+ *  noise ([hx_restless_tol]) back and forth, with no hand on it yet, is restless (motion reusing the stick usages): ignored.
+ *  1: it was watched (a plain HID pad's), 0: a built-in pad's, heard as before. */
+static int hx_learn_restless(int i) {
+    int s = HX.F[i].src;
+    if (s >= 0 && s < HX_MAXSRC && (HX.S[s].nintendo || HX.S[s].sony)) return 0;
+    int32_t d = HX.val[i] - HX.learn_last[i];
+    int32_t tol = hx_restless_tol(&HX.F[i]);   /* 1.5.1 (final review): was hx_tol */
+    if (d > tol || -d > tol) {
+        signed char dir = d > 0 ? 1 : -1;
+        if (HX.learn_dir[i] && dir != HX.learn_dir[i] && ++HX.learn_flips[i] >= HX_LEARN_FLIPS) HX.learn_noisy[i] = 1;
+        HX.learn_dir[i] = dir; HX.learn_last[i] = HX.val[i];
+    }
+    return 1;
+}
+
 static void hx_learn(void) {
+    /* 1.5.1 (GitHub #167): the start's watch ends at its time (a report after it) */
+    int settling = HX.learn_settle && HX.now_ms < HX.learn_settle;
+    if (HX.learn_settle && !settling) HX.learn_settle = 0;
     for (int i = 0; i < HX.nf; i++) {
-        if (!HX.have[i]) continue;
+        /* 1.5.1 (GitHub #167): only the controls a hand works are heard, and no restless axis */
+        if (!HX.have[i] || !hx_is_control(i) || HX.learn_noisy[i]) continue;
         if (!HX.learn_have[i]) {
             /* first heard since learn mode began: nothing from this pad since its reader started (one that reports
                only changes, dev build 14 — the wizard missed its first press). A button or a D-pad rests let go, so
@@ -1061,6 +1136,7 @@ static void hx_learn(void) {
             if (HX.F[i].kind == K_BTN) v = 0;
             else if (HX.F[i].kind == K_HAT && v - HX.F[i].lmin >= 0 && v - HX.F[i].lmin <= 7) v = HX.F[i].lmin + 8;
             HX.learn_val[i] = HX.learn_prev[i] = v; HX.learn_away[i] = 0; HX.learn_have[i] = 1;
+            HX.learn_last[i] = v;   /* 1.5.1 (GitHub #167): where the start's watch begins */
             if (HX.F[i].kind == K_AXIS) continue;
         }
         if (HX.F[i].kind != K_AXIS) {
@@ -1071,6 +1147,9 @@ static void hx_learn(void) {
             }
             continue;
         }
+        /* 1.5.1 (GitHub #167): while the start is watched, a plain HID pad's axis is only watched (heard once it is over,
+           if it rests away from where it began then) */
+        if (settling && hx_learn_restless(i)) continue;
         int32_t q = hx_span(&HX.F[i]) / 6; if (q < 1) q = 1;
         int32_t d = HX.val[i] - HX.learn_val[i]; if (d < 0) d = -d;
         int away = d > q;
@@ -1092,9 +1171,14 @@ static void hx_learn_start(void) {
     for (int i = 0; i < HX.nf; i++) {
         HX.learn_have[i] = HX.have[i];
         HX.learn_val[i] = HX.learn_prev[i] = HX.val[i]; HX.learn_away[i] = 0;
+        HX.learn_last[i] = HX.val[i];   /* 1.5.1 (GitHub #167) */
     }
     memset(HX.learn_down, 0, sizeof HX.learn_down); memset(HX.learn_said, 0, sizeof HX.learn_said);
     memset(HX.learn_again, 0, sizeof HX.learn_again); memset(HX.learn_heard, 0, sizeof HX.learn_heard);
+    /* 1.5.1 (GitHub #167): a new session watches its start afresh (restless axes found again) */
+    memset(HX.learn_dir, 0, sizeof HX.learn_dir); memset(HX.learn_flips, 0, sizeof HX.learn_flips);
+    memset(HX.learn_noisy, 0, sizeof HX.learn_noisy);
+    HX.learn_settle = (HX.now_ms ? HX.now_ms : 1) + HX_LEARN_SETTLE_MS;
 }
 
 /** A minute without a change ends learn mode by itself (dev build 14): the wizard's page gone without saying so (the
@@ -1133,6 +1217,7 @@ static int hx_held(void) {
 static void hx_learn_stop(void) {
     if (!HX.learn) return;
     HX.learn = 0; HX.quiet = hx_held();
+    HX.learn_settle = 0;                              /* 1.5.1 (GitHub #167): no watch left over */
     memset(HX.learn_down, 0, sizeof HX.learn_down);   /* dev build 16: no hold said once it's over */
 }
 
@@ -1156,7 +1241,8 @@ static void hx_gestures(int src) {
 }
 
 /** Aim with motion: the controller's turn rate → a stick deflection, added by the engine to that stick. Raw gyro
- *  ≈ 16.4 per degree / s (±2000 °/s); sensitivity 10 → a quarter of the stick at 100 °/s. Its axes for a Joy-Con /
+ *  ≈ 16.4 per degree / s (±2000 °/s); sensitivity 10 → a quarter of the stick at 100 °/s; full stick ≈ 4000/sens °/s
+ *  (1.5.1: up to HX_GYRO_SENS_MAX, 250 ≈ 16 °/s; long math, no overflow: 32767 × 250 / 2 ≈ 4.1 M). Its axes for a Joy-Con /
  *  Pro held upright: [2] turn left-right (yaw), [1] tilt forward-back (pitch). The resting offset (each unit has one)
  *  is learnt from the first samples, then follows slowly whenever the controller is almost still. */
 static int32_t hx_tremor(int32_t v) { return v > 35 ? v - 35 : v < -35 ? v + 35 : 0; }   /* below ~2 °/s: nothing */
@@ -1594,6 +1680,10 @@ static int hx_attach_begin(void) {
     memset(HX.learn_away, 0, sizeof HX.learn_away); memset(HX.learn_have, 0, sizeof HX.learn_have);
     memset(HX.learn_down, 0, sizeof HX.learn_down); memset(HX.learn_said, 0, sizeof HX.learn_said);
     memset(HX.learn_again, 0, sizeof HX.learn_again); memset(HX.learn_heard, 0, sizeof HX.learn_heard);
+    /* 1.5.1 (GitHub #167): the fields may change: nothing found restless stays */
+    memset(HX.learn_dir, 0, sizeof HX.learn_dir); memset(HX.learn_flips, 0, sizeof HX.learn_flips);
+    memset(HX.learn_noisy, 0, sizeof HX.learn_noisy); memset(HX.learn_last, 0, sizeof HX.learn_last);
+    HX.learn_settle = 0;
     HX.battery[0] = HX.battery[1] = -1;
     HX.last_src = 0; HX.last_len = 0;
     HX.sh_prev = 0; HX.slsr_since = 0; HX.slsr_sent = 0; HX.sub_since = 0; HX.sub_on = 0;

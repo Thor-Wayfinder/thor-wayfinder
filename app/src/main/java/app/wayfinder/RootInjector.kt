@@ -24,6 +24,7 @@ import java.io.OutputStream
  *   R                    release the mouse (the virtual mouse device goes away)
  *   N 158 <1|0>          1.5-beta4: Back on the Thor's own pad (AYN's node), the input layer off ([thorBack]);
  *                        no node: Android's Back instead, and "N -" back to the app (its replay window ends)
+ *   I <seq> <pkg> <tag>  1.5.1: the Media card's cover ([MediaArtReader]): "I <seq> <tag> <webp base64>" or "I <seq> - <why>"
  *
  * Keys are injected, not typed through a virtual keyboard DEVICE on purpose: an
  * alphabetic keyboard device makes Android believe a physical keyboard is attached —
@@ -80,6 +81,8 @@ object RootInjector {
             "D" -> p.getOrNull(1)?.let { pkg -> detector.execute { FpsSampler.send?.invoke(GameDetector.answer(pkg) + "\n") } }
             // N 158 <1|0>: 1.5-beta4 (Reddit, Back as Guide) a plain Back on the Thor's own pad, the input layer off ([thorBack])
             "N" -> if (p.getOrNull(1) == "158") thorBack(p.getOrNull(2) == "1")
+            // I <seq> <pkg> <tag>: 1.5.1 (album art) the Media card's cover, read on MediaArtReader's own thread (latest wins)
+            "I" -> MediaArtReader.request(p)
         }
     }
 
@@ -144,6 +147,9 @@ object RootInjector {
     @Volatile private var keysReady = false
     @Volatile private var keysStarting = false
     private var keysStarts = 0
+    /** 1.5.1 (ram-b): a new Wayfinder took up the link after a grace (InputMonitorTool): Wayfinder Keys may be made again
+     *  (its starts were counted for this helper's life, and the grace's exit closed it). */
+    fun resetStarts() { keysStarts = 0 }
     /** Which way each of the deck's keys went ([KeysRoute]). Command thread only. */
     private val keysRoute = KeysRoute()
 

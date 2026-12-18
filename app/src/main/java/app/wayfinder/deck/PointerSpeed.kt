@@ -25,4 +25,16 @@ object PointerSpeed {
 
     /** How far a move goes compared with [DEFAULT]: 1 ×0.41, 3 ×0.70, 5 ×1 exactly, 8 ×1.44, 10 ×1.74. */
     fun factor(s: Int): Float = stickPps(clamp(s)) / stickPps(DEFAULT)
+
+    /** 1.5.1 (panel): GitHub #166, where the deck's plus and minus column sits beside the trackpad: on the right (the default,
+     *  the deck as it always was), on the left (away from a right hand on the pad), or off (the pad takes the whole width; the
+     *  speed then changes only on Keyboard's Pointer speed card). Pref `speed_side`; [RIGHT] removes the key. */
+    enum class Side(val key: String) {
+        RIGHT("right"), LEFT("left"), OFF("off");
+
+        companion object {
+            /** Unknown or absent reads as [RIGHT], the deck as before. */
+            fun of(s: String?): Side = values().firstOrNull { it.key == s } ?: RIGHT
+        }
+    }
 }

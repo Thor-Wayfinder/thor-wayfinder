@@ -125,6 +125,77 @@ internal object TokenArgb {
     /** The dim behind popups and sheets. */
     const val MODAL_DIM = 0x99000000
 
+    // ── 1.5.1 (panel polish B2, spec changes 1, 3, 4, 23): the quick panel grid's own surfaces ──
+    /** The DARK Glass tint (2026-12-14 "see both first": a gallery-only candidate, the panel keeps today's light veil
+     *  until one is picked): a flat dark fill under the blur, no bevel, a solid rim. Delete with [PanelGlassTint.DARK] if we keep
+     *  the light one. */
+    const val PANEL_TINT = 0xFF0E1216
+    const val PANEL_TINT_ALPHA = 0.58
+    /** Raised (focused) card on the DARK tint. */
+    const val PANEL_TINT_RAISED = 0.66
+    /** The DARK tint's 1 dp rim: white at 14 %. */
+    const val PANEL_TINT_RIM = 0x24FFFFFF
+
+    /** The DARK tint's card colour as seen over an opaque [behind] (the contrast rule's reference backdrops). */
+    fun panelTintOver(behind: Long, raised: Boolean = false): Long =
+        over(behind or 0xFF000000, PANEL_TINT, if (raised) PANEL_TINT_RAISED else PANEL_TINT_ALPHA)
+
+    /** An inner control's fill inside a Glass card of the grid (segments, toggles, buttons): white at 8 % (7 % on the DARK
+     *  tint) on a dark side, black at 5 % on a light one. Fill only: no stroke, no lens, no bevel. */
+    fun panelInnerGlass(dark: Boolean, tintDark: Boolean): Long = when {
+        !dark -> 0x0D000000
+        tintDark -> 0x12FFFFFF
+        else -> 0x14FFFFFF
+    }
+
+    /** An inner control's fill inside a Plain card of the grid: one step lighter than the card on a dark side (about
+     *  #2A2F34 on blue's base), the page's base on a light side (a well in the white card). Opaque. */
+    fun panelInnerPlain(dark: Boolean, base: Long): Long =
+        if (dark) mix(base or 0xFF000000, 0xFFFFFFFF, 0.15) else base or 0xFF000000
+
+    // ── 1.5.1 (panel polish round 2, A3 / A5): the grid's ink and the DARK tint's tertiary ──
+    /** The lightest card patch measured under the light veil on a dark side (75, 95, 91): coloured text in the grid must read
+     *  at 4.5 : 1 on it. */
+    const val PANEL_INK_REF = 0xFF4B5F5B
+    /** On the DARK tint, the tertiary text: white at 62 % (it was raised to the secondary, so the two roles read alike). */
+    const val PANEL_TINT_TERTIARY = 0x9EFFFFFF
+    private val inkCache = HashMap<Long, Long>()
+
+    /** A coloured text in the quick panel's grid ([c]: a state's or a reading's colour): on a [dark] side it is moved toward
+     *  white until it reads at 4.5 : 1 on [PANEL_INK_REF] ([inkOn]); a colour that reads already, and every colour on a light
+     *  side, comes back unchanged (its alpha kept). Marks (bars, rings, dots, wells, lines) never take it. Cached by colour
+     *  (the UI thread only). */
+    fun panelInk(c: Long, dark: Boolean, large: Boolean = false): Long {
+        if (!dark) return c
+        val cache = if (large) inkCacheLarge else inkCache
+        cache[c]?.let { return it }
+        val target = if (large) INK_TARGET_LARGE else INK_TARGET
+        val opaque = c or 0xFF000000
+        val out = if (contrast(opaque, PANEL_INK_REF) >= target) c
+            else (inkOn(opaque, PANEL_INK_REF, target) and 0xFFFFFF) or (c and 0xFF000000)
+        if (cache.size < 64) cache[c] = out
+        return out
+    }
+    const val INK_TARGET = 4.5
+    /** 1.5.1 (panel polish round 3, item 3): the ink's target for the big readings (HERO 28 sp, HERO_LARGE 36 sp: WCAG large
+     *  text, 3 : 1 is AA there), so an alert's number keeps its red (danger #FF8F89, was the pale #FFC7C4 at 4.5). The STATE
+     *  and RING roles stay at [INK_TARGET]. Round 4 (F) gives NUMBER this ink too ([POSITIVE_SMALL_INK]); NUMBER (20 sp
+     *  SemiBold, down to 16 sp) is NOT WCAG large text (24 px, or 18.66 px bold), so 3 : 1 there is under AA: the alert is
+     *  carried in words by its STATE caption at 4.5 : 1 (awaiting a decision). Set it to 4.5 to revert. */
+    const val INK_TARGET_LARGE = 3.0
+    private val inkCacheLarge = HashMap<Long, Long>()
+    /** 1.5.1 (panel polish round 4, F): good news (the positive colour: Charging, On) keeps the 4.5 : 1 ink at every role,
+     *  heroes included, while an alert's number (danger, warn) takes the 3 : 1 ink at HERO, HERO_LARGE and, round 4,
+     *  NUMBER (not WCAG large text: under AA there, see [INK_TARGET_LARGE]): the alert is always the louder colour
+     *  (#30D158 out-saturated the pale #FF8F89). Every alert is also said in
+     *  words in a STATE caption at 4.5 : 1; the number's colour is the glance cue. Set false to revert (positive large at
+     *  heroes and NUMBER too). */
+    const val POSITIVE_SMALL_INK = true
+
+    /** The second graph series (GPU beside the accent's CPU): a violet no state uses (never positive, warn or danger; Plain's
+     *  accent2 is the accent, so accent2 cannot be it). */
+    fun seriesB(dark: Boolean): Long = if (dark) 0xFFBF5AF2 else 0xFF8944AB
+
     /** 1.5-beta3 (token pass): Wayfinder blue's two bases. The greys below ([surfaceModal], [wash], [optionWell], the boards,
      *  the light track) were drawn for them, and GlassScreen's frost over the live blur was them. */
     const val BLUE_DARK_BASE = 0xFF06070F
@@ -211,7 +282,7 @@ internal object TokenArgb {
     // ── 1.5-beta3 (step L): the keyboards' own colours and "See-through keys" ──
     /** See-through keys: at most 60 %. */
     const val CLEAR_MAX = 60
-    /** See-through keys' step (%); 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
+    /** See-through keys' step (%); 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
     const val CLEAR_STEP = 5
     /** What a see-through key's labels and ring must read against: the game behind at its worst (white,
      *  black, a mid grey — the worst for white and black labels alike — and the three saturated primaries). */
@@ -275,7 +346,7 @@ internal object TokenArgb {
     val FACE_XBOX = listOf(0xFF34C759, 0xFFFF453A, 0xFF0A84FF, 0xFFFFD60A)
     val FACE_PS = listOf(0xFF6F9FE6, 0xFFFF5A5F, 0xFFE38AC8, 0xFF3DDC97)
 
-    /** 1.5-beta3 (panel rework SPEC 6): "Thor rainbow", the Thor's own plastic by its PRINTED letter, slots A B X Y: A red,
+    /** 1.5-beta3 (panel rework): "Thor rainbow", the Thor's own plastic by its PRINTED letter, slots A B X Y: A red,
      *  B yellow, X blue, Y green. The four tested hues of [FACE_XBOX], reassigned (they already read on every look). */
     val FACE_THOR = listOf(0xFFFF453A, 0xFFFFD60A, 0xFF0A84FF, 0xFF34C759)
 
@@ -283,7 +354,7 @@ internal object TokenArgb {
      *  the badges stay neutral until a pick). */
     const val GROUP_START = 0xFF8E8E93
 
-    /** 1.5-beta3 (SPEC 6.3): the printed letter's slot of a badge in slot [slot] (the Xbox-way letter it shows). [swap] =
+    /** 1.5-beta3 (panel rework): the printed letter's slot of a badge in slot [slot] (the Xbox-way letter it shows). [swap] =
      *  the Thor named the Xbox or PlayStation way (A at the bottom, where B is printed): A and B trade, X and Y trade.
      *  Else (Nintendo names = as printed, any other controller) the slot itself. */
     fun thorSlot(slot: Int, swap: Boolean): Int = if (!swap) slot else when (slot) { 0 -> 1; 1 -> 0; 2 -> 3; 3 -> 2; else -> slot }
@@ -291,7 +362,7 @@ internal object TokenArgb {
     /** 1.5-beta2 (GitHub #134): the colour of face slot [slot] (0-3, [FACE_XBOX]'s order) as Button colours says — [mode]
      *  [ButtonColours.COLOURED] (or anything unknown): the built-in one ([ps]: PlayStation's); [ButtonColours.ONE]: null, the
      *  badge takes the other buttons' neutral look; [ButtonColours.OWN]: the pick in [own] (made opaque), else the built-in.
-     *  1.5-beta3 (SPEC 6): [ButtonColours.THOR]: [FACE_THOR] by the printed letter ([thorSlot], [printedSwap]), marks too. */
+     *  1.5-beta3 (panel rework): [ButtonColours.THOR]: [FACE_THOR] by the printed letter ([thorSlot], [printedSwap]), marks too. */
     fun faceColour(slot: Int, ps: Boolean, mode: Int, own: List<Long?>, printedSwap: Boolean = false): Long? {
         val built = (if (ps) FACE_PS else FACE_XBOX).getOrNull(slot) ?: return null
         return when (mode) {
@@ -302,7 +373,7 @@ internal object TokenArgb {
         }
     }
 
-    /** 1.5-beta3 (SPEC 6.3): Thor rainbow trades the letters' slots ([thorSlot]) only for the Thor's own buttons named with
+    /** 1.5-beta3 (panel rework): Thor rainbow trades the letters' slots ([thorSlot]) only for the Thor's own buttons named with
      *  A at the bottom: [thor] = the badge is one of the Thor's buttons, [nintendoNames] = they are named as printed. Any
      *  other mode, controller or name: by letter, as the other sets. */
     fun printedSwap(mode: Int, thor: Boolean, nintendoNames: Boolean): Boolean = mode == ButtonColours.THOR && thor && !nintendoNames
@@ -327,7 +398,7 @@ internal object TokenArgb {
  * [ONE] colour (the other buttons' neutral chip and the text colour) or in [OWN] colours: [own] = the picks for A B X Y (the
  * Xbox-way letters; a PlayStation mark takes its letter's slot), null = as Coloured. A colour goes with its letter or mark,
  * wherever the names put it. A data class: the theme ([GlassColors.faces]) compares it by value.
- * 1.5-beta3 (SPEC 6): [THOR] = Thor rainbow, by the printed letter on the Thor; [printedSwap] = the controller in hand is the
+ * 1.5-beta3 (panel rework): [THOR] = Thor rainbow, by the printed letter on the Thor; [printedSwap] = the controller in hand is the
  * Thor named with A at the bottom ([TokenArgb.printedSwap]); a badge drawn for a known controller asks [forLook].
  */
 data class ButtonColours(val mode: Int = COLOURED, val own: List<Long?> = NONE, val printedSwap: Boolean = false,
@@ -341,7 +412,7 @@ data class ButtonColours(val mode: Int = COLOURED, val own: List<Long?> = NONE, 
     /** 1.5-beta4 (item 15): group [group]'s colour (opaque), only under Your own with a pick; null = the neutral chip, as
      *  before (Coloured, One colour and Thor rainbow never colour the other buttons). */
     fun other(group: Int): Long? = if (mode != OWN) null else others.getOrNull(group)?.let { it or 0xFF000000 }
-    /** 1.5-beta3 (SPEC 6.3): these colours for a badge of [look]'s controller (the page's or the hand's): Thor rainbow swaps
+    /** 1.5-beta3 (panel rework): these colours for a badge of [look]'s controller (the page's or the hand's): Thor rainbow swaps
      *  only on the Thor named with A at the bottom. Any other mode: this, unchanged. */
     fun forLook(look: app.wayfinder.PadLook): ButtonColours = if (mode != THOR) this else
         TokenArgb.printedSwap(mode, look.kind == app.wayfinder.ControllerKind.THOR && !look.sideways,
@@ -351,7 +422,7 @@ data class ButtonColours(val mode: Int = COLOURED, val own: List<Long?> = NONE, 
         const val COLOURED = 0
         const val ONE = 1
         const val OWN = 2
-        /** 1.5-beta3 (SPEC 6): Thor rainbow (A red, B yellow, X blue, Y green, as printed on the Thor). */
+        /** 1.5-beta3 (panel rework): Thor rainbow (A red, B yellow, X blue, Y green, as printed on the Thor). */
         const val THOR = 3
         /** The highest mode id (the loads' coerceIn). */
         const val LAST = THOR

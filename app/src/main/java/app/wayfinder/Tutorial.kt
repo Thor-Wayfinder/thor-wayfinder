@@ -397,7 +397,9 @@ internal fun SetupChecks(onAllOk: (() -> Unit)? = null, firstProblem: FocusReque
             Setup.useKeyboard(ctx)
         } }, {
         // build 18 (B21, FTU-09): "Force SELinux" only once "Check again" didn't help (it was said before anything was tried)
-        FixRow(PServiceBridge.cachedAvailable(), "Wayfinder can use the Thor's system service",
+        // 1.5.1 (D#128): the check on its own line, so the template reads the row's words
+        val reached = PServiceBridge.cachedAvailable()
+        FixRow(reached, "Wayfinder can use the Thor's system service",
             "Wayfinder can't reach the Thor's system service yet", "Check again",
             afterTry = "Still not reachable: turn off “Force SELinux” in the Thor's settings, then restart the Thor", focus = focusOf(5)) {
             Thread { PServiceBridge.isAvailable() }.apply { isDaemon = true }.start() } }, {
@@ -561,7 +563,7 @@ private fun tourSteps(ctx: Context, withPad: Boolean, two: Boolean = Screens.now
         },
         tasks = listOf(Task("Open the quick panel", { ControlsStore.triggerFor(ThorAction.QUICK_MENU) ?: Trigger(ThorButton.AYN, Press.TAP) }, ThorAction.QUICK_MENU,
             { ThorAction.QUICK_MENU in TourPractice.done })),
-        // 1.5-beta3 (panel rework, SPEC 10.6): it is arranged on the panel itself now (the old panel's words behind the switch)
+        // 1.5-beta3 (panel rework): it is arranged on the panel itself now (the old panel's words behind the switch)
         footer = if (PanelPages.ON) "Arrange it on the panel itself: pages of widgets and shortcuts. " +
             "The AYN button can go back to AYN's drawer on the Quick panel page."
             else "Pick its shortcuts on the Quick panel page. The AYN button can go back to AYN's drawer on that page too."),

@@ -19,8 +19,7 @@ import app.wayfinder.lights.StickLights
  * Every shortcut the quick panel can show (Controller → Quick panel shortcuts): Wayfinder's
  * own, Android's quick settings, and the Thor switches AYN's drawer has. The user picks
  * which, and in what order. Switches that Android or AYN apply by themselves are written
- * through root (`settings put …`, `cmd …`) — the same keys their own tiles write (see
- * the platform notes for the AYN keys).
+ * through root (`settings put …`, `cmd …`) — the same keys their own tiles write.
  */
 object PanelShortcuts {
     /** 1.5-beta3 step H1: the Volume boost tile's steps (dB), then off; the help text reads them. */
@@ -60,7 +59,7 @@ object PanelShortcuts {
         OpenTargets.isApp(id) -> appName(ctx, OpenTargets.appPkg(id))?.let {
             val route = AppConfigStore.get(OpenTargets.appPkg(id)).route
             Info(Icons.Rounded.Apps, it, if (route == Route.ANY) "Opens $it on the screen with the controller."
-                else "Opens $it on the ${route.label.lowercase()} screen, as its “Opens on” says.", Group.OPEN, OpenTargets.appPkg(id)) }
+                else "Opens $it on the ${route.label.lowercase()} screen, as its “Opens on” says.", Group.OPEN, OpenTargets.appPkg(id)) }   // the lookup finds the label by its capital (L10n.Catalogue.recased)
         id.startsWith("pair:") -> Info(Icons.Rounded.ViewAgenda, OpenTargets.label(ctx, id).removePrefix("Open the pair "),
             "Opens this app pair, each app on its screen.", Group.OPEN)
         // build 18 (round 2): a page tile is named by the page registry, as its picker lists it — not by trimming the combo's
@@ -87,6 +86,8 @@ object PanelShortcuts {
         "bottomoff" to Info(Icons.Rounded.DarkMode, "Bottom screen", "Turns the bottom screen off to save battery while the top keeps running. Touch it to turn it back on, or tap it twice with Wake with a double tap on.", Group.WAYFINDER),
         "guide" to Info(Icons.Rounded.MenuBook, "Guide & notes", "The game's guide page and your notes: on the other screen, or beside the game when there's only one.", Group.WAYFINDER),
         "sleep" to Info(Icons.Rounded.Bedtime, "Sleep", "Puts the Thor to sleep: both screens off, like a press on the power button.", Group.WAYFINDER),
+        // 1.5.1 (GitHub D165): power off from the controller, two presses (offered in Arrange's Add; not in DEFAULT)
+        "poweroff" to Info(Icons.Rounded.PowerSettingsNew, "Power off", "Turns the Thor off. Press twice. Anything not saved in your game is lost.", Group.WAYFINDER),
         "keepon" to Info(Icons.Rounded.Coffee, "Stay awake", "The screens don't turn off on their own, for maps, videos, guides. The power button still works.", Group.WAYFINDER),
         "speaker" to Info(Icons.Rounded.GraphicEq, "Speaker sound fix", "Makes the built-in speakers clearer and louder (Wayfinder's equalizer). Headphones are left alone.", Group.WAYFINDER),
         "boost" to Info(Icons.Rounded.VolumeUp, "Volume boost", "Louder than the maximum: off, +6 dB, +12 dB (a limiter keeps it clean). Every output. Start low with headphones.", Group.WAYFINDER),
@@ -97,6 +98,8 @@ object PanelShortcuts {
         // build 18 (GitHub #83): not on by default
         "wfoff" to Info(Icons.Rounded.PowerSettingsNew, "Turn Wayfinder off", "Turns Wayfinder's accessibility service off, for games that refuse to run beside one. Press twice. To turn it back on, open Wayfinder: one press.", Group.WAYFINDER),
         "pairs" to Info(Icons.Rounded.ViewAgenda, "App pairs", "Your app pairs: pick one to open both apps, each on its screen, or save the two apps on the screens right now as a new pair.", Group.WAYFINDER),
+        // 1.5.1 (disc): GitHub D165, close the app the panel opened over (offered in Arrange's Add; not in DEFAULT)
+        "closeapp" to Info(Icons.Rounded.Close, "Close this app", "Closes the app the panel opened over and goes home on its screen. Press twice. Anything not saved in it is lost.", Group.WAYFINDER),
         // ── Android quick settings
         "wifi" to Info(Icons.Rounded.Wifi, "Wi-Fi", "Turns Wi-Fi on or off.", Group.ANDROID),
         "bt" to Info(Icons.Rounded.Bluetooth, "Bluetooth", "Turns Bluetooth on or off (wireless headphones, controllers…).", Group.ANDROID),
@@ -132,6 +135,8 @@ object PanelShortcuts {
         "limit80" to Info(Icons.Rounded.Battery5Bar, "80 % charge limit", "Stops charging at 80 %: the battery wears out more slowly.", Group.THOR),
     )
     val DEFAULT = listOf("perf", "fan", "hz", "fps", "lock", "shot", "deck", "controls", "recents", "pairs")
+    /** 1.5.1 (panel polish B2): the tiles that show a mode, not an on / off state ([PanelTile.mode]). */
+    val MODE_TILES = setOf("perf", "fan", "hz")
 
     /** The "App pairs" tile's popup (open / save pairs without leaving the panel). */
     var pairsOpen by androidx.compose.runtime.mutableStateOf(false)
@@ -161,8 +166,15 @@ object PanelShortcuts {
     fun touchBottom() {
         touch("bottomoff"); bottomApp = ForegroundAppService.panelApp(); bottomAt = android.os.SystemClock.elapsedRealtime()
     }
-    /** A new panel: forget what the last one changed, except a recent bottom-screen change for [app]. */
-    fun startPanel(app: String?) {
+    /** 1.5.1 (final review): this panel opening's "Close this app" target (screen, app), read once in [startPanel]: the tile's
+     *  name and its close use it (no window read in each [tiles] build, and never one app named while another closes). */
+    @Volatile var closeTarget: Pair<Int, String>? = null
+        private set
+    /** A new panel: forget what the last one changed, except a recent bottom-screen change for [app]. 1.5.1 (final review):
+     *  [target] = [ForegroundAppService.panelTarget], read once here ([closeTarget]); [app] is its app. */
+    fun startPanel(target: Pair<Int, String>?) {
+        val app = target?.second
+        closeTarget = target
         touched.clear(); touchCount = 0
         // build 18: a panel closed with a popup open (the AYN button, a tap beside it) opens the next time without it
         pairsOpen = false; shotAskOpen = false; asking = null; fpsTold = false
@@ -189,7 +201,7 @@ object PanelShortcuts {
     }
     fun save(ctx: Context, ids: List<String>) = prefs(ctx).edit().putString("tiles", ids.joinToString(",")).apply()
 
-    /** 1.5-beta3 (panel rework, SPEC 4.4): why a shortcut can't act now; null = it can. The new panel draws it dimmed and a
+    /** 1.5-beta3 (panel rework): why a shortcut can't act now; null = it can. The new panel draws it dimmed and a
      *  press says this (it no longer disappears: what you arrange is what shows). Same cases as [allowed]. */
     fun blocked(id: String, layout: ScreenLayout = uiLayout()): String? = ShortcutReasons.of(id, Features.deck, Features.gameControls, layout, uiPanel())
         ?: ShortcutReasons.clusterTune(id, ClusterTune.gate)
@@ -200,7 +212,11 @@ object PanelShortcuts {
 
     /** GitHub #153: the screens as the panel draws them ([ForegroundAppService.screensForUi], Compose state: a TV plugged in
      *  draws the panel again); before the service read them, two screens (as before #153). */
-    fun uiLayout(): ScreenLayout = ForegroundAppService.screensForUi?.layout ?: ScreenLayout.TWO
+    /** 1.5.1 (disc): an app's name for the "Close this app" tile (its package when Android can't say). */
+    private fun appLabel(ctx: Context, pkg: String): String =
+        runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+
+    fun uiLayout(): ScreenLayout =ForegroundAppService.screensForUi?.layout ?: ScreenLayout.TWO
     /** GitHub #153: the device has its own bottom panel, lit or not, as the panel draws it; before the service read the screens, yes. */
     fun uiPanel(): Boolean = ForegroundAppService.screensForUi?.let { it.panelBottom != null } ?: true
 
@@ -236,7 +252,7 @@ object PanelShortcuts {
         /** Build 18 (E2, V03): a tile, named as in the catalog (Arrange, the description card) — never a label of its own.
          *  [disabled] (E3, pF16): dimmed; a press says why instead of acting. */
         fun tile(id: String, value: String?, on: Boolean, disabled: Boolean = false, action: () -> Unit) =
-            PanelTile(ic(id), CATALOG.getValue(id).name, value, on, disabled = disabled, action = action)
+            PanelTile(ic(id), CATALOG.getValue(id).name, value, on, disabled = disabled, mode = id in MODE_TILES, action = action)
         /** Build 18 (GitHub #83; review: H8 / E1 — nothing that closes apps or turns Wayfinder off on one press): the first
          *  press asks ("Press again", 3 s), the second closes the panel and runs [act] [delay] ms later. */
         fun twoPress(id: String, delay: Long, act: () -> Unit) = (asking == id).let { asked ->
@@ -331,12 +347,24 @@ object PanelShortcuts {
             "recents" to tile("recents", null, false) { after(400) { ActionRegistry.perform(ThorAction.RECENTS) } },
             // build 18 review: two presses, as Recents' close all (H8) and the bottom sheet's button (E1) — the combo stays one
             "clear" to twoPress("clear", 400) { ActionRegistry.perform(ThorAction.CLEAR_BACKGROUND) },
+            // 1.5.1 (disc): GitHub D165, two presses like "clear", but the close runs BEFORE the panel closes (not twoPress: its
+            // `after` closes it first, and closeCurrentApp then reads the panel's app from panelReturnTo while it is open: it
+            // closes the panel itself and says "Closed X"). Nothing under the panel: dimmed, a press says so
+            // 1.5.1 (final review): one target read once per opening (closeTarget, startPanel): the name shown is the app closed
+            "closeapp" to closeTarget.let { target ->
+                val asked = asking == "closeapp"
+                if (target == null) tile("closeapp", "Nothing open", false, disabled = true) {
+                    Overlays.pill("Nothing to close on this screen", Overlays.panelOrigin()) }
+                else tile("closeapp", if (asked) "Press again" else appLabel(ctx, target.second), asked) {
+                    if (asking == "closeapp") { asking = null; ForegroundAppService.closePanelApp(target) }
+                    else { asking = "closeapp"; val mine = ++askGen; ForegroundAppService.later(3000) { if (askGen == mine) asking = null } } } },
             "swap" to tile("swap", null, false) { after(400) { ActionRegistry.perform(ThorAction.SWAP_OR_SEND) } },
             "bottomoff" to tile("bottomoff", if (bottomOff) "Off" else "On", bottomOff) {
                 touchBottom()   // 1.3 (GitHub #25): "Keep for <game>" remembers it
                 // Turning it off closes the panel first (it lives on that screen).
                 if (!bottomOff) after(300) { ForegroundAppService.setScreenMode(1) } else { ForegroundAppService.setScreenMode(0); refresh(300) } },
             "sleep" to tile("sleep", null, false) { after(300) { ActionRegistry.perform(ThorAction.SLEEP) } },
+            "poweroff" to twoPress("poweroff", 300) { ForegroundAppService.powerOff() },
             "guide" to tile("guide", null, false) { after(400) { ActionRegistry.perform(ThorAction.GUIDE) } },
             "keepon" to tile("keepon", onOff(keptOn), keptOn) {
                 ActionRegistry.perform(ThorAction.TOGGLE_KEEP_AWAKE); refresh(300) },
@@ -404,7 +432,7 @@ object PanelShortcuts {
     }
 }
 
-/** 1.5-beta3 (panel rework, SPEC 4.4): what the Performance widget may write. Pure (PerfWidgetTest). */
+/** 1.5-beta3 (panel rework): what the Performance widget may write. Pure (PerfWidgetTest). */
 internal object PerfWidgetRules {
     /** The fan modes the widget offers, in its order (never Off: one press too many must never stop the fan mid-game). */
     val FANS = listOf(FanMode.QUIET, FanMode.SMART, FanMode.SPORTS, FanMode.CUSTOM)
@@ -419,7 +447,7 @@ internal object PerfWidgetRules {
     fun nextFan(cur: Int): Int = FANS[(FANS.indexOfFirst { it.value == cur } + 1) % FANS.size].value
 }
 
-/** 1.5-beta3 (panel rework, SPEC 4.4): the words of [PanelShortcuts.blocked], one place (the help reads them). */
+/** 1.5-beta3 (panel rework): the words of [PanelShortcuts.blocked], one place (the help reads them). */
 internal object ShortcutReasons {
     /** Why [id] can't act now, from the parts that decide it ([deck]: Keyboard & mouse on, [gameControls] on, [layout] the
      *  screens: GitHub #153, the two-screen shortcuts with one screen or on a TV; [panel]: the device has its own bottom panel,
@@ -455,9 +483,11 @@ internal object ShortcutReasons {
     const val BOTTOM_DOCKED = "On a TV or monitor the bottom screen stays dark."
 }
 
-/** Build 18 (E3, pF16): [disabled] — it can't act now (Battery saver while charging…): drawn dimmed, its [action] says why. */
+/** Build 18 (E3, pF16): [disabled] — it can't act now (Battery saver while charging…): drawn dimmed, its [action] says why.
+ *  1.5.1 (panel polish B2, Shortcut tiles): [mode] = a tile that shows a mode, not an on / off state (Performance,
+ *  Fan, Refresh rate: [PanelShortcuts.MODE_TILES]): in a cell its icon stays neutral, no well, its value in textSecondary. */
 class PanelTile(val icon: ImageVector, val label: String, val value: String?, val on: Boolean, val pkg: String? = null,
-                val disabled: Boolean = false, val action: () -> Unit)
+                val disabled: Boolean = false, val mode: Boolean = false, val action: () -> Unit)
 
 /** Build 18 (E3): the quick panel's pure rules (JVM tests: PanelRulesTest). */
 internal object PanelRules {
@@ -555,7 +585,7 @@ object QuickSettings {
         PerfProfiles.keepFanAcross(ctx, cur, fan, next)   // 1.5-beta3 dfix (PNL-151): AYN's link moved the fan, each level's back
     }
 
-    /** 1.5-beta3 (panel rework, SPEC 4.4): the Performance widget picks [level] (0 Standard, 1 Medium, 2 High), written as
+    /** 1.5-beta3 (panel rework): the Performance widget picks [level] (0 Standard, 1 Medium, 2 High), written as
      *  [cyclePerformance] writes it, with the fan each level had kept ([PerfProfiles.keepFanAcross]). Nothing when unchanged. */
     fun setPerformance(ctx: Context, level: Int) {
         val cur = Settings.System.getInt(ctx.contentResolver, "performance_mode", 0)
@@ -565,14 +595,14 @@ object QuickSettings {
         PerfProfiles.keepFanAcross(ctx, cur, fan, next)
     }
 
-    /** 1.5-beta3 (SPEC 4.4): the Performance widget picks a fan [mode]: never Off (only Quiet, Smart, Sports, Custom). */
+    /** 1.5-beta3: the Performance widget picks a fan [mode]: never Off (only Quiet, Smart, Sports, Custom). */
     fun setFan(ctx: Context, mode: Int) {
         val next = PerfWidgetRules.fanWrite(mode) ?: return
         PerfProfiles.markOwn(next)
         exec("settings put system fan_mode $next")
     }
 
-    /** 1.5-beta3 (SPEC 4.4): the Performance widget's refresh rate, a fixed 120 Hz ([hz120]) or 60 Hz, as [toggleRefresh]. */
+    /** 1.5-beta3: the Performance widget's refresh rate, a fixed 120 Hz ([hz120]) or 60 Hz, as [toggleRefresh]. */
     fun setRefresh(ctx: Context, hz120: Boolean) {
         val hz = if (hz120) "120.0" else "60.0"
         exec("settings put system min_refresh_rate $hz; settings put system peak_refresh_rate $hz")
@@ -645,7 +675,7 @@ object QuickSettings {
  * screenshots) and handed to the media scanner so galleries see it.
  */
 object ScreenRecorder {
-    /** Android's screenrecord stops by itself after this; 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
+    /** Android's screenrecord stops by itself after this; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
     const val LIMIT_MS = 180_000L
     /** b18g (WI-6b, g2): Compose state — the quick panel's tile reads it, so it redraws when [finished] clears it. It was a plain
      *  field: stopped from the tile, the tile still said "Recording" (its redraw came before [finished], 1.2 s later), and so
@@ -696,7 +726,7 @@ object ScreenRecorder {
         file = "$dir/Wayfinder_$stamp.mp4"; savedLabel = f.label
         recording = true; startedAt = android.os.SystemClock.uptimeMillis()
         QuickSettings.exec("mkdir -p $dir; nohup screenrecord --time-limit ${LIMIT_MS / 1000} $file >/dev/null 2>&1 &")
-        Overlays.pill(pill ?: if (startedByCombo) RecordWords.STARTED_COMBO else "● Recording the top screen: stop it from the quick panel", Overlays.panelOrigin())
+        Overlays.pill(pill ?: if (startedByCombo) RecordWords.STARTED_COMBO else "● Recording the top screen with no sound (to add sound: ${Say.path(NavCards.SCREENSHOTS)}). Stop it from the quick panel", Overlays.panelOrigin())
         val mine = startedAt
         ForegroundAppService.later(181_000) { if (recording && !stopping && startedAt == mine) finished() }
     }

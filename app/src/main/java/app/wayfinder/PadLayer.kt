@@ -208,8 +208,21 @@ object PadLayer {
         // one line, or the app would read forged helper lines (review 2026-09-25)
         val line = s.map { if (it < ' ' || it == '\u007f') ' ' else it }.joinToString("")
         if (line.startsWith("error")) lastError = line
+        // 1.5.1 (ram-b): the layer's last "on" line, while it runs ([resendStatus])
+        if (line.startsWith("on ")) lastOn = line else if (line == "off" || line == "emergency-off" || line.startsWith("stopped")) lastOn = null
         Log.i(TAG, line); send?.invoke("P $line\n")
     }
+
+    @Volatile private var lastOn: String? = null
+    /** 1.5.1 (ram-b): a new Wayfinder took up the link after a grace (InputMonitorTool): it knows nothing of the layer, which
+     *  ran on meanwhile. Its "on" line again, else the app shows "stopped (helper gone)". */
+    internal fun resendStatus() { val l = lastOn; if (l != null && running) status(l) }
+
+    /** 1.5.1 (final review): the app's link went (InputMonitorTool, before the grace): what only the app was driving lets
+     *  go, as wfpad has no timeout on it: its virtual presses ("p 0 0": a combo's or a macro's press, the Back replay), the
+     *  gyro's stick deflection ("g 0 0 0": a camera kept turning) and Keyboard & mouse's hold ("h 0", else up to 6 s with
+     *  nothing reaching the game). The raw copy and the profile's button remaps carry on; the new app sends all three again. */
+    internal fun releaseAppState() { toWfpad("p 0 0"); toWfpad("g 0 0 0"); toWfpad("h 0") }
 
     private fun ensureThread() {
         if (thread?.isAlive == true) return

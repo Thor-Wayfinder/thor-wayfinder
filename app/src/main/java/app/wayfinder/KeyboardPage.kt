@@ -129,9 +129,15 @@ fun KeyboardPage(myDisplayId: Int, onBack: () -> Unit) {
             }
         }
 
+        // 1.5.1 (GitHub #169): half-screen keys with one screen or a TV, on by default. Always live: it is the one-screen and TV choice
+        SettingCard(NavCards.KB_COMPACT, Say.compactKeysLine(KeyboardSettings.compactKeys),
+            checked = KeyboardSettings.compactKeys, onChecked = { KeyboardSettings.chooseCompactKeys(it) })
+
         // b18i (D3, GitHub #99; 2026-10-10): the thin keyboard window on the typing screen — on (1.4's) by default
         SettingCard(NavCards.KB_BAR, Say.thinBarLine(KeyboardSettings.thinBar),
-            checked = KeyboardSettings.thinBar, onChecked = { KeyboardSettings.chooseThinBar(it) })
+            checked = KeyboardSettings.thinBar, onChecked = { KeyboardSettings.chooseThinBar(it) },
+            // 1.5.1 (kb, GitHub #160): what the bar says, while it is on: Full (the default), Short or Empty
+            body = barHintsBody(KeyboardSettings.thinBar))
 
         // 1.3 (GitHub #11). 1.5-beta3 (C5): where the controller's keys are shown, behind its "?" (the Hub's legend is cut)
         SettingCard(NavCards.KB_DPAD,
@@ -166,7 +172,7 @@ fun KeyboardPage(myDisplayId: Int, onBack: () -> Unit) {
         // On first, in their switching order; then the rest.
         val on = KeyboardSettings.layoutIds.mapNotNull { id -> ALL_LAYOUTS.firstOrNull { it.id == id } }
         val off = ALL_LAYOUTS.filter { it.id !in KeyboardSettings.layoutIds }
-        // 1.4 (plan §10): your languages; the others behind one row (like "Add a combo")
+        // 1.4: your languages; the others behind one row (like "Add a combo")
         // 1.5-beta3 step H0: the section's help button on any language tile
         androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().helpScope("keyboard:languages"),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
@@ -178,7 +184,7 @@ fun KeyboardPage(myDisplayId: Int, onBack: () -> Unit) {
         // its section has its own header). 1.5-beta3 (F10): its own fold, named after it
         DeckEditorSection()
 
-        // 1.4 (plan §10.2). 1.5-beta3 (C5): cut — the keyboard shows the same legend (its Buttons key, or L3); the D-pad
+        // 1.4: behind one row. 1.5-beta3 (C5): cut — the keyboard shows the same legend (its Buttons key, or L3); the D-pad
         // card's "?" says so. Undo: Simplify.C5 = false
         if (!Simplify.C5) MoreOptions("the controller's keys") {
         SectionHeader("With the controller")
@@ -188,6 +194,20 @@ fun KeyboardPage(myDisplayId: Int, onBack: () -> Unit) {
             KeyboardControlsLegend(Modifier.fillMaxWidth().padding(16.dp).height(300.dp), big = false)
         }
         }
+    }
+}
+
+/** 1.5.1 (kb): the thin bar card's body: the choice while the bar is on, nothing while it is off. */
+private fun barHintsBody(on: Boolean): (@Composable () -> Unit)? = if (on) BAR_HINTS_BODY else null
+private val BAR_HINTS_BODY: @Composable () -> Unit = { BarHintsChoice() }
+
+/** 1.5.1 (kb, GitHub #160): Keep a thin bar's "what it says" choice and its line. A function of its own (the Compose
+ *  compiler's StackOverflow on nested lambdas). */
+@Composable
+private fun BarHintsChoice() {
+    androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+        GlassSegmentedControl(Say.BAR_HINTS, KeyboardSettings.barHints, Modifier.fillMaxWidth()) { KeyboardSettings.chooseBarHints(it) }
+        app.wayfinder.ui.Caption(Say.barHintsLine(KeyboardSettings.barHints))
     }
 }
 
@@ -281,7 +301,7 @@ private fun OwnKeyColours(k: KeyLook) {
         size = app.wayfinder.ui.ButtonSize.COMPACT)
 }
 
-/** See-through keys, 0-60 % in steps of 5 (kbname): with any colours; the letters and the
+/** See-through keys, 0-60 % in steps of 5 (seeth = 60any, kbname): with any colours; the letters and the
  *  controller's ring stay solid (KeyLookTest checks them over a white, a black and a grey game). [focusId]: Search's. */
 @Composable
 private fun KeyClearRow(k: KeyLook, focusId: String) {
@@ -315,8 +335,8 @@ private fun LanguageTile(l: KbLayout, modifier: Modifier) {
                 tint = if (checked) g.accent else g.textTertiary, modifier = Modifier.size(22.dp))
             Column(Modifier.weight(1f)) {
                 Text(l.name, color = g.textPrimary, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                // 1.5-beta3 (step K): a layout added in this release says so (Japanese)
-                Text(l.rows[0].take(6).joinToString("").uppercase(l.locale) + (if (l.isNew) " · new" else ""),
+                // 1.5.1: the first keys only; the "new" tag of ja, zh and ko came off (H28 a: until 1.5 stable)
+                Text(l.rows[0].take(6).joinToString("").uppercase(l.locale),
                     color = g.textTertiary, style = MaterialTheme.typography.bodySmall)
             }
         }

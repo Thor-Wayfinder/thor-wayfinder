@@ -61,7 +61,7 @@ object PanelCards {
 
     /** A card or a readout that shows the frame rate came or went: the service asks the helper again (step P). */
     private fun changed() {
-        // 1.5-beta3 (panel rework, SPEC 1.9): the pages decide (a widget on any page, Details' readouts, the top row)
+        // 1.5-beta3 (panel rework): the pages decide (a widget on any page, Details' readouts, the top row)
         if (PanelPages.ON && PanelPages.loaded) { PanelPages.fpsCheck(); return }
         val want = PanelCardRules.wantsFps(cards, details)
         if (want != PanelFps.wanted) { PanelFps.wanted = want; ForegroundAppService.panelFpsChanged() }
@@ -87,7 +87,7 @@ object PanelCards {
 
     /** 1.5-beta3 (step P): the card's size ([CardSize.FULL] when none was picked or the card has none). */
     fun sizeOf(id: String): CardSize = if (PanelPages.ON && PanelPages.loaded) {
-        // 1.5-beta3 (panel rework, SPEC 1.9): the widget's grid size in the old words; not on the panel = Full
+        // 1.5-beta3 (panel rework): the widget's grid size in the old words; not on the panel = Full
         PanelPages.widgetSize(id)?.let { PanelMigration.cardSizeOf(id, it, PanelPages.detailsLook()) } ?: CardSize.FULL
     } else PanelCardRules.sizeOf(id, sizes)
 
@@ -120,7 +120,7 @@ object PanelCards {
     /** The service reads the switch without the panel ever having opened (it starts the ring at boot). */
     fun historyOn(ctx: Context): Boolean = prefs(ctx).getBoolean("history", false)
 
-    /** 1.5-beta3 (panel rework, SPEC 1.9): the ring is wanted: the switch, or Temperatures on any page (read from the prefs,
+    /** 1.5-beta3 (panel rework): the ring is wanted: the switch, or Temperatures on any page (read from the prefs,
      *  no Compose: the service at boot). */
     fun historyWanted(ctx: Context): Boolean = historyOn(ctx) || (PanelPages.ON && PanelPagesCodec.parse(
         prefs(ctx).getString(PanelPages.KEY_PAGES, null), { it in WidgetCatalog.ALL }, { true })
@@ -227,7 +227,7 @@ object PanelCardRules {
     }
 }
 
-/** 1.5-beta3 (step P, PANEL_WIDGETS_PLAN idea 2): the Details card's readouts. Pure (DetailsCardTest). */
+/** 1.5-beta3 (step P): the Details card's readouts. Pure (DetailsCardTest). */
 object DetailsItems {
     val NAMES = linkedMapOf(
         "cpu" to "CPU", "gpu" to "GPU", "fan" to "Fan", "battery" to "Battery", "power" to "Power", "ram" to "RAM",
@@ -280,6 +280,44 @@ object MediaNow {
      *  clock a session's `updated=` is written in (elapsedRealtime), read when the dump is back ([reallyPlays]). */
     fun read(): Now? = PServiceBridge.exec(DUMP)?.let { parse(it, android.os.SystemClock.elapsedRealtime()) }
 
+    /** 1.5.1 (panel): GitHub #153 ask, [read] plus the shown session's timing for the Media card's seek bar: its position at
+     *  [Record.updated], its speed and its actions; [at] = the clock when the dump came back (elapsedRealtime ms). */
+    data class Live(val now: Now, val position: Long?, val updated: Long?, val speed: Float?, val actions: Long?, val at: Long)
+
+    /** 1.5.1 (panel): one root read, as [read], with the timing ([Live]). Off the main thread. */
+    fun readLive(): Live? {
+        val out = PServiceBridge.exec(DUMP) ?: return null
+        val at = android.os.SystemClock.elapsedRealtime()
+        val n = parse(out, at) ?: return null
+        val r = recordFor(out, n, at)
+        return Live(n, r?.position, r?.updated, r?.speed, r?.actions, at)
+    }
+
+    /** 1.5.1 (panel): the record [now] was read from: the first of its app that plays (or not) as it shows. Pure. */
+    // 1.5.1 (final review): picked by MediaSeek.pick, as MediaTool picks the session it reads and seeks (parse's order kept
+    // to the shown app: really plays with a title, really plays, a titled paused one): a stopped session listed first no
+    // longer gives the position
+    internal fun recordFor(out: String, now: Now, at: Long?): Record? {
+        val rs = records(out)
+        val i = MediaSeek.pick(rs.map { MediaSeek.Session(it.pkg, it.state, reallyPlays(it, at), MediaSeek.titled(it.desc)) }, now.app)
+        return i?.let { rs[it] }
+    }
+
+    /** 1.5.1 (panel): GitHub #153 ask, [pkg]'s track length and actions from its own session ([MediaTool] `info`, root,
+     *  numbers only); null = not readable (no bridge, a refused call). Off the main thread. */
+    fun info(ctx: Context, pkg: String): MediaSeek.Info? {
+        if (!Shell.isPkg(pkg)) return null
+        return MediaSeek.parseInfo(PServiceBridge.runEntryPoint(ctx, "MediaTool", "info", pkg))
+    }
+
+    /** 1.5.1 (panel): [pkg]'s session jumps to [ms] ([MediaTool] `seek`); false = refused or not reachable. Off the main
+     *  thread. */
+    // 1.5.1 (final review): what the answer means (MediaSeek.seekResult): only "ERR cannot seek" says the player can't jump
+    fun seek(ctx: Context, pkg: String, ms: Long): MediaSeek.SeekResult {
+        if (!Shell.isPkg(pkg) || ms < 0) return MediaSeek.SeekResult.FAILED
+        return MediaSeek.seekResult(PServiceBridge.runEntryPoint(ctx, "MediaTool", "seek", pkg, ms.toString()))
+    }
+
     // pservice returns ONE line of output: the lines are joined on the device with a record
     // separator (0x1e), split here. Titles are media metadata — any app's text: a tab or newline in
     // one could forge a "package=" line (security review 2026-09-25). So: a separator titles don't
@@ -291,7 +329,10 @@ object MediaNow {
     /** One session of [DUMP]'s line: its app, its state (-1: no state line) and its description (null: none read). b4c
      *  device pass: its state line's speed and update time (elapsedRealtime ms), null when that line is not of [TIMING]'s
      *  exact shape. */
-    internal data class Record(val pkg: String, val state: Int, val desc: String?, val speed: Float? = null, val updated: Long? = null)
+    internal data class Record(val pkg: String, val state: Int, val desc: String?, val speed: Float? = null, val updated: Long? = null,
+                               // 1.5.1 (panel): GitHub #153 ask, the seek bar: the state line's position (ms at [updated]) and
+                               // actions (PlaybackState's bits), null when not read at [TIMING]'s place
+                               val position: Long? = null, val actions: Long? = null)
 
     /** 1.5-beta4 (GitHub #153): the state number of a "state=PlaybackState {state=…," line. Android 13 writes `state=3,`,
      *  Android 14 and later `state=PLAYING(3),` (PlaybackState.toString): the number is read either way, never the word.
@@ -301,7 +342,9 @@ object MediaNow {
     /** b4c device pass: the speed and update time that follow the state, in the order both Android 13 and 15 print them
      *  (PlaybackState.toString: position, buffered position, speed, updated). Read only at that exact place: what comes
      *  after (custom actions' names) is the app's own text. */
-    private val TIMING = Regex("^ +$STATE_NUMBER position=-?\\d+, buffered position=-?\\d+, speed=(-?\\d+\\.\\d+(?:E-?\\d+)?), updated=(-?\\d+),")
+    // 1.5.1 (panel): GitHub #153 ask, the position too (group 3) and the actions that follow the update time, when there
+    // (group 6): still only at that fixed place, never the custom actions' text after it
+    private val TIMING = Regex("^ +$STATE_NUMBER position=(-?\\d+), buffered position=-?\\d+, speed=(-?\\d+\\.\\d+(?:E-?\\d+)?), updated=(-?\\d+),(?: actions=(\\d{1,19}),)?")
 
     /** [DUMP]'s line as sessions (pure: MediaNowFormatTest). A record starts at a "package=" line of exactly that shape with a
      *  real package name (any indent); its state and metadata lines must carry the same indent, other lines are not read.
@@ -314,9 +357,10 @@ object MediaNow {
         val found = mutableListOf<Record>()
         var indent: String? = null; var pkg: String? = null; var state = -1; var desc: String? = null
         var speed: Float? = null; var updated: Long? = null
+        var position: Long? = null; var actions: Long? = null   // 1.5.1 (panel): GitHub #153 ask
         fun flush() {
-            pkg?.let { found += Record(it, state, desc, speed, updated) }
-            indent = null; pkg = null; state = -1; desc = null; speed = null; updated = null
+            pkg?.let { found += Record(it, state, desc, speed, updated, position, actions) }
+            indent = null; pkg = null; state = -1; desc = null; speed = null; updated = null; position = null; actions = null
         }
         for (l in out.split('\u001e')) {
             val p = pkgLine.find(l)
@@ -328,7 +372,11 @@ object MediaNow {
             if (pkg == null) continue
             stateLine.find(l)?.takeIf { it.groupValues[1] == indent }?.let { m ->
                 state = (m.groupValues[2].ifEmpty { m.groupValues[3] }).toIntOrNull() ?: -1
-                TIMING.find(l).let { t -> speed = t?.groupValues?.get(3)?.toFloatOrNull(); updated = t?.groupValues?.get(4)?.toLongOrNull() }
+                // 1.5.1 (panel): GitHub #153 ask, the groups moved (position 3, speed 4, updated 5, actions 6)
+                TIMING.find(l).let { t ->
+                    speed = t?.groupValues?.get(4)?.toFloatOrNull(); updated = t?.groupValues?.get(5)?.toLongOrNull()
+                    position = t?.groupValues?.get(3)?.toLongOrNull(); actions = t?.groupValues?.get(6)?.toLongOrNull()
+                }
                 return@let
             } ?: metaLine.find(l)?.takeIf { it.groupValues[1] == indent }?.let { m -> desc = m.groupValues[2] }
         }
@@ -346,12 +394,8 @@ object MediaNow {
      *  forwarding, rewinding: speed not 0) or, for the in-between states (buffering, connecting, skipping), when its state
      *  changed in the last [FRESH_MS] ([now] and [Record.updated] in elapsedRealtime ms). Not readable (no speed, no update
      *  time, no [now]): playing, as before. Every app the same way. Pure. */
-    internal fun reallyPlays(r: Record, now: Long?): Boolean = when {
-        r.state !in LIVE_STATES -> false
-        r.state in MOVING_STATES -> (r.speed ?: 1f).let { it > 0f || it < 0f }
-        else -> now == null || r.updated == null || now - r.updated <= FRESH_MS
-    }
-    private val MOVING_STATES = setOf(3, 4, 5)
+    // 1.5.1 (final review): the rule itself is MediaSeek.plays, shared with MediaTool (the session it seeks is the card's)
+    internal fun reallyPlays(r: Record, now: Long?): Boolean = MediaSeek.plays(r.state, r.speed, r.updated, now)
     /** How long a buffering, connecting or skipping state counts as playing after it was set. */
     const val FRESH_MS = 30_000L
 

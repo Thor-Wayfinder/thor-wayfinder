@@ -60,6 +60,16 @@ object DeckSettings {
     var pointerSpeed by mutableStateOf(PointerSpeed.DEFAULT)
         private set
     fun choosePointerSpeed(s: Int) { pointerSpeed = PointerSpeed.clamp(s); prefs.edit().putInt("pointer_speed", pointerSpeed).apply() }
+    /** 1.5.1 (panel): GitHub #166, the deck's plus and minus column on the right (default), on the left, or off
+     *  ([PointerSpeed.Side]). New key `speed_side`: absent = on the right, as before; choosing the right removes it. */
+    var speedSide by mutableStateOf(PointerSpeed.Side.RIGHT)
+        private set
+    fun chooseSpeedSide(s: PointerSpeed.Side) { speedSide = s; write("speed_side", if (s == PointerSpeed.Side.RIGHT) "" else s.key) }
+    /** 1.5.1 (disc): GitHub D164, the trackpad's scroll strip along its right edge (Mouse only; [EdgeScroll]). New key
+     *  `edge_scroll`: absent = off, the pad as before. The deck reads it at each gesture's start. */
+    var edgeScroll by mutableStateOf(false)
+        private set
+    fun setEdgeScrollOn(on: Boolean) { edgeScroll = on; prefs.edit().putBoolean("edge_scroll", on).apply() }
     private val perApp = HashMap<String, String>()
 
     /** 1.5-beta3 (F14, GitHub #65): the pads hidden from the deck's tabs and the trackpad modes left out of its mode tab
@@ -120,6 +130,8 @@ object DeckSettings {
         applyModes()
         directPointer = prefs.getBoolean("direct_pointer", true)
         pointerSpeed = PointerSpeed.clamp(runCatching { prefs.getInt("pointer_speed", PointerSpeed.DEFAULT) }.getOrDefault(PointerSpeed.DEFAULT))
+        speedSide = PointerSpeed.Side.of(runCatching { prefs.getString("speed_side", null) }.getOrNull())   // 1.5.1 (panel): #166
+        edgeScroll = prefs.getBoolean("edge_scroll", false)                                             // 1.5.1 (disc): D164
         lastPad = prefs.getString("last_pad", PAD_PC) ?: PAD_PC
         runCatching {
             val o = JSONObject(prefs.getString("per_app", "{}") ?: "{}")

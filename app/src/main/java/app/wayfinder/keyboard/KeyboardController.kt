@@ -54,12 +54,16 @@ interface KeySink {
     }
 }
 
-enum class KeyKind { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, GLOBE, TO_SYMBOLS, TO_SYMBOLS_2, TO_LETTERS, CLIPBOARD, TO_EMOJI, EMOJI_NEXT }
+/** 1.5.1 (kb, GitHub #160): [CLIP_ITEM] / [CLIP_DELETE] = a copied text of the clipboard page and its delete key ([KeySpec.text]
+ *  carries the text). */
+enum class KeyKind { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, GLOBE, TO_SYMBOLS, TO_SYMBOLS_2, TO_LETTERS, CLIPBOARD, TO_EMOJI, EMOJI_NEXT,
+    CLIP_ITEM, CLIP_DELETE }
 
 data class KeySpec(val kind: KeyKind, val text: String = "", val weight: Float = 1f)
 
 enum class Shift { OFF, ONCE, LOCKED }
-enum class Page { LETTERS, SYMBOLS, SYMBOLS_2, EMOJI }
+/** 1.5.1 (kb, GitHub #160): [CLIPBOARD] = the last copied texts as a page of their own (was a strip in the top bar). */
+enum class Page { LETTERS, SYMBOLS, SYMBOLS_2, EMOJI, CLIPBOARD }
 
 /** b18n (N3-ui 1): the top bar's buttons, in their order on it — the controller lights them as it lights keys
  *  ([KeyboardController.BAR]). */
@@ -127,6 +131,9 @@ class KeyboardController(private val sink: () -> KeySink?) {
         /** 1.5-beta3 (step K): [focus]'s row for the candidates row, while composing: Up from the top key row
          *  lights it first (←/→ = the lit candidate, A puts it in), Up again the bar's buttons, Down back to the key it left. */
         const val CANDS = -2
+        /** 1.5.1 (kb, device pass 2026-12-13): the row kept for A ([armed], the #61 moves) when the copied text A went down on
+         *  left the list before A came up ([followClips]): that A types nothing, never the text that slid into its row. */
+        const val GONE = -3
     }
     /** The top bar shows its move button (another screen is there) — the host says, as it draws the bar. */
     var canMove: () -> Boolean = { false }
@@ -331,7 +338,7 @@ class KeyboardController(private val sink: () -> KeySink?) {
         return true
     }
 
-    // ── 1.5-beta4 (batch 7, swipe typing, GitHub D#123; H14) ─────────────────
+    // ── 1.5-beta4 (batch 7, swipe typing, GitHub D#123, H14) ─────────────────
     /** Keyboard's "Swipe to type" is on ([KeyboardSettings.swipe], on by default): the host says. */
     var swipeOn: () -> Boolean = { false }
     /** Keyboard's "Block offensive words" is on ([KeyboardSettings.swipeBlock], on by default). */
@@ -470,6 +477,11 @@ class KeyboardController(private val sink: () -> KeySink?) {
                     KeySpec(KeyKind.TO_LETTERS, weight = 1.5f), KeySpec(KeyKind.EMOJI_NEXT, weight = 1.5f),
                     KeySpec(KeyKind.SPACE, weight = 5f), KeySpec(KeyKind.BACKSPACE, weight = 1.5f), KeySpec(KeyKind.ENTER, weight = 1.5f)))
             }
+            // 1.5.1 (kb, GitHub #160): one row per copied text (newest first: A pastes it, its × or X deletes it from the list),
+            // then ABC · space · delete · enter. No copied text: the bottom row only (the page draws a line for it)
+            Page.CLIPBOARD -> ClipHistory.items.toList().map { listOf(KeySpec(KeyKind.CLIP_ITEM, it, 8f), KeySpec(KeyKind.CLIP_DELETE, it, 1.5f)) } +
+                listOf(listOf(KeySpec(KeyKind.TO_LETTERS, weight = 1.5f), KeySpec(KeyKind.SPACE, weight = 5f),
+                    KeySpec(KeyKind.BACKSPACE, weight = 1.5f), KeySpec(KeyKind.ENTER, weight = 1.5f)))
         }
     }
 
@@ -532,17 +544,100 @@ class KeyboardController(private val sink: () -> KeySink?) {
             // 1.3.2 (GitHub #45): the last copied texts in the strip above — pick one to paste it
             KeyKind.TO_EMOJI -> toPage(Page.EMOJI)
             KeyKind.EMOJI_NEXT -> { emojiGroup = (emojiGroup + 1) % EMOJI_GROUPS.size; clampFocus() }
+            // 1.5.1 (kb, GitHub #160): the clipboard page (also with nothing copied: it says so). With the controller, the newest
+            // text is lit, so A pastes it and Up from the bottom row doesn't land on the oldest
             KeyKind.CLIPBOARD -> {
                 ClipHistory.read()
-                if (ClipHistory.items.isNotEmpty()) { popup = key to ClipHistory.items.toList(); popupIndex = 0 }
+                toPage(Page.CLIPBOARD)
+                if (focus != null && ClipHistory.items.isNotEmpty()) focus = 0 to 0
             }
+            // 1.5.1 (kb): a copied text pasted, then back to the letters (typing usually goes on)
+            KeyKind.CLIP_ITEM -> {
+                finishComposing()
+                s.commit(key.text)
+                toPage(Page.LETTERS)
+                afterEdit()
+            }
+            KeyKind.CLIP_DELETE -> deleteClip(key.text)
         }
+    }
+
+    /** 1.5.1 (kb, GitHub #160): X. On the clipboard page with a copied text (or its ×) lit: that text goes from the list
+     *  (Wayfinder's list only, never the system clipboard). Anything else: Backspace, as before. */
+    fun xPress() {
+        keepFocusInGrid(readClip = true)
+        val k = focusedKey()
+        if (xOnClip()) {
+            notePad(); deleteClip(k!!.text)
+        } else press(KeySpec(KeyKind.BACKSPACE))
+    }
+
+    /** 1.5.1 (kb, device pass 2026-12-13): X deletes the lit copied text now ([xPress]): the clipboard page, no accents open,
+     *  a copied text or its × lit. Else X is Backspace. The Backspace key shows X's badge only then (KeyboardUi). */
+    fun xOnClip(): Boolean = KeyboardRules.xDeletesClip(page, focusedKey()?.kind, popup != null)
+
+    /** 1.5.1 (kb): [text] off the clipboard list; a lit row stays where it was, so the next text slides up under the light
+     *  ([KeyboardRules.afterClipDelete]); the last one gone, the bottom row is lit. 1.5.1 (kb, device pass 2026-12-13): the
+     *  light moves as for any change of the list ([followClips]: the same rule). */
+    private fun deleteClip(text: String) {
+        if (text !in ClipHistory.items) return
+        followClips()                                                       // the light placed for the list as it is now
+        ClipHistory.remove(text)
+        followClips()
+    }
+
+    /** 1.5.1 (kb, device pass 2026-12-13): the clipboard list the page's light was last placed for ([followClips]). */
+    private var clipsLaidOut: List<String> = emptyList()
+
+    /** 1.5.1 (kb, device pass 2026-12-13): the clipboard list changed (a copy made while the page is open, X, the system
+     *  clipboard cleared, an hour gone): the page's rows are the list's (rows()), and its light follows
+     *  ([KeyboardRules.clipRowAfterChange]): on the same text wherever it went, else by the delete's rule; the bottom row
+     *  stays the bottom row, on the same key. What A went down on and the moves kept for it (#61) follow the text itself
+     *  ([KeyboardRules.clipRowKept]), so A still types the key that was lit when it went down; if that text left the list,
+     *  that A types nothing ([GONE]), never the text that slid into its row. ClipHistory calls it after each change
+     *  ([ClipHistory.onChange], the service wires it); keys and steps call it too ([keepFocusInGrid]). Another page: the
+     *  list is only noted. */
+    fun followClips() {
+        val now = ClipHistory.items.toList()
+        val was = clipsLaidOut
+        if (now == was) return
+        clipsLaidOut = now
+        if (page != Page.CLIPBOARD) return
+        val grid = rows()
+        fun at(r: Int, p: Pair<Int, Int>): Pair<Int, Int> = r.coerceIn(0, grid.lastIndex).let { it to p.second.coerceIn(0, grid[it].lastIndex) }
+        // the light: by the delete's rule when its text went (it must stay on a key)
+        fun moved(p: Pair<Int, Int>): Pair<Int, Int> =
+            if (p.first < 0) p else at(KeyboardRules.clipRowAfterChange(p.first, was, now), p)   // the bar, the candidates row: not the list's
+        // what A went down on: the same text, else nothing
+        fun kept(p: Pair<Int, Int>): Pair<Int, Int> =
+            if (p.first < 0) p else KeyboardRules.clipRowKept(p.first, was, now)?.let { at(it, p) } ?: (GONE to 0)
+        focus?.let { focus = moved(it) }
+        armed?.let { (pg, p) -> if (pg == Page.CLIPBOARD) armed = pg to kept(p) }
+        for (i in moves.indices) {
+            val m = moves[i]
+            val p = m.third
+            if (m.second == Page.CLIPBOARD && p != null) moves[i] = Triple(m.first, m.second, kept(p))
+        }
+    }
+
+    /** 1.5.1 (kb): the clipboard list can shrink under the light without a key (the system clipboard cleared, an hour gone,
+     *  the deck's own list): a lit row or key that is no longer there is brought back into the grid before it is read.
+     *  1.5.1 (kb, device pass 2026-12-13): the light follows the list ([followClips]). For A and X ([readClip]) on the
+     *  clipboard page the clipboard is read first (a copy the listener didn't tell, as the clipboard key does); never for a
+     *  step: a held direction would read the whole clip (a binder call, maybe an HTML parse) on every repeat. */
+    private fun keepFocusInGrid(readClip: Boolean = false) {
+        if (readClip && page == Page.CLIPBOARD) ClipHistory.read()
+        followClips()
+        val f = focus ?: return
+        if (f.first < 0) return
+        val grid = rows()
+        if (f.first > grid.lastIndex || f.second > grid[f.first].lastIndex) clampFocus()
     }
     private var lastShiftTap = 0L
 
     /** Q7: another page, the lit key kept by its row counted from the bottom ([clampFocus]: the number row's letters page
      *  has a row more than the others). */
-    private fun toPage(p: Page) { val n = rows().size; page = p; clampFocus(n) }
+    private fun toPage(p: Page) { val n = rows().size; page = p; clampFocus(n); clipsLaidOut = ClipHistory.items.toList() }   // 1.5.1 (kb)
 
     fun nextLayout() {
         endGlide()                                                          // swipe
@@ -664,6 +759,7 @@ class KeyboardController(private val sink: () -> KeySink?) {
     /** D-pad / stick step. dx, dy ∈ {-1, 0, 1}. */
     fun moveFocus(dx: Int, dy: Int, at: Long = android.os.SystemClock.uptimeMillis()) {
         padActive = true
+        keepFocusInGrid()                                                   // 1.5.1 (kb): the clipboard list may have shrunk
         if (popup != null) { if (dx != 0) movePopup(dx) ; if (dy > 0) choosePopup(null); return }
         val grid = rows()
         val before = focus
@@ -713,9 +809,12 @@ class KeyboardController(private val sink: () -> KeySink?) {
 
     fun controllerPress() {
         popup?.let { (_, opts) -> choosePopup(opts[popupIndex]); return }
+        keepFocusInGrid(readClip = true)                                    // 1.5.1 (kb): the clipboard list may have shrunk
         val a = armed; armed = null
         // the focus when A went down (#61); the bar's buttons are on every page
         val at = a?.takeIf { it.first == page || it.second.first == BAR || it.second.first == CANDS }?.second
+        // 1.5.1 (kb, device pass 2026-12-13): the copied text A went down on left the list meanwhile: nothing typed
+        if (at?.first == GONE) { armedCaps = false; return }
         // b18n (N3-ui 1): a lit bar button does what its tap does
         (at ?: focus)?.takeIf { it.first == BAR }?.let { f -> barKeys().getOrNull(f.second)?.let { pressBar(it) }; return }
         // step K: on the lit candidates row, A puts the lit candidate in (the composing box lit: what was typed)
@@ -888,12 +987,79 @@ internal object KeyboardRules {
     /** GitHub #153: the screen the keys open on as an overlay (no keyboard window there: the bottom screen's path), null = in the
      *  keyboard window on the field's own screen. A field on a TV ([field] one of [tvs]): on the TV itself, as the bottom
      *  screen's keys are (Android would put the keyboard window on the device's own screen, out of sight). Else the other
-     *  screen [other] when the keys go there ([wantOther], [keysOnOther]). */
-    fun keysScreen(field: Int, layout: app.wayfinder.ScreenLayout, tvs: List<Int>, other: Int?, wantOther: Boolean): Int? = when {
+     *  screen [other] when the keys go there ([wantOther], [keysOnOther]). 1.5.1 (GitHub #169): [compact], the half-screen keys
+     *  on the field's own screen with no second screen ([compactKeys]): there, as an overlay too. */
+    fun keysScreen(field: Int, layout: app.wayfinder.ScreenLayout, tvs: List<Int>, other: Int?, wantOther: Boolean, compact: Boolean = false): Int? = when {
         field in tvKeys(layout, tvs) -> field
         wantOther -> other
+        compact -> field
         else -> null
     }
+
+    /** 1.5.1 (GitHub #169): where on the field's screen the half-screen keys go. [FULL]: the whole screen (keys on the other
+     *  screen, or keys a TV refused); [LOWER] / [UPPER]: that half of the field's own screen. */
+    enum class KeysArea { FULL, LOWER, UPPER }
+
+    /** 1.5.1 (GitHub #169): the keys open as half-screen keys on the field's own screen ([keysScreen]'s [compact]): Keyboard's
+     *  "Half-screen keys" [on] (the default), no second screen ([layout] ONE or DOCKED), and the field on the screen the user
+     *  sees ([main], [app.wayfinder.ScreenRules.mainScreen]: with a TV that mirrors the top screen, the top). A field on a TV
+     *  ([tvs]) has its own path (its keys are there anyway). A field on a dark top screen while a TV shows its own content
+     *  keeps the keyboard window (a known limit). Two screens: never (the other screen's path, as before). */
+    fun compactKeys(on: Boolean, field: Int, layout: app.wayfinder.ScreenLayout, tvs: List<Int>, main: Int): Boolean =
+        on && layout != app.wayfinder.ScreenLayout.TWO && field !in tvs && field == main
+
+    /** 1.5.1 (GitHub #169): the half of the field's screen the keys take on it. The lower half ([FIELD_KEYS_PART] of the
+     *  screen's height [screenH]), unless the text box ([fieldTop], [fieldBottom], from accessibility, in the screen's
+     *  pixels) sits wholly in that lower half: then the upper half, so the box stays in sight. Unknown (a game draws its own
+     *  box), or a box across the middle: the lower half (the preview line shows the text anyway). */
+    fun keysArea(fieldTop: Int?, fieldBottom: Int?, screenH: Int?): KeysArea {
+        if (fieldTop == null || fieldBottom == null || screenH == null || screenH <= 0) return KeysArea.LOWER
+        val lowerFrom = screenH * (1 - FIELD_KEYS_PART)
+        return if (fieldBottom > lowerFrom && fieldTop >= lowerFrom) KeysArea.UPPER else KeysArea.LOWER
+    }
+
+    /** 1.5.1 (GitHub #169, review): [keysArea]'s read lands after the keys went up in the lower half (it runs off the main
+     *  thread). They move to the half [read] only while they are still half-screen keys on the field's own screen ([onField]
+     *  up, on [shownOn] == [field], in [shown] LOWER or UPPER, not FULL) and the half differs. */
+    fun areaMoves(onField: Boolean, shownOn: Int?, field: Int, shown: KeysArea, read: KeysArea): Boolean =
+        onField && shownOn == field && shown != KeysArea.FULL && read != KeysArea.FULL && read != shown
+
+    /** 1.5.1 (review): the field the half was chosen for ([areaFor], a [fieldKey]) after a start of the input. Compose windows
+     *  and WebView / Chrome pages give every box the same view (the same [fieldKey]), and going to another box there is a
+     *  restart with no end of the input: a start that reads the box's place again ([reread], [areaReread]) drops it, so the
+     *  half is chosen again from the box's place ([areaUntilRead] keeps the shown half meanwhile), and the keys never cover
+     *  it. Otherwise kept. */
+    fun areaAfterStart(areaFor: String?, reread: Boolean): String? = if (reread) null else areaFor
+
+    /** 1.5.1 (review): a start reads its box's place again when it is a new field ([newField]), and also on ANY start while
+     *  the keys are up on the field's screen ([keysUpOnField]): two boxes of a Compose window or of a Chrome / WebView page
+     *  can look the same ([FieldSink.sameEditor]: one id, same options), so going to the next one is a "same box" restart.
+     *  A real restart of the same box reads the same place, and [areaMoves] moves nothing then: no jump. */
+    fun areaReread(newField: Boolean, keysUpOnField: Boolean): Boolean = newField || keysUpOnField
+
+    /** 1.5.1 (review): the half the keys take while a box's place is being read ([areaMoves] corrects it once it lands). The
+     *  half already shown ([shown]) while the keys are up as half-screen keys on that screen ([keysUpThere]): no LOWER then
+     *  UPPER flicker and no window built twice. Else the lower half. */
+    fun areaUntilRead(keysUpThere: Boolean, shown: KeysArea?): KeysArea =
+        if (keysUpThere && shown != null && shown != KeysArea.FULL) shown else KeysArea.LOWER
+
+    /** 1.5.1 (review): a new box started with half-screen keys already up on its screen ([keysOnField]) and no show request
+     *  since ([askedSince]) nor a half chosen meanwhile ([areaChosen]): its place is read anyway, so the keys move away from
+     *  it if needed. With a show request, that request chooses (never twice). */
+    fun areaWithoutShow(keysOnField: Boolean, askedSince: Boolean, areaChosen: Boolean): Boolean =
+        keysOnField && !askedSince && !areaChosen
+
+    /** 1.5.1 (GitHub #169): the keys' overlay is kept out of screenshots for a [password] box, except when a TV mirrors its
+     *  screen ([mirroredOnTv]): Android draws a secure window black on a mirror that isn't a secure screen, so the keys were
+     *  black on the TV. The preview line still shows the password masked. */
+    fun secureKeys(password: Boolean, mirroredOnTv: Boolean): Boolean = password && !mirroredOnTv
+
+    /** 1.5.1 (GitHub #169): the thin keyboard window stays up beside the keys ([KeyboardSettings.thinBar], Eden and the yuzu
+     *  family submit when no keyboard window shows). Keys on the other screen: as before. Keys on the field's own screen
+     *  ([onField]): only on the device's top screen ([keysOnTop]: Android puts the keyboard window there, under the keys;
+     *  for a field on a TV it would go to the top screen, out of sight). Never beside keys a TV refused ([ownUp]). */
+    fun stripWithKeys(thinBar: Boolean, onField: Boolean, keysOnTop: Boolean, ownUp: Boolean): Boolean =
+        thinBar && !ownUp && (!onField || keysOnTop)
 
     /** 1.5-beta4 (T1, T2): the TVs among [tvs] whose fields get their keys on the TV itself ([keysScreen]). Every TV, whatever
      *  the [layout] (H4 a, 2026-12-03): docked, and beside a lit bottom screen too (a TV showing its own apps, With a
@@ -1031,12 +1197,33 @@ internal object KeyboardRules {
     /** 1.5-beta2 (big test t8): the app's box went while the keys stay up: the input starts again on nothing to type
      *  into ([nowText] false) on the same view of the same app ([sameView]; review: another view that takes typing itself,
      *  a terminal's or a remote desktop's, is not a box that went) right after a box ([wasText]), and the keys are on the other
-     *  screen with no keyboard window on the box's screen ([noWindowHere]). An app hides the keyboard through its window's
-     *  insets (Compose does), which see only a keyboard WINDOW on that screen: with Keyboard's "Keep a thin bar" off there
-     *  is none, so that hide reached nobody and the keys stayed up with the controller. With a window there the app's own
-     *  hide works, as before. A game whose view starts with no box (input type none) is not a box that went. */
-    fun fieldGone(wasText: Boolean, nowText: Boolean, sameView: Boolean, noWindowHere: Boolean): Boolean =
-        wasText && !nowText && sameView && noWindowHere
+     *  screen ([keysAway]: an overlay, not the keyboard window). An app hides the keyboard through its window's insets
+     *  (Compose does), which see only a keyboard WINDOW on that screen: with Keyboard's "Keep a thin bar" off there is none,
+     *  so that hide reached nobody and the keys stayed up with the controller. A game whose view starts with no box (input
+     *  type none) is not a box that went.
+     *  1.5.1 (device pass 2026-12-13): with the thin bar on too ([keysAwayFor]). Wayfinder's own Search opened by an intent
+     *  got a restart as type none on the same view ~300 ms after the keys showed and the keys saw no hide (which way is not
+     *  proven: the window's View focus dropped while the box kept its ring, or the box's own hide lost on the way), and they
+     *  stayed up with Enter as "new line" and A typing nothing. The thin bar only keeps a keyboard WINDOW up for the apps
+     *  that watch it; the box is gone either way. The close still waits LEAVE_SETTLE_MS and is skipped by a new start or a
+     *  show request (an app hopping to its next box, a game or terminal view that asks for the keys itself). */
+    fun fieldGone(wasText: Boolean, nowText: Boolean, sameView: Boolean, keysAway: Boolean): Boolean =
+        wasText && !nowText && sameView && keysAway
+
+    /** 1.5.1 (device pass 2026-12-13, review): [fieldGone]'s keysAway. The keys on the other screen ([overlayUp]); with the
+     *  thin bar off ([thinBar] false) as in 1.5-beta2, with it on only for a restart of the input ([restarting]: the logged
+     *  dead start was one). A newly focused window of the same app (a Compose Dialog or focusable Popup, fieldId -1 like
+     *  every Compose window) starts as a first connection: with the thin bar on it keeps the keys and their window, as in 1.5. */
+    /** 1.5.1 (device pass 2026-12-13, cold Search open): the keys count as up for [keysAwayFor] when they are ([overlayUp]) or
+     *  when a hide took them down [HIDDEN_GRACE_MS] or less before ([hiddenAt], uptime ms, 0 = none): the box's own hide can
+     *  come just before its dead restart, and Android's show right after it then put the keys back up on nothing. */
+    fun keysWereUp(overlayUp: Boolean, now: Long, hiddenAt: Long): Boolean =
+        overlayUp || (hiddenAt > 0L && now - hiddenAt in 0L..HIDDEN_GRACE_MS)
+    const val HIDDEN_GRACE_MS = 500L
+
+    fun keysAwayFor(overlayUp: Boolean, thinBar: Boolean, restarting: Boolean): Boolean =
+        overlayUp && (!thinBar || restarting)
+
 
     /** 1.5-beta2 (gv2 F2, h_diag A): a show of the keys right after a box went ([fieldGone]: [boxWent]) on what has nothing to
      *  type into ([typesNow] false) is Android's, not the app's: the app's hide reached nobody, so Android still counts the
@@ -1049,9 +1236,96 @@ internal object KeyboardRules {
      *  own hide reached nobody). New line and next keep them. On the box's screen the app hides them itself, as before. */
     fun closesOnAction(keysOnOther: Boolean, action: EnterAction): Boolean =
         keysOnOther && action != EnterAction.NEWLINE && action != EnterAction.NEXT
+
+    // ── 1.5.1 (kb, GitHub #160): keyboard QoL ──
+    /** A held left stick or D-pad keeps moving: a step at once, the next after [HELD_FIRST_MS], then one each [HELD_EVERY_MS]
+     *  (the Hub's and Keyboard & mouse's own repeat: ui.PadNav, deck.DeckHoldRules). */
+    const val HELD_FIRST_MS = 400L
+    const val HELD_EVERY_MS = 120L
+    /** The stick's push that starts a step, the one under which it is let go, and how far a new direction must beat the held
+     *  one to take over (without it a diagonal would flip between two directions every frame). */
+    const val STICK_ON = 0.6f
+    const val STICK_OFF = 0.3f
+    const val STICK_SWITCH = 0.2f
+
+    /** The direction the left stick at ([x], [y]) holds now, [held] = the one it held (null: none). Pure. */
+    fun stickDir(x: Float, y: Float, held: Pair<Int, Int>?): Pair<Int, Int>? {
+        val ax = abs(x); val ay = abs(y)
+        val mag = maxOf(ax, ay)
+        if (mag < STICK_OFF) return null
+        val dominant = if (ax > ay) (if (x > 0) 1 else -1) to 0 else 0 to (if (y > 0) 1 else -1)
+        val fresh = if (mag > STICK_ON) dominant else null
+        if (held == null) return fresh
+        val along = held.first * x + held.second * y                         // the stick's part along the held direction
+        if (along < STICK_OFF) return fresh                                  // let go, or flicked the other way
+        if (dominant != held && mag > STICK_ON && mag - along > STICK_SWITCH) return dominant
+        return held
+    }
+
+    /** The D-pad's (a HAT axis on the Thor) direction from its two axes: vertical wins, as in the Hub's menus. Pure. */
+    fun hatDir(hx: Int, hy: Int): Pair<Int, Int>? = when {
+        hy != 0 -> 0 to hy.coerceIn(-1, 1)
+        hx != 0 -> hx.coerceIn(-1, 1) to 0
+        else -> null
+    }
+
+    /** A held direction keeps repeating, unless its step closed the accents ([popupBefore] open, [popupAfter] closed: Down
+     *  closes them, and the repeat would then walk down the keys). */
+    fun keepsRepeating(popupBefore: Boolean, popupAfter: Boolean): Boolean = !(popupBefore && !popupAfter)
+
+    /** 1.5.1 (final review): [dir] is still the push whose step ended the repeat ([blocked], [keepsRepeating] false): it does
+     *  nothing until the input lets go (null) or changes to another direction. Pure. */
+    fun stillBlocked(dir: Pair<Int, Int>?, blocked: Pair<Int, Int>?): Boolean = blocked != null && dir == blocked
+
+    /** The clipboard page's lit row after the copied text of row [deleted] went ([left] texts are left; the bottom row's index
+     *  is then [left]): the next text slides up under the light; the last text gone, the bottom row. A light below the row
+     *  that went moves up with its row; above it, it stays. Pure. */
+    fun afterClipDelete(row: Int, deleted: Int, left: Int): Int = when {
+        row < deleted -> row
+        row == deleted -> if (left == 0) 0 else minOf(row, left - 1)
+        else -> row - 1
+    }
+
+    /** 1.5.1 (kb, device pass 2026-12-13): the clipboard page's lit [row] after its list went from [was] to [now] (newest
+     *  first; a text's row is its index, the bottom row's is the list's size): the bottom row stays the bottom row; a text
+     *  still there keeps the light wherever it went (a new copy pushes it down a row); the lit text gone, the delete's rule
+     *  ([afterClipDelete]: the next text slides up under the light, the last one gone the bottom row). Pure. */
+    fun clipRowAfterChange(row: Int, was: List<String>, now: List<String>): Int {
+        if (row >= was.size) return now.size
+        val i = now.indexOf(was[row])
+        return if (i >= 0) i else afterClipDelete(row, row, now.size)
+    }
+
+    /** 1.5.1 (kb, device pass 2026-12-13): as [clipRowAfterChange], for the key A went down on (#61): the bottom row stays the
+     *  bottom row, a text still there is followed; the text gone, null (that A types nothing: never another text, never
+     *  a bottom-row key that wasn't lit). Pure. */
+    fun clipRowKept(row: Int, was: List<String>, now: List<String>): Int? {
+        if (row >= was.size) return now.size
+        return now.indexOf(was[row]).takeIf { it >= 0 }
+    }
+
+    /** 1.5.1 (kb, GitHub #160): X deletes the lit copied text: on the clipboard [page], no accents open ([popupOpen]), a copied
+     *  text or its × lit ([lit]). Else X is Backspace, and only then does the Backspace key show X's badge (one X badge, on
+     *  the key X acts on). Pure. */
+    fun xDeletesClip(page: Page, lit: KeyKind?, popupOpen: Boolean): Boolean =
+        page == Page.CLIPBOARD && !popupOpen && (lit == KeyKind.CLIP_ITEM || lit == KeyKind.CLIP_DELETE)
+
+    /** The thin bar's height (dp) for Keyboard's "What the thin bar says" [barHints] ([KeyboardSettings.barHints]): 0 Full
+     *  (34, as before), 1 Short (24), 2 Empty (1: never 0, the keyboard window must stay up for the games that watch it). */
+    fun stripHeightDp(barHints: Int): Int = when (barHints) { 1 -> 24; 2 -> 1; else -> 34 }
+
+    /** What the "Show the keyboard" combo does: Wayfinder Keyboard not the keyboard in use ([service] false), the keys up
+     *  ([visible]: the same combo hides them), a text box to type in ([box]), or none. */
+    enum class ComboAsk { CLOSE, SHOW, NOT_IN_USE, NO_BOX }
+    fun comboAsk(service: Boolean, visible: Boolean, box: Boolean): ComboAsk = when {
+        !service -> ComboAsk.NOT_IN_USE
+        visible -> ComboAsk.CLOSE
+        box -> ComboAsk.SHOW
+        else -> ComboAsk.NO_BOX
+    }
 }
 
-/** Build 18: the keyboard's own words (the move button, its keys, the typing line). */
+/** Build 18: the keyboard's own words (the move button, its keys, the typing line). GLOSSARY lines are the lead's. */
 internal object KeyboardWords {
     /** KB2: the move button says what it does — the screen it sends the keys to is drawn beside it (ui.ScreenIcon). */
     const val MOVE_UP = "Move up"
@@ -1090,4 +1364,21 @@ internal object KeyboardWords {
         "Typing on the $screen · ${pickWith(dpadKeys)}: pick a key · " +                // b3zb: no emoji tag (rule 16)
             "${app.wayfinder.Say.key(app.wayfinder.ThorButton.START)} ${enterWord(enter)} · " +
             "${app.wayfinder.Say.keyMenu(app.wayfinder.ThorButton.B, look)} close"
+
+    /** 1.5.1 (kb, GitHub #160): the thin bar's line for Keyboard's "What the thin bar says" ([KeyboardSettings.barHints]):
+     *  0 Full ([strip], as before), 1 Short (where the keys are only, the full line's first piece), 2 Empty. */
+    fun stripFor(barHints: Int, screen: String, dpadKeys: Boolean, enter: EnterAction, look: app.wayfinder.PadLook): String = when (barHints) {
+        1 -> "Typing on the $screen"
+        2 -> ""
+        else -> strip(screen, dpadKeys, enter, look)
+    }
+
+    /** 1.5.1 (kb): the clipboard page with nothing copied (the deck's clipboard row says the same: one line to translate). */
+    const val CLIP_EMPTY = "Nothing copied yet: copy some text and it shows here."
+    /** 1.5.1 (kb): the clipboard page's legend line for X. */
+    const val CLIP_DELETE = "Delete the lit text"
+    /** 1.5.1 (kb): the "Show the keyboard" combo's pills: no box to type in; Wayfinder Keyboard isn't the keyboard in use
+     *  ([place]: where to turn it on). */
+    const val NO_BOX = "No text box to type in"
+    fun notInUse(place: String): String = "This combo needs Wayfinder Keyboard as your keyboard ($place)"
 }

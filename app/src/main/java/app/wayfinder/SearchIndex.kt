@@ -7,7 +7,7 @@ package app.wayfinder
  *   (plus a short aside after " · "), its place is the card's path, and A opens the page ON the card (More options too).
  *   An action with a setting card ([ACTION_CARDS]) opens the card; an action alone opens Combos on its row.
  * - B4 (D9 / hF24): typed words match the start of a title's words, or — from 2 letters — of a keyword; titles first.
- * - 1.5-beta3 step H2 (HELP_SHEET_PLAN phase 2, HELP_OVERHAUL_PLAN question 7 and H-7): the words of the "?" sheets too
+ * - 1.5-beta3 step H2 (phase 2, question 7 and H-7): the words of the "?" sheets too
  *   ([HELP_HITS]): a word found only in a sheet's text finds its card (or its page), after every title and keyword hit, and
  *   the result's second line says "in its help" ([SearchEntry.inHelp]); a card hidden now is never offered (one rule).
  */
@@ -218,7 +218,7 @@ val SEARCH_INDEX: List<SearchEntry> = listOf(
     SearchEntry(NavCards.AYN_DOUBLE, null, "ayn double tap twice two taps second press button slot"),
     // 1.5-beta3 step M (F5, GitHub D#114 / #76): AYN + a stick with Game controls on
     SearchEntry(NavCards.AYN_GATE, null, "ayn stick sticks flick combo combos trigger dpad hold back game any button"),
-    SearchEntry("Swipe with the controller (Shorts, web pages)", "swipe scroll shorts tiktok reels touch finger gesture up down next video", HubPage.CONTROLS),
+    SearchEntry("Swipe with the controller (Shorts, web pages)", "swipe scroll shorts tiktok reels touch finger gesture up down left right next video", HubPage.CONTROLS),
     // round 2: the topics that are one action land on it as the actions below do ([comboLanding])
     SearchEntry("Record the screen with a combo", "record video screen recording capture clip combo hotkey", HubPage.CONTROLS, ThorAction.RECORD_SCREEN),
     // 1.5-beta3 (CMB-078): the actions with a setting card, asked for as a combo ("screenshot combo"): their Combos row. The
@@ -236,6 +236,8 @@ val SEARCH_INDEX: List<SearchEntry> = listOf(
     SearchEntry("Guide & notes (the game's guide and your notes)", "guide notes walkthrough map single screen overlay companion", HubPage.CONTROLS, ThorAction.GUIDE),
     // 1.5-beta4 (item 8): Wayfinder's Mouse mode (any controller, a TV too) and AYN's own, each by its name
     SearchEntry("Mouse mode (a pointer any controller moves)", "mouse cursor pointer click stick tv controller touch web apps trigger l3 r3 hold", HubPage.CONTROLS, ThorAction.MOUSE),
+    // 1.5.1 (kb, GitHub #160)
+    SearchEntry("Show the keyboard with a combo", "keyboard show open bring back keys text box type combo ime", HubPage.CONTROLS, ThorAction.SHOW_KEYBOARD),
     SearchEntry("AYN's mouse mode (AYN's virtual mouse)", "mouse cursor pointer virtual stick ayn gamenative", HubPage.CONTROLS, ThorAction.AYN_MOUSE),
     // 1.5-beta2 (Q1, GitHub D#127, #3): the Mode press for the game, by every name it has
     // 1.5-beta3 (GitHub D#146, D#135)
@@ -258,6 +260,7 @@ val SEARCH_INDEX: List<SearchEntry> = listOf(
     // ── Battery, Sleep ──
     SearchEntry(NavCards.LIMIT80, null, "battery charge limit 80 percent charging odin tools"),
     SearchEntry(NavCards.DIRECT, null, "bypass direct power charging separation plugged battery odin tools"),
+    SearchEntry(NavCards.DIRECT_AUTO, null, "bypass direct power automatic auto by itself level percent playing game charging separation rules"),   // 1.5.1 (disc): D163
     SearchEntry("Battery: what the Thor draws now, time left", "battery watts power draw time left hours drain usage", HubPage.BATTERY),
     SearchEntry("Sleep & standby: Wi-Fi / Bluetooth off, lid, battery drain", "sleep standby battery drain wifi bluetooth lid case closed hall deep sleep vpn sync dock", HubPage.SLEEP),
     SearchEntry(NavCards.LID_PAUSE, "music and videos", "lid close pause music video audio case"),
@@ -267,10 +270,11 @@ val SEARCH_INDEX: List<SearchEntry> = listOf(
     SearchEntry("Quick panel shortcuts (choose and arrange)", "quick panel drawer shortcuts tiles customize customise choose order arrange grid ayn wifi bluetooth airplane dnd rotate location battery saver dark night dim invert record hotspot cast controller style xbox trigger landscape vibration charge limit direct power", HubPage.PANEL),
     SearchEntry(NavCards.PANEL_AYN, null, "ayn button drawer quick panel menu settings performance fan refresh 120hz stats"),
     SearchEntry(NavCards.PANEL_TAKES, null, "quick panel controller touch only keep playing game focus takes"),
+    SearchEntry(NavCards.PANEL_TV_HOME, null, "home guide xbox ps button tv monitor docked dock opens quick panel tap controller gamepad pad"),   // 1.5.1 (disc): D165
     // 1.5-beta3 (step P): the panel's cards, by drag and drop; the Frame rate card, Details you choose, the 10-minute history
     SearchEntry(NavCards.PANEL_CARDS, "frame rate, details, media", "quick panel cards card arrange drag drop order hide show frame rate fps average lowest graph details temperature temperatures cpu gpu fan usage storage time left media history minutes widget widgets size large small"),
-    // 1.5-beta3 (panel rework, SPEC 9.3): the panel's pages, arranged on the panel itself (PANEL_CARDS is hidden then: simplifyHidden)
-    SearchEntry(NavCards.PANEL_ARRANGE, "pages, widgets, Show me how", "quick panel arrange page pages widget widgets shortcut shortcuts tile tiles card cards drag drop move add remove size details battery temperature temperatures controllers app pairs performance fan refresh sound session storage brightness volume frame rate fps media clock top row every page tutorial guide show me how learn reset"),
+    // 1.5-beta3 (panel rework): the panel's pages, arranged on the panel itself (PANEL_CARDS is hidden then: simplifyHidden)
+    SearchEntry(NavCards.PANEL_ARRANGE, "pages, widgets, Show me how", "quick panel arrange page pages widget widgets shortcut shortcuts tile tiles card cards drag drop move add remove size details battery temperature temperatures controllers app pairs performance fan refresh sound session storage brightness volume frame rate fps media clock top row every page tutorial guide show me how learn reset new page name rename move delete order"),
     SearchEntry("Quick panel tile that opens an app, a pair or a page", "app tile shortcut launch open app pair page quick panel favourite favorite", HubPage.PANEL),
     // 1.5-beta4 (GitHub #156): the ClusterTune tile, added from Arrange on the panel
     SearchEntry("ClusterTune tile (switch its profiles)", "clustertune cluster tune profile profiles underclock cpu speed tuner quick panel tile", HubPage.PANEL),
@@ -278,7 +282,8 @@ val SEARCH_INDEX: List<SearchEntry> = listOf(
     SearchEntry("Wayfinder Keyboard (turn on, languages)", "keyboard ime type typing languages layout azerty qwertz french accents input japanese romaji kana kanji chinese pinyin hanzi korean hangul hangeul dubeolsik", HubPage.KEYBOARD),
     SearchEntry(NavCards.KB_WHERE, "the keyboard on the bottom screen", "keyboard placement bottom screen other screen dual type"),
     SearchEntry(NavCards.KB_DPAD, "Wayfinder Keyboard", "dpad d-pad keys keyboard typing cursor stick"),
-    SearchEntry(NavCards.KB_BAR, "Wayfinder Keyboard", "black bar keyboard bar navigation bar nav bar strip thin bar hide typing screen top screen eden yuzu name box submits empty"),
+    SearchEntry(NavCards.KB_COMPACT, "Wayfinder Keyboard", "half screen keys small keyboard compact tv docked one screen main screen overlay over the app top half"),   // 1.5.1 (#169)
+    SearchEntry(NavCards.KB_BAR, "Wayfinder Keyboard", "black bar keyboard bar navigation bar nav bar strip thin bar hide typing screen top screen eden yuzu name box submits empty hints hint bar shorter smaller shrink empty"),   // 1.5.1 (kb): what it says
     SearchEntry(NavCards.KB_NUMBERS, "Wayfinder Keyboard", "number row numbers digits 123 keyboard typing top row"),   // 1.5-beta2 (Q7)
     // 1.5-beta4 (batch 7, swipe typing, GitHub D#123)
     SearchEntry(NavCards.KB_SWIPE, "Wayfinder Keyboard", "swipe glide gesture slide typing word words trace keyboard"),
@@ -287,7 +292,8 @@ val SEARCH_INDEX: List<SearchEntry> = listOf(
     SearchEntry(NavCards.KB_LOOK, "glass, plain, black keys", "keyboard keys look style black oled amoled plain flat gloss glass keycaps theme dark"),
     SearchEntry(NavCards.KB_COLOURS, "the keyboards' own colours", "keyboard keys colour color colours colors theme letters accent own custom violet ember forest ocean"),
     SearchEntry(NavCards.KB_CLEAR, "see the game through the keys", "see through transparent transparency clear keys keyboard opacity opaque game behind"),
-    SearchEntry(NavCards.KB_SPEED, "the trackpad", "mouse sensitivity speed cursor trackpad touch slower faster"),
+    SearchEntry(NavCards.KB_SPEED, "the trackpad", "mouse sensitivity speed cursor trackpad touch slower faster left right side hand buttons plus minus"),   // 1.5.1 (panel): GitHub #166
+    SearchEntry(NavCards.KB_EDGE, null, "scroll strip edge side wheel one finger trackpad mouse laptop"),   // 1.5.1 (disc): D164
     // 1.5-beta3 (F10): Keyboard & mouse is a fold named after it — its entries open it (their cards are in it)
     SearchEntry(NavCards.KB_DECK, null, "deck trackpad mouse cursor pc keys f1 esc numpad emulator retroarch hotkeys media video volume game keys send keys use the controller here gamepad"),
     SearchEntry(NavCards.KB_MYPAD, "your own buttons (snippets, key combos)", "my pad custom buttons snippet text shortcut combo macro ctrl"),
@@ -346,7 +352,8 @@ val SEARCH_INDEX: List<SearchEntry> = listOf(
     SearchEntry(NavCards.HELP_ACCESS, "moving apps, brightness, sleep", "root shizuku backend pservice status system access selinux"),
     // 1.5-beta3 (F6): Sleep's log, for a bug report
     SearchEntry(NavCards.SLEEP_LOG, "copy report", "sleep log report copy what it did bug standby wake"),
-    SearchEntry(NavCards.HELP_SCREEN_LOG, "copy report", "screen log black bottom screen off ayn report bug sleep wake display"),   // 1.5 (GitHub #159)
+    SearchEntry(NavCards.HELP_SCREEN_LOG, "copy report", "screen log black bottom screen off ayn report bug sleep wake display memory ram closed killed low memory"),   // 1.5 (GitHub #159), 1.5.1 (ram-c): memory
+    SearchEntry(NavCards.MEM_GUARD, null, "memory ram killer lmk lmkd low memory closes apps closed killed restart restarts wayfinder bottom screen app game crash perfconfigstore"),   // 1.5.1 (ram-g)
     // 1.5-beta3 bug fixes (GSL-108): Sleep's four conditions, offered only while Sleep actions is on (CardVisibility)
     SearchEntry(NavCards.SLEEP_BATTERY, "sleep actions", "sleep standby battery level low percent below condition only"),
     SearchEntry(NavCards.SLEEP_CHARGING, "sleep actions", "sleep standby charging charger plugged not condition only"),

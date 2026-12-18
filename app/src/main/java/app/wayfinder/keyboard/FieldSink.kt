@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * Why: the keyboard runs on Wayfinder's one main thread with the accessibility service and the button engine. A question
  * to a field (its caps mode, the text around the cursor) waits for the app's answer, up to Android's 2 s limit. Chrome does
- * not answer for a search box it is tearing down (a page loading) or not showing yet (coming back to the front): on 's
+ * not answer for a search box it is tearing down (a page loading) or not showing yet (coming back to the front): on the test
  * Thor (b2f) the keyboard's start froze Wayfinder 6 s, 16 times, once 14 s, with the buttons late and no window drawn, and
  * a touch on a Wayfinder window then would have raised "not responding". The user sees a crash and restarts Wayfinder.
  *
@@ -103,7 +103,11 @@ internal class FieldSink(
         val was = current
         val secret = password()
         current = Start(was.n + 1, ic, if (same) was.box else was.box + 1, clock(), secret)
-        Log.d(TAG, "field start restarting=$restarting same=$same")
+        // 1.5.1 (device pass 2026-12-13, review): fieldId and package too, to read the box-gone sameView on the device (debug only).
+        // 1.5.1 (final review): really debug only — a release log never names the app or its field (type/ime are harmless flags)
+        if (app.wayfinder.BuildConfig.DEBUG)
+            Log.d(TAG, "field start restarting=$restarting same=$same type=0x${info?.inputType?.toString(16)} ime=0x${info?.imeOptions?.toString(16)} field=${info?.fieldId} pkg=${info?.packageName}")
+        else Log.d(TAG, "field start restarting=$restarting same=$same type=0x${info?.inputType?.toString(16)} ime=0x${info?.imeOptions?.toString(16)}")
         queued.incrementAndGet()
         typing(Runnable {
             try { val now = current; if (now.n != settled) settle(now, old = false) }

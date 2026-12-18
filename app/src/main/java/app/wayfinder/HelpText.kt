@@ -27,11 +27,11 @@ package app.wayfinder
  *                     / Say.minutes / Say.hours)
  *
  * H0 shipped the registry with placeholders ([TODO]); step H1 (2026-11-25) wrote every text from the four signed drafts in
- * the help drafts (each read by a second reader against the code) and flipped [HELP_FINAL]: HelpTextTest now fails on a
+ * the drafts folder (each read by a second reader against the code) and flipped [HELP_FINAL]: HelpTextTest now fails on a
  * placeholder, and its rules that need final words read every entry. A text that changes goes through the same rules.
  */
 
-/** What an entry is (HELP_OVERHAUL_PLAN 2.1). NONE, HIDDEN and LATER are not kinds of entry: they are [HelpText.noSheet]. */
+/** What an entry is. NONE, HIDDEN and LATER are not kinds of entry: they are [HelpText.noSheet]. */
 enum class HelpKind {
     /** A setting card's sheet: its "?" (touch) and the help button on any control in the card. */
     CARD,
@@ -113,7 +113,7 @@ object HelpText {
     /** Where Game controls is drawn: a game's page, over a game, a controller's every-game editor (ExtPadsPage). */
     val GAME_CONTROLS_PAGES: List<String> = listOf(GAME, PLAY, PAD)
 
-    /** Every shipped sheet, by id (HELP_OVERHAUL_PLAN section 3, as the code is today). */
+    /** Every shipped sheet, by id (as the code is today). */
     val entries: Map<String, Help> = listOf(
         // ── 3.1 Controller ──
         card(NavCards.LAYER, "ControllerPage.kt", "ControllerPage.kt#GameControlsWhereCard", "PadLayerCtl.kt#init", "PadLayerCtl.kt#setMode", "PadLayerCtl.kt#need", "PadLayerCtl.kt#appsOwnOn", "PadLayerCtl.kt#isSetUp", "PadLayerCtl.kt#keep", "pref:layer_mode", "pref:layer_mode_before_off", "Words.kt#emergencyOff", seeAlso = listOf(NavCards.FEATURES_GC.id), paras = listOf(
@@ -173,7 +173,7 @@ object HelpText {
             "Pressing the touchpad down is a button, not a click. It stays this controller's Back, unless you gave Back to another button: then it does what you set it to. It has no Pointer speed.")),
         own("pad:motion", "Aim with motion", C, PAD, "ControllerPage.kt", "RemapScreen.kt#PadMotionRows", "ExtPadsCtl.kt#Gyro", "ExtPadsCtl.kt#gyro", "ExtPadsCtl.kt#gyroAt", "pref:gyro_", "FaceStyles.kt#ControllerKind", "ControllerRules.kt#caps", "const:ExtPadsCtl.GYRO_MIN", "const:ExtPadsCtl.GYRO_MAX", "const:ExtPadsCtl.GYRO_DEFAULT", paras = listOf(
             "Turn and tilt this controller to move a stick, for aiming: Off (the default), Left stick or Right stick. Turning it aims left and right and tilting it aims up and down; Up / down under Turning it aims swaps the two.",
-            "Speed, its sensitivity, goes from {n:ExtPadsCtl.GYRO_MIN} to {n:ExtPadsCtl.GYRO_MAX}, {n:ExtPadsCtl.GYRO_DEFAULT} at first. Invert: Off, Left / right, Up / down or Both. It works in every app and every game without an aim of its own; one game can have its own in Game controls.",
+            "Speed, its sensitivity, goes from {n:ExtPadsCtl.GYRO_MIN} to {n:ExtPadsCtl.GYRO_MAX}, {n:ExtPadsCtl.GYRO_DEFAULT} at first. At full stick, the game's own camera speed is the limit. Invert: Off, Left / right, Up / down or Both. It works in every app and every game without an aim of its own; one game can have its own in Game controls.",
             "After you choose, set the controller down for a second so it finds its centre. Only Nintendo controllers have it here.")),
         own("pad:sideways", "Held sideways", C, PAD, "ControllerPage.kt", "ControllerPage.kt#ControllerDetailPage", "ExtPadsCtl.kt#sideways", "ExtPadsCtl.kt#setSideways", "pref:side_", "ExtPadsCtl.kt#saveMap", seeAlso = listOf(NavCards.COMBINE.id), paras = listOf(
             "For a single Joy-Con. Off (the default): held upright. On: held sideways as a small controller of its own. Its stick is the left stick, its four buttons are the face buttons, and SL and SR are the shoulders.",
@@ -384,10 +384,15 @@ object HelpText {
         card(NavCards.LIMIT80, "Hub.kt", "Charging.kt#LIMIT_KEY", "pref:percent_80_charge_limit", paras = listOf(
             "On: the Thor stops charging when the battery reaches 80 %, so the battery wears out more slowly when the Thor lives on the charger. It doesn't bring a fuller battery down: plugged in above 80 %, it stays where it is until you use it. Off: it charges fully.",
             "This is AYN's own setting, the same one as in the Thor's settings and the quick panel's “80 % charge limit” tile. It stays as you set it, even without Wayfinder. Wayfinder changes it through the Thor's system service, checks that the Thor applied it, and applies it itself if not. The line under the title says what the charger is doing now.")),
-        card(NavCards.DIRECT, "Hub.kt", "Charging.kt#DIRECT_KEY", "pref:is_charging_separation", "Sleep.kt#SleepSettings", paras = listOf(
+        card(NavCards.DIRECT, "Hub.kt", "Charging.kt#DIRECT_KEY", "pref:is_charging_separation", "Sleep.kt#SleepSettings", seeAlso = listOf(NavCards.DIRECT_AUTO.id), paras = listOf(   // 1.5.1 (disc): its rule's card
             "On: while the Thor is plugged in, the charger runs it and the battery rests: it doesn't charge. Unplugged, nothing changes, and the Thor runs from its battery as usual. While the screen sleeps, AYN's software charges the battery anyway. Off: plugged in, the battery charges.",
             "This is AYN's own setting, the same one as in the Thor's settings and the quick panel's “Direct power” tile. It stays as you set it, even without Wayfinder. Wayfinder changes it through the Thor's system service, checks that the Thor applied it, and applies it itself if not.",
             "While the battery rests, Wayfinder's home and the quick panel say “resting”, and the Battery page says the battery rests.")),
+        // 1.5.1 (disc): GitHub D163
+        card(NavCards.DIRECT_AUTO, "Hub.kt", "ChargeAuto.kt#DirectAutoRules", "ChargeAuto.kt#DirectAuto", "Charging.kt#set", "pref:direct_auto", "pref:direct_auto_at", "const:DirectAutoRules.SLACK", seeAlso = listOf(NavCards.DIRECT.id), paras = listOf(
+            "Off (the default): only you switch Direct power. At a level: plugged in, Wayfinder turns it on once the battery reaches your level, and the battery rests. While playing: the same, only while a game is open, to keep it cooler. Below the level, it charges first.",
+            "Wayfinder turns off only what it turned on, when you unplug, the game closes or you pick Off. Once on, it stays on until the battery is {n:DirectAutoRules.SLACK} points under the level. Turned off by hand, it stays off until you unplug. Asleep, nothing changes: AYN charges the battery then anyway.",
+            "The switch above shows On while it holds it. If you remove Wayfinder then, turn Direct power off in the Thor's settings.")),
         // ── 3.12 Sleep & standby ──
         own("sleep:actions", "Sleep actions", C, HubPage.SLEEP, "SleepPage.kt", "pref:enabled", "Sleep.kt#SleepEngine", "SleepPage.kt#SleepActionsCard", paras = listOf(
             "On: when the screen goes off, Wayfinder turns off what you pick below, to save battery while the Thor sleeps. That is Wi-Fi, Bluetooth, and Tailscale, JamesDSP or Syncthing when they are installed. It waits for the delay you pick, and acts only when every condition under More options applies.",
@@ -417,7 +422,7 @@ object HelpText {
             "Sleep actions run only if the screen goes off inside the time window you pick, by the Thor's clock; a window can run past midnight. Any time (the default) means at every hour. Every condition here must apply.")),
         own("sleep:lid", "Stay asleep, lid closed", C, HubPage.SLEEP, "SleepPage.kt", "pref:lid", "Sleep.kt#lidGuard", "Sleep.kt#lidActs", "ForegroundAppService.kt#installGestureListener", "const:SleepEngine.GUARD_MS", "const:SleepEngine.LID_TRIES", "const:SleepEngine.HOT_C", paras = listOf(
             "On: if the Thor wakes in its closed case, from a button, the power key or a notification, Wayfinder sends it back to sleep. While the lid is closed it checks every {s:SleepEngine.GUARD_MS}, and after {n:SleepEngine.LID_TRIES} tries it uses the power key.",
-            "If the battery reaches {n:SleepEngine.HOT_C} in the case, music stops and performance drops to Standard until the lid opens. With ClusterTune or Pulse installed, only the music stops. Off: a Thor that wakes in its case stays awake.",
+            "If the battery reaches {n:SleepEngine.HOT_C} in the case, music stops and performance drops to Standard until the lid opens. With ClusterTune or Pulse installed, or another app limiting the CPU, only the music stops. Off: a Thor that wakes in its case stays awake.",
             "On by default, but off at first when SleepManager is installed. It never acts while docked on an external display, and it needs the lid sensor, read through the Thor's system service. With Magnetic charging cable on, a close that comes with the charger doesn't count.")),
         card(NavCards.LID_PAUSE, "SleepPage.kt", "pref:lid_pause", "Sleep.kt#onLid", "Sleep.kt#lidActs", "LidMagnet.kt", paras = listOf(
             "On (the default): closing the lid pauses music or a video that is playing, and it doesn't start again when you open the lid. Off: music and videos go on with the lid closed.",
@@ -479,15 +484,25 @@ object HelpText {
         card(NavCards.KB_WHERE, "KeyboardPage.kt", "KeyboardPage.kt#KeyboardPage", "keyboard/KeyboardSettings.kt#placement", "pref:placement", "keyboard/KeyboardController.kt#keysOnOther", "keyboard/KeyboardController.kt#otherScreen", "keyboard/KeyboardController.kt#keysScreen", "keyboard/KeyboardController.kt#KeyboardWords", paras = listOf(
             "Where the keys open for a box on the top screen. Bottom screen, the default: the keys fill the bottom screen, so the game keeps the top one. A line above the keys shows the text around the cursor. Same screen: the keys open at the bottom of the screen you are typing on, like a phone.",
             "A box on the bottom screen gets its keys on that screen. The Move up or Move down button above the keys sends them to the other screen for that box only; the next box follows this setting again.",
-            "One screen, or docked with the bottom screen off: the keys open where you type, the TV too, with no Move button.")),
-        card(NavCards.KB_BAR, "KeyboardPage.kt", "Words.kt#thinBarLine", "keyboard/KeyboardSettings.kt#thinBar", "pref:thin_bar", "keyboard/KeyboardSettings.kt#chooseThinBar", "keyboard/KeyboardController.kt#strip", paras = listOf(
+            "One screen, or docked with the bottom screen off: the keys take half the screen you see, with no Move button.")),
+        // 1.5.1 (GitHub #169)
+        card(NavCards.KB_COMPACT, "KeyboardPage.kt", "Words.kt#compactKeysLine", "keyboard/KeyboardSettings.kt#compactKeys", "pref:compact_keys", "keyboard/KeyboardController.kt#compactKeys", "keyboard/KeyboardController.kt#keysArea", paras = listOf(
+            "On by default. With one screen, or docked on a TV, the keys open on half the screen you see, over the app. A line above them shows the text around the cursor, and the controller works as on the bottom screen.",
+            "When the text box is in the lower half, the keys open on the top half instead. Keep a thin bar still works there, for the games that need it.",
+            "Off: the keyboard opens like a phone's and the app moves up above it. A text box on a TV keeps its half-screen keys either way. A change counts the next time the keys open.")),
+        // 1.5.1 (kb, GitHub #160): what the thin bar says (Full / Short / Empty)
+        card(NavCards.KB_BAR, "KeyboardPage.kt", "Words.kt#thinBarLine", "keyboard/KeyboardSettings.kt#thinBar", "pref:thin_bar", "keyboard/KeyboardSettings.kt#chooseThinBar", "keyboard/KeyboardController.kt#strip",
+            "keyboard/KeyboardSettings.kt#barHints", "pref:bar_hints", "Words.kt#barHintsLine", paras = listOf(
             "This matters only while the keys are on the other screen. On, the default: a thin bar stays on the screen you are typing on. It says where the keys are, what picks a key, what {key:START} does in this box, and that {keymenu:B} closes.",
             "Some games need a keyboard on their own screen: Eden's name boxes, for one, take the text the moment none is showing. Android then draws its black keyboard bar under the thin bar, and no app can hide that one.",
-            "Off: no thin bar and no black bar, but those games take an empty name before you type. A change counts the next time the keys open.")),
+            "Off: no thin bar and no black bar, but those games take an empty name before you type. A change counts the next time the keys open.",
+            "What the thin bar says: Full, the default, shows the hints above. Short says only where the keys are, on a lower bar. Empty keeps the bar, with nothing on it.")),
         card(NavCards.KB_DPAD, "KeyboardPage.kt", "KeyboardPage.kt#KeyboardPage", "keyboard/KeyboardSettings.kt#dpadKeys", "pref:dpad_keys", "keyboard/KeyboardUi.kt#legend", "keyboard/KeyboardController.kt#KeyboardWords", "keyboard/KeyboardController.kt#shiftTap", paras = listOf(
             "Off, the default: the left stick picks a key and the D-pad moves the text cursor. On: the D-pad picks a key and the left stick moves the cursor.",
             "{menu:A} types the lit key; hold it for accents. {menu:B} closes the keyboard, {menu:X} deletes and {menu:Y} types a space. Hold {btn:L2} for capitals, or tap it twice for caps lock. {btn:R2} switches between symbols and letters, {btn:L1} and {btn:R1} jump a word, {btn:START} does the box's Enter, and {btn:SELECT} changes the language.",
-            "Push up from the top row to reach the buttons above the keys. The keyboard shows this list too: press its Buttons key, or click the left stick.")),
+            "Push up from the top row to reach the buttons above the keys. The keyboard shows this list too: press its Buttons key, or click the left stick.",
+            // 1.5.1 (kb, GitHub #160)
+            "Hold the stick or the D-pad to keep moving. On the clipboard page, {menu:A} pastes the lit text, {menu:X} deletes it from the list. A combo can open the keys: Show the keyboard.")),
         card(NavCards.KB_NUMBERS, "KeyboardPage.kt", "KeyboardPage.kt#KeyboardPage", "keyboard/KeyboardSettings.kt#numberRow", "pref:number_row", "keyboard/KeyboardSettings.kt#chooseNumberRow", "keyboard/KeyboardLayouts.kt#hintFor", paras = listOf(
             "Off, the default: the numbers are on the ?123 page. Or hold a key of the top row and let go to type the small digit on it. On: a row of keys from 1 to 0 sits above the letters, on the letters page only. The small digits on the top row go, and holding those keys gives their accents instead.",
             "On the same screen the keyboard is a little taller while this is on, so the letter keys keep their size. With the controller, the key lit when the keys open is still the middle one of the letters. Up from the number row reaches the buttons above the keys. A change shows at once.")),
@@ -519,12 +534,17 @@ object HelpText {
         card(NavCards.KB_SHOWN, "DeckEditor.kt", "DeckEditor.kt#PadsShownCard", "deck/DeckShown.kt#togglePad", "deck/DeckShown.kt#open", "deck/DeckShown.kt#tabs", "deck/DeckShown.kt#next", "deck/DeckShown.kt#oneMode", "pref:pads_hidden", "pref:modes_hidden", paras = listOf(
             "Which pads and trackpad modes Keyboard & mouse shows: all of them, the default. Press a pad's tile to hide its tab, and again to show it. A hidden pad leaves the tabs and {btn:L1} and {btn:R1} skip it; an app that would open on it opens on the last pad you used, or the first one shown, and keeps its own pick for later. The Guide tab always stays.",
             "Trackpad modes work the same way: the trackpad's mode button steps through the ones shown, and with one left it stays in that mode. At least one pad and one mode always stay shown. While My pad is hidden, its buttons can still be made below.")),
-        card(NavCards.KB_SPEED, "DeckEditor.kt", "DeckEditor.kt#DeckEditorSection", "deck/DeckSettings.kt#pointerSpeed", "pref:pointer_speed", "deck/PointerSpeed.kt#PointerSpeed", "const:PointerSpeed.MIN", "const:PointerSpeed.MAX", "const:PointerSpeed.DEFAULT", "MouseMode.kt#remap", paras = listOf(
+        card(NavCards.KB_SPEED, "DeckEditor.kt", "DeckEditor.kt#DeckEditorSection", "deck/DeckSettings.kt#pointerSpeed", "pref:pointer_speed", "deck/PointerSpeed.kt#PointerSpeed", "const:PointerSpeed.MIN", "const:PointerSpeed.MAX", "const:PointerSpeed.DEFAULT", "MouseMode.kt#remap", "deck/DeckSettings.kt#speedSide", "pref:speed_side", paras = listOf(   // 1.5.1 (panel): GitHub #166, the buttons' side
             "How far the pointer moves for a finger on Keyboard & mouse's trackpad, in Mouse and Touch. {n:PointerSpeed.MIN} is the slowest and {n:PointerSpeed.MAX} the fastest; {n:PointerSpeed.DEFAULT}, the default, is the speed it always had. The plus and minus beside the trackpad change the same setting.",
+            "The plus and minus buttons sit on the right of the trackpad, the default. On the left keeps them away from your right hand. Off removes them and gives the trackpad their room; the speed changes only here.",
             "Direct has no speed: there the trackpad is the game's screen, one to one. A stick set to Mouse in Game controls has its own Pointer speed, on the same scale. Mouse mode's pointer moves at this speed.")),
-        card(NavCards.KB_MYPAD, "DeckEditor.kt", "DeckEditor.kt#DeckEditorSection", "DeckEditor.kt#AddCustomKey", "DeckEditor.kt#parseCombo", "DeckEditor.kt#CustomKeyRow", "deck/DeckSettings.kt#custom", "pref:custom", "deck/VirtualInput.kt#type", kind = S, paras = listOf(
-            "Your own buttons for the My pad tab of Keyboard & mouse. Each one either types a text you save, or presses keys, like a PC game's quick save. Pick Types text or Presses keys, give it a name, then write the text or the keys. With none made yet, examples are one press away.",
-            "Write keys with a plus between them: Ctrl, Alt, Shift or Win, then one key, such as Esc, Enter, Tab, Space, an arrow, PgUp, F1 to F12, a letter or a digit (Ctrl+Z, Alt+Enter). A button with no name takes the start of what you wrote. Delete asks twice. A text skips the letters a PC keyboard can't type, such as é or emoji.")),
+        // 1.5.1 (disc): GitHub D164
+        card(NavCards.KB_EDGE, "DeckEditor.kt", "deck/InputDeck.kt#Trackpad", "deck/EdgeScroll.kt#EdgeScroll", "deck/DeckSettings.kt#edgeScroll", "pref:edge_scroll", paras = listOf(
+            "On: in Mouse, the trackpad has a narrow strip along its right edge, marked with arrows. Drag a finger up or down in it to scroll, like a mouse wheel; a tap there still clicks. Two fingers still scroll anywhere.",
+            "Off (the default): the whole trackpad moves the pointer. Touch and Direct have no strip.")),
+        card(NavCards.KB_MYPAD, "DeckEditor.kt", "DeckEditor.kt#DeckEditorSection", "DeckEditor.kt#AddCustomKey", "DeckEditor.kt#parseCombo", "DeckEditor.kt#CustomKeyRow", "deck/DeckSettings.kt#custom", "pref:custom", "deck/VirtualInput.kt#type", "DeckEditor.kt#keyPressText", "DeckEditor.kt#KeyCapture", kind = S, paras = listOf(
+            "Your own buttons for the My pad tab of Keyboard & mouse. Each one either types a text you save, or presses keys, like a PC game's quick save. Pick Types text or Presses keys, give it a name, then write the text, or press the keys on any keyboard. With none yet, examples are one press away.",
+            "Write keys with a plus between them: Ctrl, Alt, Shift or Win, then one key, such as Esc, Enter, Tab, Space, an arrow, PgUp, F1 to F12, a letter or a digit (Ctrl+Z, Alt+Enter). A nameless button takes the start of what you wrote. Delete asks twice. A text skips the letters a PC keyboard can't type, such as é or emoji.")),
         // ── 3.15 Quick panel ──
         card(NavCards.PANEL_AYN, "PanelShortcutsPage.kt", "PanelShortcutsPage.kt#PanelShortcutsPage", "pref:ayn_button_ours", "pref:ayn_tap", "ForegroundAppService.kt#aynButtonKey", "ForegroundAppService.kt#padAyn", "ForegroundAppService.kt#onAynButton", "ForegroundAppService.kt#toggleQuickPanel", "PanelShortcuts.kt#place", "Features.kt#allows", seeAlso = listOf(NavCards.COMBOS.id, NavCards.FEATURES_PANEL.id), paras = listOf(
             "On, the default: a tap on the AYN button opens Wayfinder's quick panel, until you give the tap another action. It opens on the bottom screen, waking it if it is dark; docked, on the screen the TV shows. Close it with {btn:AYN}, its close button or, while it has the controller, {menu:B}.",
@@ -534,17 +554,23 @@ object HelpText {
             "On, the default: while the quick panel is open it has the controller. The D-pad and {menu:A} move around it and {menu:B} closes it. When it closes, the controller goes back where it was, and a controller lock comes back as it was, unless the panel's Controller lock shortcut changed it. When the panel is a sheet beside a game on the top screen, a tap beside it closes it too.",
             "Off: the panel is touch only. The game keeps the controller while it is open, and beside the top screen's sheet your taps reach the game. Close it with {btn:AYN} or its close button.",
             "Docked to a TV or monitor, the panel takes the controller either way.")),
+        // 1.5.1 (disc): GitHub D165
+        card(NavCards.PANEL_TV_HOME, "PanelShortcutsPage.kt", "ButtonEngine.kt#TvHomeRules", "ButtonEngine.kt#resolveTaps", "ForegroundAppService.kt#homeOpensPanel", "ForegroundAppService.kt#nativePress", "pref:tv_home_panel", "Dock.kt#docked", "ExtPadsCtl.kt#seatPadHere", "PanelShortcuts.kt#takes", paras = listOf(
+            "On (the default): one tap of {btn:HOME} on a connected controller, like an Xbox or PS button, opens the quick panel, so there is no need to hold it. Docked on a TV or monitor, any tap of {btn:HOME} does it, and the panel shows on the TV. A tap with the panel open goes home, like a console's guide button.",
+            "The Thor's own {btn:HOME} in your hands still goes home. Undocked, the panel must take the controller (the card above). A tap you set on Combos and a {btn:HOME} set to Game + combos still win, and holding {hold:HOME} still shows your combos. Off: it goes home.")),
         card(NavCards.PANEL_CARDS, "PanelShortcutsPage.kt", "PanelShortcutsPage.kt#PanelShortcutsPage", "PanelArrange.kt#ArrangeCards", "PanelArrange.kt#ArrangeHelp", "PanelCards.kt#NAMES", "PanelCards.kt#reset", "PanelCards.kt#SIZES", "pref:cards", "pref:card_sizes", "QuickPanelWindow.kt#ArrangeFace", kind = S, paras = listOf(
             "Which cards the quick panel shows, top to bottom: This app's settings, Screen modes, Brightness and volume, Details, Media, Shortcuts and Frame rate. Details, Media and Frame rate start under the line, off the panel.",
             "By touch, hold a card and drag it; drop it under the line to take it off, or drag one up to add it. With a controller, {menu:A} picks a card up, the D-pad moves it, {menu:A} drops it and {menu:B} cancels the move; {menu:Y} changes the size of Details, Media and Frame rate.",
             "Choose… under Details picks its readings. Back to the default asks twice. Each change is saved as you drop the card, and the panel's own Arrange edits the same cards.")),
-        // 1.5-beta3 (panel rework, SPEC 9.2): the panel's pages, arranged on the panel itself (PanelPages.ON)
-        card(NavCards.PANEL_ARRANGE, "PanelShortcutsPage.kt", "PanelShortcutsPage.kt#PanelShortcutsPage", "PanelShortcutsPage.kt#PanelArrangeCard", "PanelPages.kt#PanelGridRules", "PanelPages.kt#PanelMigration", "PanelPages.kt#WidgetCatalog", "PanelGrid.kt#ArrangeKeys", "PanelGrid.kt#PanelPageRow", "PanelTutorial.kt#PanelTourRules", "pref:pages", "pref:page_now", "pref:row_clock", "pref:row_numbers", "pref:panel_tour_seen", "const:PanelGridRules.MAX_PAGES", "const:PanelDims.MAX_ROW_NUMBERS", "const:PanelDims.EDGE_HOLD_MS", seeAlso = listOf(NavCards.PANEL_AYN.id), paras = listOf(
-            "The quick panel is pages that fit the screen: nothing scrolls. {btn:L1}, {btn:R1}, a swipe or a page name change the page. It opens on the page you left.",
-            "Arrange changes it right there and saves as you go. {menu:A} lifts one, the D-pad moves it, {menu:A} drops it: the others make room. {menu:B} puts it back, or ends Arrange.",
+        // 1.5-beta3 (panel rework): the panel's pages, arranged on the panel itself (PanelPages.ON)
+        card(NavCards.PANEL_ARRANGE, "PanelShortcutsPage.kt", "PanelShortcutsPage.kt#PanelShortcutsPage", "PanelShortcutsPage.kt#PanelArrangeCard", "PanelPages.kt#PanelGridRules", "PanelPages.kt#PanelMigration", "PanelPages.kt#WidgetCatalog", "PanelGrid.kt#ArrangeKeys", "PanelGrid.kt#PanelPageRow", "PanelTutorial.kt#PanelTourRules", "pref:pages", "pref:page_now", "pref:row_clock", "pref:row_numbers", "pref:panel_tour_seen", "const:PanelGridRules.MAX_PAGES", "const:PanelDims.MAX_ROW_NUMBERS", "const:PanelDims.EDGE_HOLD_MS", "PanelPageEdit.kt#PageNameCodec", "PanelPageEdit.kt#PageTemplates", "PanelPageEdit.kt#PanelPageRules", "PanelPageSheets.kt#NewPageSheet", "PanelPageSheets.kt#PageOptionsSheet", seeAlso = listOf(NavCards.PANEL_AYN.id), paras = listOf(
+            // 1.5.1 (custom pages): the + and Page options in the fourth paragraph; rewritten to stay under the word cap.
+            // Panel polish round 4 (A4): X on any name, A on the page in view's, a long press (A on another name shows it)
+            "The quick panel is pages that fit the screen: nothing scrolls. {btn:L1}, {btn:R1}, a swipe or a page name change the page.",
+            "Arrange changes it in place and saves as you go. {menu:A} lifts one, the D-pad moves it, {menu:A} drops it: the others make room. {menu:B} puts it back.",
             "On an empty spot, {menu:A} lists what fits. {menu:Y} removes one; {menu:X} opens its size, and for Details On every page. By touch: hold and drag, tap for options.",
-            "{btn:R1} carries a lifted one to the next page, or to a new one, up to {n:PanelGridRules.MAX_PAGES}; by touch, hold it at the edge. An empty page goes at Done. In Arrange, the clock sets the top row: the clock and up to {n:PanelDims.MAX_ROW_NUMBERS} numbers.",
-            "Show me how replays the guide. Reset the panel brings back the default.")),
+            "The + after the names adds a page, up to {n:PanelGridRules.MAX_PAGES}. {menu:X} on a page name ({menu:A} on this page's) or a long press renames, moves or deletes it. {btn:R1} carries a lifted one to the next page; by touch, hold it at the edge.",
+            "The clock sets the top row: the clock and up to {n:PanelDims.MAX_ROW_NUMBERS} numbers. Show me how replays the guide; Reset the panel brings back the default.")),
         own("panel:shortcuts", "Shortcuts", S, HubPage.PANEL, "PanelShortcutsPage.kt", "ShortcutGridEditor.kt#ShortcutGridEditor", "ShortcutGridEditor.kt#ChosenGrid", "ShortcutGridEditor.kt#AvailableGrid", "ShortcutGridEditor.kt#ArrangeLegend", "ShortcutGridEditor.kt#DescriptionCard", "PanelShortcuts.kt#DEFAULT", "PanelShortcuts.kt#allowed", "PanelShortcuts.kt#blocked", "PanelPages.kt#PanelGridRules", "pref:tiles", "PanelShortcuts.kt#ShortcutReasons", "ScreenGate.kt#NEEDS_TWO", paras = listOf(
             "Shortcuts are one cell each, on any page of the quick panel. Add, move and remove them in Arrange, on the panel itself; A shortcut that opens… in its list adds one for an app, an app pair or a Wayfinder page.",
             "A shortcut that can't act now stays on its page, dimmed, and a press says why: its part is off in {place:features}, or it needs two screens.",
@@ -589,17 +615,26 @@ object HelpText {
             "Working means games get the copy; compatibility mode means AYN's controller didn't restart and stays, hidden from games. “off: press to turn it on” means {path:layer} is set to Nowhere. “off for this app” means it doesn't run for the app that has the controller. Stopped gives the reason.",
             "A press on a stopped layer tries again, and from Nowhere it goes back to where it ran before, or Everywhere. For an app it is off for, a press changes nothing.")),
         own("help:others", "Other apps on this Thor", S, HubPage.HELP, "Hub.kt", "OtherApps.kt#detected", "OtherApps.kt#toWarn", "Tuners.kt#installed", "ClusterTune.kt#press", paras = listOf(
-            "Shown only when another app does the same job as a part of Wayfinder. Handled means Wayfinder steps aside by itself. With ClusterTune it leaves the CPU alone, and with Pulse also the GPU, the fan and the refresh rate. With SleepManager, its sleep actions and lid guard stay off unless you turn them on.",
+            "Shown only when another app does the same job as part of Wayfinder. Handled means Wayfinder steps aside by itself. With ClusterTune, or any app limiting the CPU, it leaves the CPU alone, and with Pulse also the GPU, the fan and the refresh rate. With SleepManager, its sleep actions and lid guard stay off unless you turn them on.",
             "With ClusterTune 1.5 or later, the quick panel's ClusterTune tile switches its profiles.",
-            "Can conflict means both would act: Mjolnir on the Home button, BiFrost on the stick lights, OdinTools on performance and the fan. These are listed only while they are active, not just installed, and BiFrost only while Stick lights isn't on AYN's own. Each row opens the page where you choose.")),
+            "Can conflict means both would act: Mjolnir on the Home button, BiFrost on the stick lights, OdinTools on performance and the fan. Listed only while active, not just installed, and BiFrost only while Stick lights isn't on AYN's own. Each row opens the page where you choose.")),
         own("help:black", "Bottom screen stays black", C, HubPage.HELP, "Hub.kt", "ForegroundAppService.kt#repairBottom", "ForegroundAppService.kt#toggleSecondScreen", "ForegroundAppService.kt#onRawDoubleTap", "BlackScreen.kt#BottomRepair", "AynModeWatch.kt#AynModeWatch", paras = listOf(
             "Double tap a black bottom screen to turn it back on. It works whatever made it black: Wayfinder's own blank, AYN's bottom screen off mode, its panel's power cut by another app or tool, or a brightness near zero. All but the first need the Thor's system service, which reads the touches. While {path:panel:ayn} is on, AYN's bottom screen off mode is undone as it comes on, unless you just chose it in AYN's drawer.",
             "Turn it back on does the same, touch or no touch, and a brightness near zero goes back to a low level you can see. Still dark? A pop-up on the top screen says to lock the Thor and wake it.",
             "“Bottom screen off / on” does the same while the screen is dark. If only one app stays black, move it to the top screen and back.")),
-        // 1.5 (GitHub #159): the Screen log
-        card(NavCards.HELP_SCREEN_LOG, "Hub.kt", "Hub.kt#ScreenLogCard", "ScreenLog.kt#ScreenLog", "AynModeWatch.kt#AynModeWatch", "const:ScreenLogRules.MAX_LINES", paras = listOf(
+        // 1.5 (GitHub #159): the Screen log. 1.5.1 (ram-c): and what Android closed for memory (MemLog)
+        card(NavCards.HELP_SCREEN_LOG, "Hub.kt", "Hub.kt#ScreenLogCard", "ScreenLog.kt#ScreenLog", "AynModeWatch.kt#AynModeWatch", "const:ScreenLogRules.MAX_LINES", "MemLog.kt#MemLog", paras = listOf(
             "What the screens did lately: sleep and wake, each screen going off and on, Wayfinder's own blank and why, AYN's own bottom screen off and what Wayfinder did about it. It keeps the last {n:ScreenLogRules.MAX_LINES} lines on this Thor. It never records what is on the screens, only the name of an app whose rule turned the bottom screen off.",
-            "Copy report copies the Thor's model, Wayfinder's version, the settings that matter here and the whole log, ready to paste into a bug report. It can name apps you use, so read it before you post it.")),
+            "Copy report copies the Thor's model, Wayfinder's version, the settings that matter here and the whole log, ready to paste into a bug report. It can name apps you use, so read it before you post it.",
+            "It also notes when Android closed Wayfinder, your game or your home app to free memory, and why, when the system log still says. Other apps closed this way are only counted. Copy report adds those of the past week.")),
+        // 1.5.1 (ram-g): the Gentler memory killer. 1.5.1 (final review): the crash guard counts awake time from the user's turn-on
+        card(NavCards.MEM_GUARD, "Hub.kt", "Hub.kt#MemGuardCard", "MemGuard.kt", "MemGuardRules.kt#PerfConfigEdit", "MemGuardRules.kt#MemGuardRules", "pref:on", "const:MemGuardRules.BOOT_DELAY_MS", "const:MemGuardRules.STABLE_MS", paras = listOf(
+            "Android closes apps when memory looks short. On the Thor it acts after a tiny slowdown, so a loading game can close Wayfinder or your bottom screen app.",
+            "On: Android waits ten times longer before closing an app, twice as long for the game in front. Wayfinder sets it at a quiet moment, never while an app opens, and again {min:MemGuardRules.BOOT_DELAY_MS} after each start of the Thor. Off (the default): nothing changes.",
+            "If memory runs out, the Thor may freeze or restart instead. A restart within {min:MemGuardRules.STABLE_MS} of awake time after you turn it on turns this off.",
+            "Nothing is written to the Thor: a restart undoes it, also after uninstalling Wayfinder. It needs the Thor's system service.",
+            // 1.5.1: Thor Guard's Memory hash-checks the file this bind-mounts, then refuses (and ours would undo its edit)
+            "It can't be used together with another memory tool, such as Thor Guard's Memory.")),
         card(NavCards.BACKUP, "Hub.kt", "Hub.kt#BackupSection", "Backup.kt#FILES", "Backup.kt#make", "ProfileShare.kt#save", "ProfileShare.kt#send", "const:Backup.MAX_BYTES", kind = R, paras = listOf(
             "Back up now saves one file in Download / Wayfinder, named with the date and time. Send a backup… makes the same file and hands it to another app, like Drive or mail.",
             "A backup holds your combos, app and game controls, your controllers' settings and their own controls, the quick panel, the keyboards, stick lights, app pairs, sound, sleep, your Guide notes and pins, and Wayfinder's other settings. It never holds what changes by itself, like the sleep state or the performance in use, nor what the Guide's sites saved.",
@@ -621,7 +656,7 @@ object HelpText {
         card(NavCards.GUIDE_COPIES, "Hub.kt", "GuideCache.kt#copies", "GuideCache.kt#dropCopies", "Hub.kt#HelpPage", kind = R, paras = listOf(
             "A pinned Guide page keeps an offline copy, so it opens without the internet. This removes every copy to free space, after a second press; the row says how many there are, and with none a press does nothing.",
             "The pins and your notes stay, and each copy is saved again the next time its page loads online.")),
-        // ── More › Language (1.5-beta3 step K, F28; HELP_OVERHAUL_PLAN H-2) ──
+        // ── More › Language (1.5-beta3 step K, F28) ──
         card(NavCards.LANGUAGE, "Hub.kt", "Hub.kt#LanguagePage", "AppLanguage.kt#pick", "AppLanguage.kt#languages", paras = listOf(
             "The language of Wayfinder's own words. English (the default) stays until you pick another, whatever the Thor's own language is. Each language is listed in its own name; one marked Partial shows English where its words are missing.",
             "Android's Settings, under Apps, Wayfinder, Language, sets the same choice. The keyboards' typing languages are set on the Keyboard page.")),
@@ -716,11 +751,11 @@ object HelpText {
         gc(GameKeys.Sheet.GYRO_WHEN, "When it works", I, "RemapScreen.kt#GyroPopup", "PartPanel.kt#whenWord", "Gyro.kt#GyroOn", parent = NavCards.GC_GYRO.id, paras = listOf(
             "Always (the default): as soon as the game has the controller. While held: only while you hold a button, {btn:L2} at first; it still does its usual job. Press on/off: each press turns it on or off, with a short buzz. Off while held: hold it to re-centre your hands.",
             "Full pull or Light pull of {btn:L2} or {btn:R2}: for aiming down sights. Touching screen: while a finger rests on either screen.")),
-        gc(GameKeys.Sheet.GYRO_FEEL, "Speed and steadiness", I, "RemapScreen.kt#GyroPopup", "PartPanel.kt#STEADY", "Gyro.kt#steady", parent = NavCards.GC_GYRO.id, paras = listOf(
-            "Speed: how far a turn moves the aim. Steadiness smooths shaky hands and keeps fast turns quick: Off, Light (the default), Strong or Most.")),
-        gc(GameKeys.Sheet.GYRO_MORE, "More gyro feel", I, "RemapScreen.kt#GyroPopup", "Gyro.kt#GyroAxis", "Gyro.kt#stillZone", "Gyro.kt#gameDeadzone", parent = NavCards.GC_GYRO.id, paras = listOf(
+        gc(GameKeys.Sheet.GYRO_FEEL, "Speed and steadiness", I, "RemapScreen.kt#GyroPopup", "PartPanel.kt#STEADY", "Gyro.kt#steady", "Gyro.kt#SENS_STEPS", "const:GyroSettings.SENS_MAX", parent = NavCards.GC_GYRO.id, paras = listOf(
+            "Speed: how far a turn moves the aim, up to {n:GyroSettings.SENS_MAX}. In the stick modes a quick turn puts the stick all the way, and then the game's own camera speed is the limit: raise it in the game. Steadiness smooths shaky hands and keeps fast turns quick: Off, Light (the default), Strong or Most.")),
+        gc(GameKeys.Sheet.GYRO_MORE, "More gyro feel", I, "RemapScreen.kt#GyroPopup", "Gyro.kt#GyroAxis", "Gyro.kt#stillZone", "Gyro.kt#gameDeadzone", "Gyro.kt#stickCurve", parent = NavCards.GC_GYRO.id, paras = listOf(
             "Up / down speed and Invert up / down, for Mouse and Right stick. Left / right comes from: Turn + tilt (the default), Turn, like a swivel chair, or Tilt, like a steering wheel.",
-            "Still zone, off by default: turning slower than it moves nothing, so the aim stays put. Game's stick deadzone, for the stick modes: most games ignore small stick moves, and this jumps over them, so small turns still count.")),
+            "Still zone, off by default: turning slower than it moves nothing, so the aim stays put. Game's stick deadzone, for the stick modes: most games ignore small stick moves, and this jumps over them, so small turns still count. Game's stick curve, for the stick modes, off by default: many games slow small stick moves, and Mild or Steep makes up for it.")),
         gc(GameKeys.Sheet.MOTION, "Motion aim", C, "RemapScreen.kt#PadGyroPopup", "RemapScreen.kt#PadMotionRows", "Words.kt#MotionWords", paras = listOf(
             "This controller's own motion, turned into a stick for this game. Usual (the default) uses what its page sets; the other choice gives this game its own.",
             "Pick Off, Left stick or Right stick, then its Speed, Invert, and whether Turning it aims left and right or up and down. After you choose, set it down for a second so it finds its centre.")),
@@ -760,7 +795,7 @@ object HelpText {
         // ── Performance ──
         gc(GameKeys.Sheet.PERF, "Performance", C, "RemapScreen.kt#PerfPanel", "PerfProfiles.kt#PerfMode", "ForegroundAppService.kt#applyPerf", "Tuners.kt#installed", seeAlso = listOf(NavCards.FPS.id), paras = listOf(
             "This app's or game's own performance while it is on a screen. Usual (the default): for an app, what the quick panel is set to; for a game, what its app uses. Your own settings come back after.",
-            "Performance: Standard, Medium or High; higher is smoother and uses more battery. With two apps open, the higher performance, fan and refresh rate win. With ClusterTune or Pulse installed, what they manage is not offered here.")),
+            "Performance: Standard, Medium or High; higher is smoother and uses more battery. With two apps open, the higher performance, fan and refresh rate win. With ClusterTune or Pulse installed, or another app limiting the CPU, what they manage is not offered here.")),
         gc(GameKeys.Sheet.FAN, "Fan", I, "RemapScreen.kt#PerfPanel", "PerfProfiles.kt#FanMode", parent = GameKeys.Sheet.PERF, paras = listOf(
             "Usual (the default) keeps your fan setting, or its app's for a game. Off, Quiet, Smart, Sports, or Custom: AYN's own curve, set in the Thor's settings.")),
         gc(GameKeys.Sheet.HZ, "Refresh rate", I, "RemapScreen.kt#PerfPanel", "PerfProfiles.kt#Usual", parent = GameKeys.Sheet.PERF, paras = listOf(
@@ -778,7 +813,7 @@ object HelpText {
             "A game inside it can have its own: in that game, Game settings, then Performance.")),
     ).associateBy { it.id }
 
-    /** Ids that open nothing, each with its reason (NONE, HIDDEN, LATER of HELP_OVERHAUL_PLAN 2.1): [HelpNotes]. */
+    /** Ids that open nothing, each with its reason (NONE, HIDDEN, LATER): [HelpNotes]. */
     val noSheet: Map<String, String> get() = HelpNotes.noSheet
     /** Pages with no sheet at all, each with its reason (H-1): [HelpNotes]. */
     val noSheetPages: Map<String, String> get() = HelpNotes.noSheetPages
@@ -789,10 +824,11 @@ object HelpText {
     /** Digits a text may type, each with its reason (everything else comes from a constant: {n:} {s:} {min:}). */
     val ALLOWED_NUMBERS: Map<String, String> get() = HelpNotes.ALLOWED_NUMBERS
 
-    /** The numbers of HELP_OVERHAUL_PLAN 2.4 as a text reads them ({n:Obj.NAME}). */
+    /** The named numbers as a text reads them ({n:Obj.NAME}). */
     val NUMBERS: Map<String, () -> String> = mapOf(
         "AutoBackup.KEEP" to { AutoBackup.KEEP.toString() },
         "ScreenLogRules.MAX_LINES" to { ScreenLogRules.MAX_LINES.toString() },          // 1.5 (GitHub #159)
+        "DirectAutoRules.SLACK" to { DirectAutoRules.SLACK.toString() },          // 1.5.1 (disc)
         "Backup.MAX_BYTES" to { "${Backup.MAX_BYTES / (1024 * 1024)} MB" },
         "TokenArgb.CLEAR_MAX" to { "${app.wayfinder.ui.TokenArgb.CLEAR_MAX} %" },
         "TokenArgb.CLEAR_STEP" to { "${app.wayfinder.ui.TokenArgb.CLEAR_STEP} %" },
@@ -826,6 +862,7 @@ object HelpText {
         "Saturation.MIN_PCT" to { "${Saturation.MIN_PCT} %" },
         "Saturation.MAX_PCT" to { "${Saturation.MAX_PCT} %" },
         "Saturation.STEP_PCT" to { "${Saturation.STEP_PCT} %" },
+        "GyroSettings.SENS_MAX" to { "×" + trimmed(GyroSettings.SENS_MAX) },          // 1.5.1 (was ×4)
         "ExtPadsCtl.GYRO_MIN" to { ExtPadsCtl.GYRO_MIN.toString() },
         "ExtPadsCtl.GYRO_MAX" to { ExtPadsCtl.GYRO_MAX.toString() },
         "ExtPadsCtl.GYRO_DEFAULT" to { ExtPadsCtl.GYRO_DEFAULT.toString() },
@@ -889,6 +926,8 @@ object HelpText {
         "MouseModeRules.HOLD_MS" to { MouseModeRules.HOLD_MS },                // 1.5-beta4 (2026-12-03): Mouse mode's hold
         "WifiScanRules.TICK_MS" to { WifiScanRules.TICK_MS },                  // 1.5-beta4 (the Wi-Fi scanner guard)
         "WifiScanRules.FOLLOW_MS" to { WifiScanRules.FOLLOW_MS },              // 1.5-beta4: its follow-up look
+        "MemGuardRules.BOOT_DELAY_MS" to { MemGuardRules.BOOT_DELAY_MS },      // 1.5.1 (ram-g): the re-apply after a restart
+        "MemGuardRules.STABLE_MS" to { MemGuardRules.STABLE_MS },              // 1.5.1 (ram-g): the crash guard's window
     )
 
     private fun trimmed(f: Float): String = if (f == f.toInt().toFloat()) f.toInt().toString() else f.toString()
@@ -995,7 +1034,8 @@ object HelpText {
 
     /** [words] put at [at] in [text]: a capital when they start a sentence (a combo's fallback: "a combo you set…"). */
     private fun atStart(text: String, at: Int, words: String): String =
-        if (SENTENCE_START.containsMatchIn(text.substring(0, at))) words.replaceFirstChar { it.uppercaseChar() } else words
+        // 1.5.1 (D#128): [words] are in the app's language already: its capital by the language's rules (Turkish "i" → "İ")
+        if (SENTENCE_START.containsMatchIn(text.substring(0, at))) words.replaceFirstChar { it.titlecase(L10n.locale) } else words
 
     /** Entry [id]'s paragraphs in [look]'s names (none: no such entry; a paragraph a Home-less controller leaves out whole:
      *  not there). */
@@ -1004,7 +1044,7 @@ object HelpText {
         entries[id]?.paras?.map { renderText(it, look, comboOf, tr) }?.filter { it.isNotBlank() }.orEmpty()
 }
 
-/** 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN question 3): the option hints (a line that changes while an unselected option has
+/** 1.5-beta3 step H0: the option hints (a line that changes while an unselected option has
  *  the focus) break "nothing appears because the focus arrived"; the sheets say every option now. Off behind this one
  *  switch, the code kept: true brings them back. */
 internal object HelpFlags {

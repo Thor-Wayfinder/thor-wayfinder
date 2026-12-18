@@ -11,7 +11,7 @@
 // way out: follow AYN's mode, or force Nintendo (as printed) / Xbox (A at the bottom).
 //
 // Gate: while Home or Back is held, every other control is released / centred for the game
-// (Wayfinder's shortcuts, nothing leaks — plan §4) and its raw events are echoed to Wayfinder
+// (Wayfinder's shortcuts, nothing leaks) and its raw events are echoed to Wayfinder
 // instead. A control that becomes active during the gate is "consumed": silent for the game
 // until it returns to rest, even after the gate ends (Home + R2, release Home first → R2 does
 // not reach the game). Controls already held before the gate come back when it ends.
@@ -41,6 +41,7 @@
 #include <linux/input.h>
 #include <string.h>
 #include <stdlib.h>
+#include <limits.h>
 
 #define WF_NK 0x300               // key codes tracked (KEY_MAX is 0x2ff)
 #define WF_NA 0x40                // abs codes tracked (ABS_MAX is 0x3f)
@@ -94,7 +95,7 @@ typedef struct {
     // 1 precise centre · 2 fast; [0] left, [1] right. Triggers: start / full at % (both).
     int dz[2], oz[2], cv[2];
     int tlo, thi;
-    // hold-to-shift (INPUT_LAYER_PLAN §6l, 2026-09-26): this PRINTED button, held, works like Home /
+    // hold-to-shift (2026-09-26): this PRINTED button, held, works like Home /
     // Back's gate for this profile — nothing reaches the game, presses go to Wayfinder (its "With
     // Shift" layer); pressed alone it reaches the game as a short tap on release. 0 = none (default).
     int shift;
@@ -198,14 +199,15 @@ static inline int wf_outcode(const wf_state *s, const wf_map *m, int printed) {
 static inline int wf_rest(const wf_state *s, int a) {
     const struct input_absinfo *i = &s->info[a];
     if (a == WF_GAS || a == WF_BRAKE) return i->minimum;
-    return (i->minimum + i->maximum) / 2;   // sticks: centre · hat: 0
+    return (int)(((long)i->minimum + i->maximum) / 2);   // sticks: centre · hat: 0 (1.5.1: in 64 bits, no int overflow)
 }
-static inline int wf_range(const wf_state *s, int a) {
-    int r = s->info[a].maximum - s->info[a].minimum; return r > 0 ? r : 1;
+/** 1.5.1 (security bundle): in 64 bits: max − min of a pad's extreme range (INT_MIN..INT_MAX) overflowed an int. */
+static inline long wf_range(const wf_state *s, int a) {
+    long r = (long)s->info[a].maximum - s->info[a].minimum; return r > 0 ? r : 1;
 }
 /** Away from rest enough to count as "being used" (sticks 25 %, triggers 10 %, hat any). */
 static inline int wf_abs_active(const wf_state *s, int a) {
-    int d = abs(s->abs[a] - wf_rest(s, a));
+    long d = labs((long)s->abs[a] - wf_rest(s, a));
     if (a == WF_HX || a == WF_HY) return d != 0;
     if (a == WF_GAS || a == WF_BRAKE) return d * 10 > wf_range(s, a);
     return d * 8 > wf_range(s, a);           // half-range is range/2 → 25 % of a half = range/8
@@ -892,13 +894,23 @@ static inline float wf_reach(const wf_state *s, int ax, int ay, int x, int y) {
 /** Round 8: a trigger's range — nothing below [tlo] %, a full pull from [thi] %. */
 static inline int wf_trig_range(const wf_state *s, const wf_map *m, int a, int v) {
     if (m->tlo <= 0 && (m->thi <= 0 || m->thi >= 100)) return v;
-    int mn = s->info[a].minimum, mx = s->info[a].maximum, span = mx - mn;
+    // 1.5.1 (security bundle): in 64 bits; span < 2^32 and tlo, thi <= 100 (parsed), so span * 100 fits in a long
+    long mn = s->info[a].minimum, mx = s->info[a].maximum, span = mx - mn;
     if (span <= 0) return v;
-    int lo = mn + span * m->tlo / 100, hi = mn + span * (m->thi > 0 ? m->thi : 100) / 100;
+    long lo = mn + span * m->tlo / 100, hi = mn + span * (m->thi > 0 ? m->thi : 100) / 100;
     if (hi <= lo) return v;
-    if (v <= lo) return mn;
-    if (v >= hi) return mx;
-    return mn + (int)((long)(v - lo) * span / (hi - lo));
+    if (v <= lo) return (int)mn;
+    if (v >= hi) return (int)mx;
+    // unsigned: 0 <= v - lo < hi - lo <= span < 2^32, so the product is below 2^64 (a signed long could overflow)
+    unsigned long num = (unsigned long)((long)v - lo) * (unsigned long)span;
+    return (int)(mn + (long)(num / (unsigned long)(hi - lo)));
+}
+
+/** 1.5.1 (security bundle): [v] mirrored around the axis's rest (an inverted stick), in 64 bits and kept to an int (it is
+ *  clamped to the axis's range afterwards, as before). */
+static inline int wf_mirror(const wf_state *s, int a, int v) {
+    long r = 2L * wf_rest(s, a) - v;
+    return r < INT_MIN ? INT_MIN : r > INT_MAX ? INT_MAX : (int)r;
 }
 
 /** The copy's output state for the current source state. */
@@ -989,10 +1001,10 @@ static inline void wf_compute(const wf_state *s, const wf_map *m, wf_out *o) {
             else { if (rl > rr) { rx = lx; ry = ly; } lx = wf_rest(s, WF_LX); ly = wf_rest(s, WF_LY); }
         }
     } else if (m->swap_sticks) { int t; t = lx; lx = rx; rx = t; t = ly; ly = ry; ry = t; }
-    if (m->inv_ly) ly = 2 * wf_rest(s, WF_LY) - ly;
-    if (m->inv_ry) ry = 2 * wf_rest(s, WF_RY) - ry;
-    if (m->inv_lx) lx = 2 * wf_rest(s, WF_LX) - lx;
-    if (m->inv_rx) rx = 2 * wf_rest(s, WF_RX) - rx;
+    if (m->inv_ly) ly = wf_mirror(s, WF_LY, ly);
+    if (m->inv_ry) ry = wf_mirror(s, WF_RY, ry);
+    if (m->inv_lx) lx = wf_mirror(s, WF_LX, lx);
+    if (m->inv_rx) rx = wf_mirror(s, WF_RX, rx);
     if (m->dpad_ls == 1) {
         // D-pad drives the left stick (full deflection); the left stick drives the D-pad (50 %).
         int cx = wf_rest(s, WF_LX), cy = wf_rest(s, WF_LY);

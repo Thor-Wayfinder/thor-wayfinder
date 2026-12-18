@@ -37,7 +37,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.onFocusChanged
 import kotlinx.coroutines.launch
+
+/** 1.5.1 (GitHub #156): pure (SheetFocusRulesTest). */
+object SheetFocusRules {
+    /** A sheet's [first] attached after it opened: taken once the sheet's own entry has resolved ([resolved]: before
+     *  that, the entry takes it) and only while nothing in the sheet has the focus ([inside]: the user already moved). */
+    fun takeLateFirst(resolved: Boolean, inside: Boolean): Boolean = resolved && !inside
+}
 
 /*
  * dev build 16 (WP7): popups are drawn in the window, never in a Dialog window — a Dialog is another window, where the
@@ -65,7 +75,7 @@ internal fun SheetLayer(host: SheetHost) {
  * B or a tap outside closes it ([onDismiss]), the D-pad can't leave it, it opens on [first] (else its first control) and
  * gives the focus back to the control that opened it. Called anywhere (deep in a scrolling page): drawn by the window's
  * [SheetHost] with the caller's composition locals (names, theme, Back depth); no host → drawn in place.
- * 1.5-beta3 step H0 (HELP_SHEET_PLAN): [returnTo] = the control to give the focus back to (null: the one focused or tapped
+ * 1.5-beta3 step H0: [returnTo] = the control to give the focus back to (null: the one focused or tapped
  * when it opened); [giveBack] false = none (a "?" tapped with no card to return to: an older control far away would scroll
  * the page to it). H0 review: [keepFocus] true when it closes = the focus was handed on (a help sheet's "See also" link): none
  * given back.
@@ -98,7 +108,9 @@ fun GlassSheet(
 private fun SheetFrame(onDismiss: () -> Unit, modifier: Modifier, first: FocusRequester?, contentPadding: Dp, host: SheetHost?,
                        returnTo: FocusRequester?, giveBack: Boolean, keepFocus: () -> Boolean,
                        content: @Composable ColumnScope.() -> Unit) {
-    val g = LocalGlass.current
+    // review fix (phase B2): a sheet opened from a panel cell (the level sheet) copies the cell's locals (above): it takes back
+    // the window's own colours and leaves the grid's surface rule and loading gate (its Close is a Hub control again)
+    val g = LocalPanelSurface.current?.outside ?: LocalGlass.current
     // the control that opened it (focused, or tapped) gets the focus back when it closes
     val mem = LocalFocusMemory.current
     val opener = remember { if (!giveBack) null else returnTo ?: mem?.last }
@@ -114,12 +126,25 @@ private fun SheetFrame(onDismiss: () -> Unit, modifier: Modifier, first: FocusRe
             .systemBarsPadding(), contentAlignment = Alignment.Center) {
             // build 18 (A14): a sheet's controls tell no legend (its header has none; the page's goes quiet while it is open)
             // device pass (final): and no page edge scroll — the page behind never scrolls from a choice in the popup
-            CompositionLocalProvider(LocalInSheet provides true, LocalFocusRole provides null, LocalPageEdgeScroll provides null) {
+            // phase B review: a sheet opened from a panel cell (the level sheet) is not the grid: no press veil, the usual grow (#15)
+            CompositionLocalProvider(LocalInSheet provides true, LocalFocusRole provides null, LocalPageEdgeScroll provides null,
+                LocalPressFeedback provides false, LocalFocusGrowMax provides null, LocalGlass provides g, LocalPanelSurface provides null,
+                LocalPanelGate provides null) {
                 val entry = rememberEntryFocus(first)
+                // 1.5.1 (GitHub #156): a [first] that comes after the sheet opened (its rows loaded late: the ClusterTune
+                // list showed "Reading..." with nothing to focus) gets the focus once, if it isn't in the sheet yet; it
+                // stayed on the page behind, so the D-pad moved the panel's tiles under the sheet
+                val inside = remember { BooleanArray(1) }
+                LaunchedEffect(first) {
+                    val f = first ?: return@LaunchedEffect
+                    withFrameNanos { }
+                    if (SheetFocusRules.takeLateFirst(entry.resolved, inside[0])) f.requestAfterLayout()
+                }
                 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
                 CompositionLocalProvider(LocalEntryFocus provides entry) {
                     Column(modifier
                         .pointerInput(Unit) { detectTapGestures { } }               // a tap on the card isn't "outside"
+                        .onFocusChanged { inside[0] = it.hasFocus }                 // 1.5.1 (GitHub #156)
                         .focusRequester(enter)                                       // 1.5-beta4 (O-Y-1): [OpenModal]
                         .focusProperties { exit = { FocusRequester.Cancel } }.focusGroup()   // the page behind is out of reach
                         // dev build 17 (WP8): one popup surface (was the base at .97 under raised frost)
@@ -139,6 +164,6 @@ fun Modifier.modalSurface(g: GlassColors, shape: Shape): Modifier = this
     .clip(shape)
     .background(g.surfaceModal, shape)
     .glassLight(shape, g.dark, on = g.bevel)              // 1.5-beta3 (step L): no bevel in Plain or Your own colours
-    // 1.5-beta3 (step L, PLAIN_LOOK_PLAN phase 2): Plain's outline is solid (the rim's clear middle faded it)
+    // 1.5-beta3 (step L): Plain's outline is solid (the rim's clear middle faded it)
     .border(1.dp, if (g.plain) Brush.linearGradient(listOf(g.rimTop, g.rimTop))
         else Brush.linearGradient(0f to g.rimTop, 0.42f to Color.Transparent, 1f to g.rimBottom), shape)

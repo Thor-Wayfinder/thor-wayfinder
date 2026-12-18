@@ -69,6 +69,9 @@ internal object DeckNav {
         val footer: Boolean = true,
         /** b3za (Z5-S3): the Guide's page could not load: its Retry is the body. */
         val retry: Boolean = false,
+        /** 1.5.1 (panel): GitHub #166, where the trackpad's plus and minus sit ([PointerSpeed.Side]); the light's order
+         *  follows the screen. */
+        val speedSide: PointerSpeed.Side = PointerSpeed.Side.RIGHT,
     )
 
     /** The rows the controller walks, top to bottom ([Shown]); a row with no cell is left out. */
@@ -80,13 +83,16 @@ internal object DeckNav {
             if (cells.isNotEmpty()) out += cells
         }
         s.trackpad?.let { t ->
-            out += listOfNotNull(
+            // 1.5.1 (panel): GitHub #166, the speed cells where the column is drawn: after the buttons (right, as before),
+            // before them (left), or none (off). Direct never has them
+            val speed = if (t != Trackpad.DIRECT && s.speedSide != PointerSpeed.Side.OFF) listOf(Cell(TP_SLOWER), Cell(TP_FASTER)) else emptyList()
+            val left = s.speedSide == PointerSpeed.Side.LEFT
+            out += (if (left) speed else emptyList()) + listOfNotNull(
                 Cell(TP_MODE),
                 Cell(TP_LEFT).takeIf { t == Trackpad.MOUSE }, Cell(TP_MIDDLE, 0.6f).takeIf { t == Trackpad.MOUSE },
                 Cell(TP_RIGHT).takeIf { t == Trackpad.MOUSE },
                 Cell(TP_POINTER).takeIf { t == Trackpad.DIRECT },
-                Cell(TP_SLOWER).takeIf { t != Trackpad.DIRECT }, Cell(TP_FASTER).takeIf { t != Trackpad.DIRECT },
-            )
+            ) + (if (left) emptyList() else speed)
         }
         if (s.makeOwn) out += listOf(Cell(MAKE))
         if (s.retry) out += listOf(Cell(RETRY))

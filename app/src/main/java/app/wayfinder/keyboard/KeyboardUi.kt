@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.KeyboardCapslock
@@ -88,6 +89,8 @@ import kotlinx.coroutines.launch
  *  - [overlay] = true: it owns a whole screen (the text field is on the OTHER screen),
  *    so the top bar shows a live preview of what you're typing;
  *  - false: a normal keyboard at the bottom of the same screen.
+ *  1.5.1 (GitHub #169): [compact], an overlay on half a screen (the field's own screen, one screen or a TV): the preview
+ *  line and the overlay's look, with the keyboard window's sizes (the big ones were cramped in half a screen).
  */
 /** The field's text on either side of the cursor. */
 data class Preview(val before: String, val after: String)
@@ -102,6 +105,7 @@ fun ThorKeyboardPanel(
     /** The move button's words, [KeyboardWords.move]: "Move up" / "Move down" (build 18, KB2) — null = no other screen. */
     moveLabel: String?,
     onMove: () -> Unit,
+    compact: Boolean = false,
 ) = androidx.compose.runtime.CompositionLocalProvider(app.wayfinder.ui.LocalPadLook provides app.wayfinder.ButtonNames.handLook) {
     // dev build 15 (WP2): the badges name the buttons of the controller in hand (IME and overlay alike), as menuSwap
     // picks them
@@ -110,7 +114,9 @@ fun ThorKeyboardPanel(
     // rows) and the board's margins belong to the keys' touch areas: half a gap on each side, the whole margin at an edge
     // ([KeyGeometry], review R4: the edges took no touch). Each key draws its face that far in, so the faces are the size
     // and place they were (review R3: wide keys too)
-    val rowGap = keyInset(overlay) * 2
+    // 1.5.1 (GitHub #169): the big sizes for an overlay on a whole screen only; half-screen keys take the window's
+    val big = overlay && !compact
+    val rowGap = keyInset(big) * 2
     Column(
         modifier
             // The overlay has the system blur behind it; the IME window doesn't — so
@@ -118,23 +124,24 @@ fun ThorKeyboardPanel(
             .background(if (overlay) g.surfaceOverlay else g.surfaceSolid)
             .padding(top = 6.dp),
     ) {
-        Box(Modifier.padding(horizontal = BOARD_SIDE)) { TopBar(kb, overlay, preview, onHide, moveLabel, onMove) }
+        Box(Modifier.padding(horizontal = BOARD_SIDE)) { TopBar(kb, overlay, big, preview, onHide, moveLabel, onMove) }
         // 1.5-beta3 (step K): on the other screen the top bar keeps the preview (what is being composed drawn at
         // the cursor, underlined), so a composing layout's candidates get a row of their own under it, there while the
         // layout is in use (the keys don't jump when typing starts). In the keyboard window the top bar shows them.
         // 1.5-beta4 (Korean): no row for an engine with no candidates: its syllable shows in the preview at the cursor
         if (overlay && kb.candidatesRow())
-            Box(Modifier.padding(horizontal = BOARD_SIDE).padding(top = rowGap).fillMaxWidth().height(CAND_ROW_BIG)) {
-                if (kb.isComposing()) CandidateRow(kb, big = true, Modifier.fillMaxSize())
+            Box(Modifier.padding(horizontal = BOARD_SIDE).padding(top = rowGap).fillMaxWidth().height(if (big) CAND_ROW_BIG else CAND_ROW)) {
+                if (kb.isComposing()) CandidateRow(kb, big = big, Modifier.fillMaxSize())
             }
         if (kb.helpOpen) {
             // review fix (step L): on a plate while the keys are see-through (boardWords: its words are on the board)
             // step K: one more line while composing
             KeyboardControlsLegend(composing = kb.isComposing(), spaceConverts = kb.composer?.spaceConverts == true,
-                candidates = kb.composer?.offersCandidates != false, modifier = Modifier.fillMaxWidth().weight(1f)
-                .padding(start = BOARD_SIDE, end = BOARD_SIDE, top = rowGap, bottom = BOARD_BOTTOM).boardWords(g), big = overlay)
+                candidates = kb.composer?.offersCandidates != false, clipPage = kb.xOnClip(),   // 1.5.1 (final review): X's line only when X deletes a clip
+                modifier = Modifier.fillMaxWidth().weight(1f)
+                .padding(start = BOARD_SIDE, end = BOARD_SIDE, top = rowGap, bottom = BOARD_BOTTOM).boardWords(g), big = big)
         } else androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            KeyRows(kb, overlay, maxWidth.value, maxHeight.value)
+            KeyRows(kb, big, maxWidth.value, maxHeight.value)
         }
     }
 }
@@ -161,13 +168,21 @@ private fun KeyGrid(kb: KeyboardController, overlay: Boolean, width: Float, heig
     val inset = keyInset(overlay)
     val rowGap = inset * 2
     val rows = kb.rows()
+    // 1.5.1 (kb, GitHub #160): the clipboard page keeps a row's room for each text not copied yet, above its bottom row, so its
+    // rows keep a steady height ([ClipRows.spare]); with nothing copied that room says so
+    val spare = ClipRows.spare(kb.page == Page.CLIPBOARD, rows.size)
     // 1.5-beta2 (Q7): the number row a little lower than the letters (the same-screen keyboard grows for it)
-    val heights = KeyGeometry.touch(rows.indices.map { r -> if (r == 0 && kb.numberRowShown()) 0.8f else 1f }, height,
+    val touched = if (spare > 0) KeyGeometry.touch(List(rows.size - 1) { 1f } + spare.toFloat() + 1f, height,
         gap = rowGap.value, start = rowGap.value, end = BOARD_BOTTOM.value)
+    else KeyGeometry.touch(rows.indices.map { r -> if (r == 0 && kb.numberRowShown()) 0.8f else 1f }, height,
+        gap = rowGap.value, start = rowGap.value, end = BOARD_BOTTOM.value)
+    val heights = if (spare > 0) touched.dropLast(2) + touched.last() else touched
+    val spareHeight = if (spare > 0) touched[touched.size - 2] else 0f
     // 1.5-beta4 (batch 7, swipe typing): the glide layer over the keys ([glideInput]); its trail is drawn over them
     val trail = remember { GlideTrail() }
     Column(Modifier.fillMaxSize().glideInput(kb, overlay, trail, LocalGlass.current.accent)) {
         rows.forEachIndexed { r, row ->
+            if (spare > 0 && r == rows.lastIndex) ClipSpare(empty = rows.size == 1, Modifier.fillMaxWidth().weight(spareHeight.coerceAtLeast(0.01f)))
             val widths = KeyGeometry.touch(row.map { it.weight }, width, gap = KEY_SIDE.value * 2, start = BOARD_SIDE.value, end = BOARD_SIDE.value)
             Row(Modifier.fillMaxWidth().weight(heights[r].coerceAtLeast(0.01f))) {
                 row.forEachIndexed { c, key ->
@@ -179,6 +194,21 @@ private fun KeyGrid(kb: KeyboardController, overlay: Boolean, width: Float, heig
             }
         }
     }
+}
+
+/** 1.5.1 (kb, GitHub #160): the clipboard page's room for the texts not copied yet; [empty] (nothing copied): it says so. A
+ *  function of its own (the Compose compiler's StackOverflow on nested lambdas). */
+@Composable
+private fun ClipSpare(empty: Boolean, modifier: Modifier) {
+    Box(modifier.padding(horizontal = BOARD_SIDE), contentAlignment = Alignment.Center) {
+        if (empty) Text(KeyboardWords.CLIP_EMPTY, color = LocalGlass.current.textTertiary, fontSize = 16.sp, maxLines = 2)
+    }
+}
+
+/** 1.5.1 (kb): the clipboard page's spare rows, pure (KeyboardQolTest): on that page ([clipPage]) with [rows] rows (the texts
+ *  and the bottom row), a row's room for each text short of [ClipHistory.MAX]. */
+internal object ClipRows {
+    fun spare(clipPage: Boolean, rows: Int): Int = if (!clipPage) 0 else (ClipHistory.MAX - (rows - 1)).coerceAtLeast(0)
 }
 
 /** 1.5-beta4 (batch 7, swipe typing, GitHub D#123; G3): the finger's path while it glides, for its
@@ -292,41 +322,22 @@ internal object KeyGeometry {
 }
 
 @Composable
-private fun TopBar(kb: KeyboardController, overlay: Boolean, preview: Preview, onHide: () -> Unit, moveLabel: String?, onMove: () -> Unit) {
+private fun TopBar(kb: KeyboardController, overlay: Boolean, big: Boolean, preview: Preview, onHide: () -> Unit, moveLabel: String?, onMove: () -> Unit) {
     val g = LocalGlass.current
+    // [overlay]: the preview line; [big] (1.5.1, GitHub #169): the overlay's big sizes (not on half a screen: 48 dp, the
+    // preview line's text still fits)
     Row(
-        Modifier.fillMaxWidth().height(if (overlay) 64.dp else 40.dp),
+        Modifier.fillMaxWidth().height(if (big) 64.dp else if (overlay) 48.dp else 40.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val popup = kb.popup
-        if (popup != null && popup.first.kind == KeyKind.CLIPBOARD) {
-            // 1.3.2 (GitHub #45): the last copied texts — tap one (or ←/→ + A) to paste it
-            val clipScroll = androidx.compose.foundation.rememberScrollState()
-            androidx.compose.runtime.LaunchedEffect(kb.popupIndex) {
-                val n = popup.second.size
-                if (n > 1) clipScroll.animateScrollTo(clipScroll.maxValue * kb.popupIndex / (n - 1))
-            }
-            Row(Modifier.weight(1f).horizontalScroll(clipScroll),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                popup.second.forEachIndexed { i, opt ->
-                    val sel = i == kb.popupIndex
-                    Box(
-                        Modifier.height(if (overlay) 56.dp else 40.dp).clip(RoundedCornerShape(Radii.KeyCap))
-                            .background(if (sel) g.accent else g.fillChip)
-                            .pointerInput(opt) { detectTapGestures { kb.choosePopup(opt) } }
-                            .padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { UserText(ClipHistory.preview(opt), color = if (sel) g.onAccent else g.textPrimary, fontSize = if (overlay) 20.sp else 16.sp, maxLines = 1) }
-                }
-                Box(Modifier.size(if (overlay) 56.dp else 40.dp).boardWords(g, pad = false).pointerInput(Unit) { detectTapGestures { kb.choosePopup(null) } },
-                    contentAlignment = Alignment.Center) { Text("×", color = g.textSecondary, fontSize = 18.sp) }
-            }
-        } else if (popup != null) {
+        // 1.5.1 (kb, GitHub #160): the copied texts are a page of their own now (Page.CLIPBOARD), no strip here
+        if (popup != null) {
             // Accents for the held key — tap one (or ←/→ + A with the controller). Build 18 review (KB4): the row scrolls and
             // the lit option is scrolled into sight — beside the bar's buttons the bottom screen has room for about three
             // boxes, and the ones past them were squeezed to nothing (unseen, untappable, picked blind).
-            val box = if (overlay) 56.dp else 40.dp
+            val box = if (big) 56.dp else 40.dp
             val gap = 6.dp
             val accScroll = remember(popup) { androidx.compose.foundation.ScrollState(0) }
             var viewW by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -351,7 +362,7 @@ private fun TopBar(kb: KeyboardController, overlay: Boolean, preview: Preview, o
                             .background(if (sel) g.accent else g.fillChip)
                             .pointerInput(opt) { detectTapGestures { kb.choosePopup(opt) } },
                         contentAlignment = Alignment.Center,
-                    ) { UserText(opt, color = if (sel) g.onAccent else g.textPrimary, fontSize = if (overlay) 26.sp else 20.sp) }
+                    ) { UserText(opt, color = if (sel) g.onAccent else g.textPrimary, fontSize = if (big) 26.sp else 20.sp) }
                 }
                 Box(Modifier.size(box).boardWords(g, pad = false).pointerInput(Unit) { detectTapGestures { kb.choosePopup(null) } },
                     contentAlignment = Alignment.Center) { Text("×", color = g.textSecondary, fontSize = 18.sp) }
@@ -359,7 +370,7 @@ private fun TopBar(kb: KeyboardController, overlay: Boolean, preview: Preview, o
         } else if (kb.glidedWord != null && kb.glideAlts.isNotEmpty()) {
             // 1.5-beta4 (swipe typing, H14 iii): the glided word and the others it could be, until the next key: a tap on one
             // puts it in its place. In the keyboard window's empty slot; on the other screen in place of the preview line
-            GlideRow(kb, overlay, Modifier.weight(1f).fillMaxHeight())
+            GlideRow(kb, big, Modifier.weight(1f).fillMaxHeight())
         } else if (overlay) {
             // What you're typing on the other screen, right here. b3za (seeth rule): see-through keys keep the typed text on a
             // solid backing (the board's colour, full alpha), as the labels and the ring: the page behind showed through it
@@ -515,6 +526,8 @@ private fun GlideBox(kb: KeyboardController, i: Int, text: String, big: Boolean)
 
 /** Step K: the height of the candidates row on the other screen (and of its boxes). */
 private val CAND_ROW_BIG = 52.dp
+/** 1.5.1 (GitHub #169): the candidates' own row on half-screen keys, the window's box height. */
+private val CAND_ROW = 34.dp
 
 /** A top-bar button: a badge (the controller's button for it), an icon or — [screenTop] set — the two screens with the
  *  one it sends the keys to filled (ui.ScreenIcon), and its words. b18n (N3-ui 1): [lit] = the controller's highlight is on
@@ -693,9 +706,16 @@ private fun KeyCap(kb: KeyboardController, key: KeySpec, row: Int, col: Int, foc
             // 1.3.2 (GitHub #45): dim until something was copied
             KeyKind.CLIPBOARD -> Icon(Icons.Rounded.ContentPaste, "Clipboard",
                 tint = if (ClipHistory.items.isEmpty()) g.textTertiary else fg, modifier = Modifier.size(if (big) 28.dp else 22.dp))
+            // 1.5.1 (kb, GitHub #160): a copied text (never translated: UserText), left-aligned on two lines, and its ×
+            KeyKind.CLIP_ITEM -> Box(Modifier.fillMaxSize().padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
+                UserText(ClipHistory.preview(key.text, max = 90), color = fg, fontSize = if (big) 20.sp else 16.sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            KeyKind.CLIP_DELETE -> Icon(Icons.Rounded.Close, "Delete", tint = fg, modifier = Modifier.size(if (big) 28.dp else 22.dp))
         }
         // With the controller in use, each special key shows the button that does it.
-        if (kb.padActive) padButtonFor(key.kind)?.let { app.wayfinder.ButtonEngine.menuSwap(it) }?.let { b ->
+        // 1.5.1 (kb, device pass 2026-12-13): a copied text lit, X deletes it: its × keeps X's badge, Backspace's goes (one X)
+        if (kb.padActive) padButtonFor(key.kind, litRow = kb.focus?.first == row, xOnClip = key.kind == KeyKind.BACKSPACE && kb.xOnClip())?.let { app.wayfinder.ButtonEngine.menuSwap(it) }?.let { b ->
             Box(Modifier.align(Alignment.BottomStart).padding(start = 4.dp, bottom = 4.dp)) {
                 ButtonGlyph(b, size = if (big) 22.dp else 16.dp)
             }
@@ -712,8 +732,12 @@ private val BOARD_BOTTOM = 6.dp
 /** Half the old gap between rows: 8 dp on the overlay, 6 dp in the IME window. */
 private fun keyInset(big: Boolean) = if (big) 4.dp else 3.dp
 
-private fun padButtonFor(kind: KeyKind): ThorButton? = when (kind) {
-    KeyKind.BACKSPACE -> ThorButton.X
+/** 1.5.1 (kb): [litRow] = the key's row is lit: the clipboard page's × shows X on that row only (X deletes the lit text).
+ *  1.5.1 (kb, device pass 2026-12-13): [xOnClip] = X deletes the lit copied text now ([KeyboardController.xOnClip]): the
+ *  Backspace key shows no X then (it showed two X badges); on the bottom row X is Backspace and its badge shows. */
+private fun padButtonFor(kind: KeyKind, litRow: Boolean = false, xOnClip: Boolean = false): ThorButton? = when (kind) {
+    KeyKind.CLIP_DELETE -> if (litRow) ThorButton.X else null
+    KeyKind.BACKSPACE -> if (xOnClip) null else ThorButton.X
     KeyKind.SPACE -> ThorButton.Y
     KeyKind.SHIFT -> ThorButton.L2
     KeyKind.ENTER -> ThorButton.START
@@ -726,13 +750,13 @@ private fun padButtonFor(kind: KeyKind): ThorButton? = when (kind) {
  *  Kotlin compiler's type inference explode — builds hung for minutes.) */
 private class LegendItem(val buttons: List<ThorButton>, val text: String)
 
-private fun legend(composing: Boolean, spaceConverts: Boolean, candidates: Boolean = true): List<LegendItem> = listOf(
+private fun legend(composing: Boolean, spaceConverts: Boolean, candidates: Boolean = true, clipPage: Boolean = false): List<LegendItem> = listOf(
     LegendItem(listOf(ThorButton.L3), if (KeyboardSettings.dpadKeys) "Left stick: move the text cursor · click it: this help"
         else "Left stick: pick a key · click it: this help"),
     LegendItem(listOf(ThorButton.A), "Type the key · hold for accents"),
     LegendItem(listOf(ThorButton.LEFT, ThorButton.RIGHT), if (KeyboardSettings.dpadKeys) "D-pad: pick a key" else "D-pad: move the text cursor"),
     LegendItem(listOf(ThorButton.B), "Close the keyboard (Back too)"),
-    LegendItem(listOf(ThorButton.X), "Delete"),
+    LegendItem(listOf(ThorButton.X), if (clipPage) KeyboardWords.CLIP_DELETE else "Delete"),     // 1.5.1 (kb): the clipboard page's X
     LegendItem(listOf(ThorButton.Y), "Space"),
     LegendItem(listOf(ThorButton.L2), "Shift (hold for capitals, twice: caps lock)"),      // 1.5-beta2 (Q2)
     LegendItem(listOf(ThorButton.R2), "Symbols ↔ letters"),
@@ -756,8 +780,8 @@ private fun composingLine(spaceConverts: Boolean, candidates: Boolean = true): L
  */
 @Composable
 fun KeyboardControlsLegend(modifier: Modifier = Modifier, big: Boolean = true, composing: Boolean = false, spaceConverts: Boolean = false,
-                           candidates: Boolean = true) {
-    val items = legend(composing, spaceConverts, candidates)                       // step K: one more line while composing
+                           candidates: Boolean = true, clipPage: Boolean = false) {
+    val items = legend(composing, spaceConverts, candidates, clipPage)             // step K: one more line while composing; 1.5.1 (kb): X
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         LegendColumn(items.subList(0, 6), big, Modifier.weight(1f).fillMaxHeight())
         LegendColumn(items.subList(6, items.size), big, Modifier.weight(1f).fillMaxHeight())

@@ -120,9 +120,9 @@ object Say {
      *  never this. */
     fun emergencyCombo(look: PadLook, back: String? = null): String =
         "${heldName(ThorButton.HOME.spoken(look))} + ${back ?: ThorButton.BACK.spoken(look)}"
-    /** 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed): how long the emergency combo is held (PadLayer's own hold; the words below read it). */
+    /** 1.5-beta3 step H0: a named constant, so the help text reads it (never typed): how long the emergency combo is held (PadLayer's own hold; the words below read it). */
     const val EMERGENCY_MS = 5_000L
-    /** 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed) (N5): [ms] as a reader says it: "0.5 seconds", "1 second", "10 seconds" (one decimal at most);
+    /** 1.5-beta3 step H0: a named constant, so the help text reads it (never typed) (N5): [ms] as a reader says it: "0.5 seconds", "1 second", "10 seconds" (one decimal at most);
      *  a whole number of minutes from 60 seconds on reads in minutes ([minutes]). */
     fun seconds(ms: Long): String {
         if (ms >= 60_000L && ms % 60_000L == 0L) return minutes(ms)
@@ -295,6 +295,12 @@ object Say {
      *  switch's title (the requested "Keep a thin bar on the typing screen (some games need it)": the title keeps the 5-word rule,
      *  its line says the rest). */
     const val THIN_BAR = "Keep a thin bar"
+    /** 1.5.1 (GitHub #169): Keyboard's switch for the half-screen keys with one screen or a TV. */
+    const val COMPACT_KEYS = "Half-screen keys"
+    /** Its switch's line, both states ([app.wayfinder.keyboard.KeyboardSettings.compactKeys]). */
+    fun compactKeysLine(on: Boolean): String =
+        if (on) "On: with one screen or a TV, the keys take half the screen you see, with your text above them"
+        else "Off: the keyboard opens like a phone's, and the app moves up above it. A text box on a TV keeps its half-screen keys"
     /** Its switch's line, both states (the shown part ≤ 20 words, the rest behind "?" — KeyboardBarTest). Off = 1.3's: no
      *  keyboard window on the typing screen, so no AYN black keyboard bar, but some games (Eden's name boxes) submit at once. */
     fun thinBarLine(on: Boolean): String =
@@ -302,6 +308,15 @@ object Say {
             "screen; Android draws its black keyboard bar under it, and no app can hide that one."
         else "Off: no thin bar, so no black keyboard bar from Android either, but some games take the text at once. " +
             "Eden's name boxes, for one, send an empty name before you type."
+
+    /** 1.5.1 (kb, GitHub #160): what the thin bar says ([app.wayfinder.keyboard.KeyboardSettings.barHints]): its choice's
+     *  options and the line under them, each state. */
+    val BAR_HINTS = listOf("Full", "Short", "Empty")
+    fun barHintsLine(i: Int): String = when (i) {
+        1 -> "Short: only where the keys are, on a lower bar"
+        2 -> "Empty: the bar stays for the games that need it, with nothing on it"
+        else -> "Full: where the keys are and what the buttons do"
+    }
 }
 
 /** dev build 16 (WP6): the sentences of Game controls' tabs — one place (dev build 17, WP9: moved here from GameTabs.kt). A

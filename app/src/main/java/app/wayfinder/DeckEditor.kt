@@ -52,6 +52,9 @@ import app.wayfinder.ui.helpScope
  * types a text snippet or presses a key combo written the natural way ("Ctrl+S", "F5",
  * "Alt+Enter"). Lives in the Hub because typing needs a focusable window — the deck
  * itself never takes focus from the game.
+ * 1.5.1 (GitHub #168): the keys can also be PRESSED, on a keyboard or on Keyboard & mouse (its F-keys arrive here as
+ * keyboard keys): the field takes the keys [KeyCapture] names and writes them as [keyPressText] (F4 types nothing, so
+ * typing "F4" was the only way). Typing the names still works.
  */
 @Composable
 fun ColumnScope.DeckEditorSection() {
@@ -62,7 +65,7 @@ fun ColumnScope.DeckEditorSection() {
     // dev build 16 (theme F): its combo as the controller in hand says it. 1.5-beta3 (F10): a fold named after it (not "More
     // options": build 18's FTU-16 took it out of one because that name hid it), its combo first on the row
     val combo = Say.combo(ThorAction.KEYBOARD, app.wayfinder.ui.currentLook())?.let { "$it in any game" }
-    MoreOptions(combo, title = NavCards.KB_DECK.title, id = NavCards.KB_DECK.id, cards = listOf(NavCards.KB_PADS, NavCards.KB_SHOWN, NavCards.KB_SPEED, NavCards.KB_MYPAD)) {
+    MoreOptions(combo, title = NavCards.KB_DECK.title, id = NavCards.KB_DECK.id, cards = listOf(NavCards.KB_PADS, NavCards.KB_SHOWN, NavCards.KB_SPEED, NavCards.KB_EDGE, NavCards.KB_MYPAD)) {
     SettingCard(
         NavCards.KB_PADS,
         if (DeckSettings.autoPick) "RetroArch gets the emulator keys, video apps the video pad, streaming apps the trackpad. Your own choice in an app is remembered."
@@ -75,10 +78,24 @@ fun ColumnScope.DeckEditorSection() {
     // had; the deck has the same stepper beside its pad. Not Direct (the pad is the game's screen, 1:1)
     // 1.5-beta4 (item 8): Mouse mode's stick moves at it too (MouseMode.remap)
     SettingCard(NavCards.KB_SPEED, "How far the pointer goes for a finger on the trackpad, in Mouse and Touch, and in Mouse mode") {
-        app.wayfinder.ui.Stepper(Say.POINTER_SCALE, "${DeckSettings.pointerSpeed}",
-            { DeckSettings.choosePointerSpeed(PointerSpeed.step(DeckSettings.pointerSpeed, faster = false)) },
-            { DeckSettings.choosePointerSpeed(PointerSpeed.step(DeckSettings.pointerSpeed, faster = true)) })
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            app.wayfinder.ui.Stepper(Say.POINTER_SCALE, "${DeckSettings.pointerSpeed}",
+                { DeckSettings.choosePointerSpeed(PointerSpeed.step(DeckSettings.pointerSpeed, faster = false)) },
+                { DeckSettings.choosePointerSpeed(PointerSpeed.step(DeckSettings.pointerSpeed, faster = true)) })
+            // 1.5.1 (panel): GitHub #166, where the deck's plus and minus sit: on the right (default), on the left, or off
+            val side = DeckSettings.speedSide
+            app.wayfinder.ui.FieldLabel("Plus and minus buttons")
+            GlassSegmentedControl(listOf("On the right", "On the left", "Off"), side.ordinal, Modifier.fillMaxWidth()) {
+                DeckSettings.chooseSpeedSide(PointerSpeed.Side.values()[it])
+            }
+            if (side == PointerSpeed.Side.OFF) app.wayfinder.ui.Caption("Off: the speed changes only here.")
+        }
     }
+    // 1.5.1 (disc): GitHub D164, a one-finger scroll strip along the trackpad's right edge (Mouse only, off by default)
+    SettingCard(NavCards.KB_EDGE,
+        if (DeckSettings.edgeScroll) "On: in Mouse, drag a finger up or down along the trackpad's right edge to scroll, like a mouse wheel"
+        else "Off: two fingers scroll",
+        checked = DeckSettings.edgeScroll, onChecked = { DeckSettings.setEdgeScrollOn(it) })
 
     SectionHeader("Your own buttons · My pad", help = NavCards.KB_MYPAD.id)
     GlassPanel(Modifier.fillMaxWidth().helpScope(NavCards.KB_MYPAD.id).focusId(id = NavCards.KB_MYPAD.id).focusGroup(), radius = app.wayfinder.ui.Radii.Card) {
@@ -211,29 +228,41 @@ private fun AddCustomKey(onAdd: (CustomKey) -> Unit) {
     var label by remember { mutableStateOf("") }
     var value by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    // 1.5.1 (GitHub #168): "Presses keys" takes a pressed key (F4, Ctrl+S); its repeats and its release are ours too
+    val held = remember { intArrayOf(0) }
+    val pressKeys: ((androidx.compose.ui.input.key.KeyEvent, Boolean) -> Boolean)? = if (kind == 1) { e, editing ->
+        val n = e.nativeKeyEvent
+        if (n.action == KeyEvent.ACTION_DOWN && n.repeatCount == 0 && KeyCapture.takes(n.keyCode, n.metaState, editing, fromPad(n))) {
+            value = keyPressText(n.keyCode, n.metaState)!!; error = null; held[0] = n.keyCode; true
+        } else if (held[0] != 0 && n.keyCode == held[0]) {
+            if (n.action == KeyEvent.ACTION_UP) held[0] = 0; true
+        } else false
+    } else null
     GlassSegmentedControl(listOf("Types text", "Presses keys"), kind, Modifier.fillMaxWidth()) { kind = it; error = null }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         EditField("Button name", label, Modifier.weight(1f)) { label = it }
-        EditField(if (kind == 0) "Text to type" else "Keys, e.g. Ctrl+S or F5", value, Modifier.weight(2f)) { value = it }
+        EditField(if (kind == 0) "Text to type" else "Press or type keys: Ctrl+S, F5", value, Modifier.weight(2f), pressKeys) { value = it }
         app.wayfinder.ui.GlassButton("Add", {
             val name = label.trim().ifEmpty { value.trim().take(12) }
             if (value.isBlank()) { error = "Type what the button should do"; return@GlassButton }
             val key = if (kind == 0) CustomKey(name, text = value) else parseCombo(value)?.let { (code, meta) ->
                 CustomKey(name, code = code, meta = meta)
             }
-            if (key == null) { error = "Didn't recognise “$value”: try Ctrl+S, Alt+Enter, F5, Esc"; return@GlassButton }
+            if (key == null) { error = "Didn't recognise “$value”: press the keys, or type Ctrl+S, Alt+Enter, F5, Esc"; return@GlassButton }
             onAdd(key); label = ""; value = ""; error = null
         }, icon = Icons.Rounded.Add)
     }
+    if (kind == 1) app.wayfinder.ui.Caption("Press the keys on a keyboard or on Keyboard & mouse, or type their names.")
     error?.let { Text(it, color = g.danger, style = MaterialTheme.typography.bodySmall) }
 }
 
 /** A text field the controller can reach: the D-pad passes over it, A starts typing (QA2 — it was an EditText the
  *  D-pad skipped). */
 @Composable
-private fun EditField(hint: String, value: String, modifier: Modifier, onChange: (String) -> Unit) {
+private fun EditField(hint: String, value: String, modifier: Modifier,
+                      onKeyPress: ((androidx.compose.ui.input.key.KeyEvent, Boolean) -> Boolean)? = null, onChange: (String) -> Unit) {
     val g = LocalGlass.current
-    app.wayfinder.ui.ControllerTextField(value, onChange, modifier,
+    app.wayfinder.ui.ControllerTextField(value, onChange, modifier, onKeyPress = onKeyPress,
         textStyle = androidx.compose.ui.text.TextStyle(color = g.textPrimary, fontSize = androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp)),
         placeholder = hint, surface = Modifier.glassSurface(g, androidx.compose.foundation.shape.RoundedCornerShape(app.wayfinder.ui.Radii.Control), raised = false),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 12.dp))
@@ -269,8 +298,71 @@ fun parseCombo(s: String): Pair<Int, Int>? {
     val key = parts.last().lowercase()
     val code = KEY_WORDS[key]
         ?: Regex("f([1-9]|1[0-2])").matchEntire(key)?.let { KeyEvent.KEYCODE_F1 + it.groupValues[1].toInt() - 1 }
-        ?: if (key.length == 1 && key[0].isLetterOrDigit()) KeyEvent.keyCodeFromString("KEYCODE_${key.uppercase()}") else null
+        // 1.5.1: A-Z and 0-9 counted from KEYCODE_A / KEYCODE_0 (both runs are in order); was keyCodeFromString
+        ?: key.singleOrNull()?.let { c -> when (c) {
+            in 'a'..'z' -> KeyEvent.KEYCODE_A + (c - 'a')
+            in '0'..'9' -> KeyEvent.KEYCODE_0 + (c - '0')
+            else -> null
+        } }
     return if (code == null || code == KeyEvent.KEYCODE_UNKNOWN) null else code to meta
+}
+
+/** A controller's key, never a keyboard's (its A, its D-pad): those still move and press in the page. */
+private fun fromPad(e: KeyEvent) = e.isFromSource(android.view.InputDevice.SOURCE_GAMEPAD) ||
+    e.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK) || e.isFromSource(android.view.InputDevice.SOURCE_DPAD) ||
+    KeyEvent.isGamepadButton(e.keyCode)
+
+/** 1.5.1 (GitHub #168): each named key's one written name (the inverse of [KEY_WORDS], read back by [parseCombo]). */
+private val KEY_NAMES = mapOf(
+    KeyEvent.KEYCODE_ESCAPE to "Esc", KeyEvent.KEYCODE_ENTER to "Enter", KeyEvent.KEYCODE_TAB to "Tab",
+    KeyEvent.KEYCODE_SPACE to "Space", KeyEvent.KEYCODE_DEL to "Backspace", KeyEvent.KEYCODE_FORWARD_DEL to "Delete",
+    KeyEvent.KEYCODE_DPAD_UP to "Up", KeyEvent.KEYCODE_DPAD_DOWN to "Down", KeyEvent.KEYCODE_DPAD_LEFT to "Left",
+    KeyEvent.KEYCODE_DPAD_RIGHT to "Right", KeyEvent.KEYCODE_MOVE_HOME to "Home", KeyEvent.KEYCODE_MOVE_END to "End",
+    KeyEvent.KEYCODE_PAGE_UP to "PgUp", KeyEvent.KEYCODE_PAGE_DOWN to "PgDn", KeyEvent.KEYCODE_INSERT to "Insert",
+    KeyEvent.KEYCODE_MINUS to "-", KeyEvent.KEYCODE_EQUALS to "=", KeyEvent.KEYCODE_LEFT_BRACKET to "[",
+    KeyEvent.KEYCODE_RIGHT_BRACKET to "]", KeyEvent.KEYCODE_SEMICOLON to ";", KeyEvent.KEYCODE_APOSTROPHE to "'",
+    KeyEvent.KEYCODE_COMMA to ",", KeyEvent.KEYCODE_PERIOD to ".", KeyEvent.KEYCODE_SLASH to "/", KeyEvent.KEYCODE_GRAVE to "`",
+)
+
+/** 1.5.1 (GitHub #168): a pressed key's own name (F4, A, 7, Esc...), or null (a modifier alone, a controller's, numpad, media). */
+private fun keyName(code: Int): String? = KEY_NAMES[code] ?: when (code) {
+    in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> "F${code - KeyEvent.KEYCODE_F1 + 1}"
+    in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> ('A' + (code - KeyEvent.KEYCODE_A)).toString()
+    in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> ('0' + (code - KeyEvent.KEYCODE_0)).toString()
+    else -> null
+}
+
+/** 1.5.1 (GitHub #168): a pressed key written the way [parseCombo] reads it: modifiers first (Ctrl, Alt, Shift, Win),
+ *  then the key ("Alt+F4"). Null for a key with no name here: a modifier alone (we wait for the real key), a controller's
+ *  button, the numpad, media keys. */
+fun keyPressText(code: Int, meta: Int): String? {
+    val key = keyName(code) ?: return null
+    return buildList {
+        if (meta and KeyEvent.META_CTRL_ON != 0) add("Ctrl")
+        if (meta and KeyEvent.META_ALT_ON != 0) add("Alt")
+        if (meta and KeyEvent.META_SHIFT_ON != 0) add("Shift")
+        if (meta and KeyEvent.META_META_ON != 0) add("Win")
+        add(key)
+    }.joinToString("+")
+}
+
+/** 1.5.1 (GitHub #168): which pressed keys the "Presses keys" field takes as the binding. A key that has no other use
+ *  there: F1-F12 and anything with Ctrl, Alt or Win, any time; while typing also Esc, Tab, Insert, Delete, Home, End,
+ *  PgUp, PgDn and the arrows (they would only move the cursor). Never letters, digits, punctuation, Space, Enter or
+ *  Backspace: typing the name still works, and Enter still starts and ends the typing. Not typing, Esc and the arrows
+ *  stay Back and the page's moves (a keyboard is never trapped). A controller's keys never. */
+internal object KeyCapture {
+    private val WHILE_TYPING = setOf(KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_INSERT,
+        KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent.KEYCODE_MOVE_HOME, KeyEvent.KEYCODE_MOVE_END, KeyEvent.KEYCODE_PAGE_UP,
+        KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
+        KeyEvent.KEYCODE_DPAD_RIGHT)
+
+    fun takes(code: Int, meta: Int, editing: Boolean, fromPad: Boolean): Boolean {
+        if (fromPad || keyPressText(code, meta) == null) return false
+        if (code in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12) return true
+        if (meta and (KeyEvent.META_CTRL_ON or KeyEvent.META_ALT_ON or KeyEvent.META_META_ON) != 0) return true
+        return editing && code in WHILE_TYPING
+    }
 }
 
 fun comboLabel(code: Int, meta: Int): String = buildList {

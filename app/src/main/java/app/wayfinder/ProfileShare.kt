@@ -26,6 +26,12 @@ import org.json.JSONObject
  * validates every token) + a face layout. Size-capped; unknown fields ignored.
  */
 object ProfileShare {
+    // 1.5.1 (D#128): what a file that can't be read says, each on a line of its own (the template reads texts by line, and
+    // a line that reads JSON is skipped)
+    private const val NOT_A_FILE = "That isn't a Wayfinder controls file."
+    private const val NEWER = "This file was made by a newer Wayfinder: update Wayfinder first."
+    private const val NO_APP = "The file doesn't say which app it's for."
+    private const val BAD_GAME = "The game in the file isn't valid."
     private const val FORMAT = "wayfinder-controls"
     private const val VERSION = 1
     const val MAX_BYTES = 256 * 1024
@@ -131,7 +137,8 @@ object ProfileShare {
             .putExtra(android.content.Intent.EXTRA_STREAM, uri)
             .putExtra(android.content.Intent.EXTRA_SUBJECT, name.removeSuffix(".json"))
             .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        ctx.startActivity(android.content.Intent.createChooser(send, chooserTitle)
+        // 1.5.1 (D#128): the share sheet's title in the app's language
+        ctx.startActivity(android.content.Intent.createChooser(send, L10n.t(chooserTitle))
             .apply { if (ctx !is android.app.Activity) addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) })
         true
     }.getOrDefault(false)
@@ -165,11 +172,11 @@ object ProfileShare {
     }
 
     fun parse(ctx: Context, text: String): Pair<Incoming?, String?> {
-        val o = runCatching { JSONObject(text) }.getOrNull() ?: return null to "That isn't a Wayfinder controls file."
-        if (o.optString("format") != FORMAT) return null to "That isn't a Wayfinder controls file."
-        if (o.optInt("version", 0) > VERSION) return null to "This file was made by a newer Wayfinder: update Wayfinder first."
-        val pkg = o.optString("app").takeIf { it.length <= 200 && PKG.matches(it) } ?: return null to "The file doesn't say which app it's for."
-        val game = o.optString("game").takeIf { it.isNotEmpty() }?.let { g -> g.takeIf { GAME.matches(it) } ?: return null to "The game in the file isn't valid." }
+        val o = runCatching { JSONObject(text) }.getOrNull() ?: return null to NOT_A_FILE
+        if (o.optString("format") != FORMAT) return null to NOT_A_FILE
+        if (o.optInt("version", 0) > VERSION) return null to NEWER
+        val pkg = o.optString("app").takeIf { it.length <= 200 && PKG.matches(it) } ?: return null to NO_APP
+        val game = o.optString("game").takeIf { it.isNotEmpty() }?.let { g -> g.takeIf { GAME.matches(it) } ?: return null to BAD_GAME }
         val appName = runCatching { label(ctx, pkg) }.getOrNull()?.takeIf { it != pkg }
             ?: clean(o.optString("appName")).takeIf { it.isNotEmpty() }?.let { "$it ($pkg)" } ?: pkg
         // a game's title comes from the file; an app's name never does (the installed label wins)

@@ -5,7 +5,7 @@ import android.hardware.display.DisplayManager
 import android.view.Display
 
 /**
- * 1.5-beta3 (GitHub #153, the single screen experience, design (a)): ONE answer to "which screens
+ * 1.5-beta3 (GitHub #153, the single screen experience): ONE answer to "which screens
  * does Wayfinder have now". Three rules caused #153: a TV was "the bottom screen" on a one-panel device ([SecondDisplay]'s
  * old fallback), features took display 0 for the screen the user sees, and the apps on a TV were never counted.
  *
@@ -241,7 +241,7 @@ object ScreenRules {
     /** [choice] keeps AYN's screens-off option off while docked; any other choice gives AYN's own value back. */
     fun keepsAynOff(choice: DockScreens): Boolean = choice == DockScreens.TOP
 
-    /** b3zc (the owner's calls 2): [Dock] lifts AYN's cover off the bottom screen ([covered]) for [DockScreens.TOP] only at the
+    /** b3zc (calls 2): [Dock] lifts AYN's cover off the bottom screen ([covered]) for [DockScreens.TOP] only at the
      *  first check of a dock or of a new choice ([firstCheck]): later, a cover there is the user's own (AYN's screen off). */
     fun liftsCover(choice: DockScreens, covered: Boolean, firstCheck: Boolean): Boolean = choice == DockScreens.TOP && covered && firstCheck
     /** b3zc (review): the check that uses the dock's one lift ([take]: takes it, true when it was still due) — [DockScreens.TOP]
@@ -249,7 +249,7 @@ object ScreenRules {
      *  cover, so it leaves the lift to the next check (it used the lift up, and the bottom stayed covered for the whole dock). */
     fun takesLift(choice: DockScreens, winsRead: Boolean, take: () -> Boolean): Boolean = choice == DockScreens.TOP && winsRead && take()
 
-    /** b3zc (the owner's calls 3): how long after the TV went AYN's own "1" is given back, so AYN no longer counts the TV then. */
+    /** b3zc (calls 3): how long after the TV went AYN's own "1" is given back, so AYN no longer counts the TV then. */
     const val GIVE_BACK_MS = 1_000L
     /** When AYN's "1" goes back (uptime ms): [GIVE_BACK_MS] after the TV went ([undockedAt]), never before [now]. */
     fun giveBackAt(undockedAt: Long, now: Long): Long = maxOf(now, undockedAt + GIVE_BACK_MS)
@@ -296,6 +296,51 @@ object ScreenRules {
     fun recordsLast(layout: ScreenLayout): Boolean = layout == ScreenLayout.TWO
 }
 
+/**
+ * 1.5.1 (GitHub #162): where the Thor's own controller goes when a TV or glasses dock it (DockFocusTest). Docked, both
+ * built-in screens go dark (AYN's cover on the bottom, Wayfinder's power-off of the top), yet nothing moved the controller:
+ * its keys stayed on the screen it was on (the bottom, or display 0 behind AYN's top lock while the TV shows its own
+ * content), unseen, until a tap on a woken screen moved the focus. Pure: display facts and the lock only, no app lists.
+ */
+internal object DockFocusRules {
+    enum class Act { NONE, APPLY_LOCK, MOVE_TO_MAIN }
+
+    /** The layout went from [old] to [new]. Into DOCKED: the lock again ([lockHolds]: its target docked is the main screen,
+     *  [ForegroundAppService.lockTarget]; it writes off Wayfinder's own top lock on a TV with its own content), else the
+     *  controller to the main screen. Out of DOCKED: the user's lock again (its target is theirs again), else nothing. */
+    fun onLayout(old: ScreenLayout, new: ScreenLayout, lockHolds: Boolean): Act = when {
+        old == new -> Act.NONE
+        new == ScreenLayout.DOCKED -> if (lockHolds) Act.APPLY_LOCK else Act.MOVE_TO_MAIN
+        old == ScreenLayout.DOCKED -> if (lockHolds) Act.APPLY_LOCK else Act.NONE
+        else -> Act.NONE
+    }
+
+    /** One more look this long after a dock: after Dock's first check (4 s), which turns the panels off, and once the TV's
+     *  own content had time to come up. */
+    const val FOLLOW_UP_MS = 5_000L
+
+    /** At that look, still docked: done again when the real focus [real] (null: unread) isn't on the [main] screen, or when
+     *  AYN's top lock ([aynTopOn]) still pins the keys to [top] while the main screen is a TV ([lockHolds]: the lock may
+     *  write it off; the Thor's own setting is kept by [applyFocusLock]'s rule as before). */
+    fun followUp(real: Int?, main: Int, aynTopOn: Boolean, lockHolds: Boolean, top: Int): Boolean =
+        (real != null && real != main) || (lockHolds && aynTopOn && main != top)
+
+    /** 1.5.1 (final review): the layout the last Wayfinder process saw, kept in a file across its restarts: "<boot count>
+     *  <layout>". A new process's screens start unread (ONE), so every restart while docked (AYN's memory killer, again and
+     *  again) looked like a dock and took the controller off a game on the lit top screen, to the TV. */
+    fun seenLine(boot: Int, layout: ScreenLayout): String = "$boot ${layout.name}"
+
+    /** The layout [text] names if it was written in this very boot ([boot], Android's boot count; < 0 = unknown), else null:
+     *  unread, another boot, or garbled. Null = no previous layout known: the first read compares with ONE, as before (a
+     *  start while docked is a dock). */
+    fun lastSeen(text: String?, boot: Int): ScreenLayout? {
+        if (boot < 0) return null
+        val p = text?.trim()?.split(' ') ?: return null
+        if (p.size != 2 || p[0].toIntOrNull() != boot) return null
+        return ScreenLayout.values().firstOrNull { it.name == p[1] }
+    }
+}
+
 /** [ScreenRules] on the device's [Display]s. Any thread. */
 object Screens {
     /** The screens among [displays] (DisplayManager.getDisplays()). */
@@ -323,7 +368,7 @@ object Screens {
     /**
      * The one-screen test hook (#153 Q5): a debug build on the Thor acts as a one-screen device (its bottom panel left out).
      * Debug builds only: the property is read by DebugHooks, which exists only in app/src/debug, so a release build has
-     * neither the class nor the property's name (RELEASE_CHECKLIST: the release dex has no "onescreen" string), and BuildConfig.DEBUG
+     * neither the class nor the property's name (the release dex has no "onescreen" string), and BuildConfig.DEBUG
      * keeps the look-up out of release too. The screens are read again at the next display change.
      */
     fun oneScreenHook(): Boolean = BuildConfig.DEBUG && runCatching {

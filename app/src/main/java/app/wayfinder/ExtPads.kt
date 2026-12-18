@@ -482,7 +482,7 @@ object ExtPads {
             "gyro" -> {
                 val key = p.getOrNull(2)?.takeIf { KEY.matches(it) } ?: return
                 val st = p.getOrNull(3)?.toIntOrNull(); val sens = p.getOrNull(4)?.toIntOrNull(); val fl = p.getOrNull(5)?.toIntOrNull()
-                if (st == null || st !in 0..2 || sens == null || sens !in 1..50 || fl == null || fl !in 0..7) return
+                if (st == null || st !in 0..2 || sens == null || sens !in ExtPadsCtl.GYRO_MIN..ExtPadsCtl.GYRO_MAX || fl == null || fl !in 0..7) return
                 // dev build 16 review (B16-INT-5): the same aim again changes nothing — "i 1" + "g" restarted its motion
                 // mid-game (an app rebind tells every controller again). A new reader gets it at its start; wfhid turns
                 // motion back on after a reconnect itself
@@ -696,6 +696,11 @@ object ExtPads {
 
     private fun tell(r: Runner, line: String) =
         runCatching { synchronized(r.proc) { r.proc.outputStream.write("$line\n".toByteArray()); r.proc.outputStream.flush() } }
+
+    /** 1.5.1 (final review): the app's link went (InputMonitorTool, before the grace): every controller lets go of the app's
+     *  virtual presses ("p 0 0", ExtEngine's combos, macros, turbo for a key button, a Back handed to the game). wfhid keeps
+     *  them with no timeout; the controller's own buttons and its settings carry on. */
+    internal fun releaseAppPresses() { runners.values.forEach { tell(it, "p 0 0") } }
 
     /** A controller's controls now: its own for this game (the controls editor), else the game's (the Thor's), unless
      *  it doesn't follow them (plain buttons). Only when they changed for it: a "P" re-applies the reader's map, and the
@@ -1214,7 +1219,7 @@ object ExtPads {
      * second = combine them. Turns "Combine Joy-Cons" on (the app keeps it, "Z - C 1"); both readers stop and the next
      * scan starts one for the pair. Sideways Joy-Cons don't use L / R, so two players holding them can do it too.
      */
-    /** Two single Joy-Cons' L and R held this long together combine them; 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
+    /** Two single Joy-Cons' L and R held this long together combine them; 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
     const val SHOULDER_MS = 1_000L
     private fun shoulder(r: Runner, down: Boolean) {
         r.shoulderSince = if (down) System.currentTimeMillis() else 0L
@@ -1540,7 +1545,7 @@ object ExtPads {
         }
         return IDLE_MS
     }
-    /** A controller gone this long is forgotten (its place kept meanwhile); 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN 2.4): a named constant, so the help text reads it (never typed). */
+    /** A controller gone this long is forgotten (its place kept meanwhile); 1.5-beta3 step H0: a named constant, so the help text reads it (never typed). */
     const val IDLE_MS = 30 * 60_000L
     /** 1.5-beta3 b3zb review (T16): "Until the game closes" keeps a place this long at most, so a game that looks alive for
      *  ever (a background service of its app, a /proc pass that can't be read, a stale "E fg") never keeps it for ever. Named,

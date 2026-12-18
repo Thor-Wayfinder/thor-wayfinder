@@ -986,13 +986,17 @@ static void feed_start(const char *node, int merge) {
     feed_said();
 }
 
-/** An external pad's axis value in AYN's pad's range (the copy has AYN's ranges). */
+/** An external pad's axis value in AYN's pad's range (the copy has AYN's ranges).
+ *  1.5.1 (security bundle): [v] kept to the pad's own range first, and the product done unsigned: 0 <= v - min <= xs < 2^32
+ *  and ts < 2^32, so it is below 2^64 (a pad saying extreme ranges overflowed a signed long, undefined behaviour). */
 static int rescale(int a, int v) {
     if (a < 0 || a > ABS_MAX || a >= WF_NA) return v;
     const struct input_absinfo *x = &xinfo[a], *t = &S.info[a];
     long xs = (long)x->maximum - x->minimum, ts = (long)t->maximum - t->minimum;
     if (xs <= 0 || ts <= 0) return v;
-    long r = t->minimum + ((long)v - x->minimum) * ts / xs;
+    long cv = v < x->minimum ? x->minimum : v > x->maximum ? x->maximum : v;
+    unsigned long num = (unsigned long)(cv - x->minimum) * (unsigned long)ts;
+    long r = t->minimum + (long)(num / (unsigned long)xs);
     return (int)(r < t->minimum ? t->minimum : r > t->maximum ? t->maximum : r);
 }
 

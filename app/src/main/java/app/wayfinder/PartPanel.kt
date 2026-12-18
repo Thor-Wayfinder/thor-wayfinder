@@ -67,7 +67,7 @@ object PartPanelRules {
 
     /** The panel's "Now:" (mockup: "Now: Mouse · 5"). [other]: the other stick's name while it works as that one. */
     fun stickNow(j: StickJob, other: String?): String = "Now: " + when {
-        other != null -> "like the ${other.lowercase()}"
+        other != null -> "like the ${other.lowercase()}"   // the lookup finds the label by its capital (L10n.Catalogue.recased)
         else -> when (j.use) {
             StickUse.STICK -> "as usual"
             StickUse.MOUSE -> "Mouse · ${j.speed}"
@@ -81,7 +81,7 @@ object PartPanelRules {
     fun feelWords(s: StickShape, inverted: Boolean, swapped: Boolean): String = listOfNotNull(
         if (s.dead == 0) "usual deadzone" else "deadzone ${s.dead} %",
         "full at ${s.full} %".takeIf { s.full != 100 },
-        CURVES[s.curve.coerceIn(0, 2)].lowercase(),
+        CURVES[s.curve.coerceIn(0, 2)].lowercase(),   // the lookup finds the label by its capital (L10n.Catalogue.recased)
         "inverted".takeIf { inverted },
         "swapped".takeIf { swapped },
     ).joinToString(" · ")
@@ -242,7 +242,9 @@ object PartPanelRules {
     fun gyroFeelWords(g: GyroSettings): String = listOfNotNull(
         "up / down ×${"%.1f".format(java.util.Locale.ROOT, g.vScale)}".takeIf { g.vScale != 1f && g.mode != GyroMode.LEFT_STICK },
         "inverted".takeIf { g.invertY && g.mode != GyroMode.LEFT_STICK },
-        g.axis.label.lowercase().takeIf { g.axis != GyroAxis.BOTH },
+        g.axis.label.lowercase().takeIf { g.axis != GyroAxis.BOTH },   // the lookup finds the label by its capital (L10n.Catalogue.recased)
+        // 1.5.1: the game's stick curve, stick modes only, when it isn't off
+        "curve ${GyroSettings.CURVES[g.curve.coerceIn(0, 2)].lowercase()}".takeIf { g.curve != 0 && g.mode != GyroMode.MOUSE },   // the lookup finds the label by its capital (L10n.Catalogue.recased)
         if (g.stillZone == 0) "still zone off" else "still zone ${g.stillZone} °/s",
     ).joinToString(" · ")
 

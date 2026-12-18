@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import app.wayfinder.ui.Icon
@@ -60,9 +61,34 @@ import app.wayfinder.ui.LocalGlass
 import app.wayfinder.ui.requestAfterLayout
 import app.wayfinder.ui.ThorGlassTheme
 import app.wayfinder.ui.Radii
+import app.wayfinder.ui.panelPadding
+import app.wayfinder.ui.PanelLook
+import app.wayfinder.ui.PanelText
+import app.wayfinder.ui.TextRole
+import app.wayfinder.ui.dimmed
+import app.wayfinder.ui.slashed
+import androidx.compose.foundation.layout.Spacer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import app.wayfinder.ui.track
+import app.wayfinder.ui.frost
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.addOutline
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 
@@ -86,6 +112,13 @@ object QuickPanelWindow {
     @Volatile var displayId: Int? = null
         private set
     val isOpen get() = view != null
+    /** 1.5.1 (device pass 2026-12-13): this panel takes the controller ([show]'s takes). */
+    @Volatile var takes = false
+        private set
+    /** 1.5.1 (custom pages review F1): where a keyboard window for a field in this panel would show ([show]'s screen, the TV,
+     *  the top screen lit), read by Page options' typed name ([PageSheetRules.typing]). */
+    @Volatile var typePlace = PageSheetRules.TypePlace.SAME_SCREEN
+        private set
     var startPerf = 0; var startFan = 4; var startMin = 60f; var startPeak = 60f
     private var view: android.view.View? = null
     private var wm: android.view.WindowManager? = null
@@ -113,14 +146,24 @@ object QuickPanelWindow {
         private var shoulderTaken = false
         private var startTaken = false
         private var selectTaken = false
+        /** 1.5.1 (custom pages review F2): the B / Back press going on was taken by a field that types (its typing ends). */
+        private var typingTaken = false
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
             if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_BUTTON_B || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                // 1.5.1 (custom pages review F2): a field typing in the panel (Page options' name) sees B first: it ends the
+                // typing there (ControllerTextField's rule), the next B closes the sheet. Taken here, B closed the sheet at once
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+                    typingTaken = app.wayfinder.ui.TypingNow.fields > 0 && super.dispatchKeyEvent(event)
+                if (typingTaken) {
+                    if (event.action == KeyEvent.ACTION_UP) { typingTaken = false; super.dispatchKeyEvent(event) }
+                    return true
+                }
                 if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) back()
                 return true
             }
             // dev build 14 (critic 2): a connected controller's MODE (its Home is the game's) — unhandled, Android makes it Home
             if (event.keyCode == KeyEvent.KEYCODE_BUTTON_MODE) return true
-            // 1.5-beta3 (SPEC 2.4): L1 / R1 change the page (carry a lifted widget in Arrange), before the fallback filter
+            // 1.5-beta3: L1 / R1 change the page (carry a lifted widget in Arrange), before the fallback filter
             if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L1 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R1) {
                 val dir = if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L1) -1 else 1
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -128,7 +171,7 @@ object QuickPanelWindow {
                     if (shoulderTaken) return true
                 } else if (shoulderTaken) { if (event.action == KeyEvent.ACTION_UP) shoulderTaken = false; return true }
             }
-            // 1.5-beta3 (SPEC 10.4): Start = the guide's next step while it runs; else dropped below as before (never a click)
+            // 1.5-beta3: Start = the guide's next step while it runs; else dropped below as before (never a click)
             if (event.keyCode == KeyEvent.KEYCODE_BUTTON_START) {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     startTaken = PanelKeys.start?.invoke() == true
@@ -173,8 +216,38 @@ object QuickPanelWindow {
     fun show(service: android.accessibilityservice.AccessibilityService, display: Int, takes: Boolean = AppSettings.panelTakesController): Boolean {
         if (view != null) return true
         val d = service.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(display) ?: return false
-        val ctx = android.view.ContextThemeWrapper(service.createDisplayContext(d), R.style.Theme_Wayfinder_Glass)
-        val wm = ctx.getSystemService(android.view.WindowManager::class.java)
+        this.takes = takes
+        // Wide screen (the top one): a 540 dp sheet on the right, the game dimmed beside it.
+        // Narrow screen (the bottom one): full screen, the app under it frosted (live blur).
+        // 1.3.2: the display's REAL size — this context's cached metrics sometimes answered the TOP screen's
+        // 1920 px for the bottom one: the panel then took its side-sheet form there (no blur, its own backdrop)
+        // b18g (GitHub #49): the size from ScreenSize. On display 0, d carries the service's Resources, so its real
+        // width was the process configuration's (the bottom screen's 537 dp with the bottom screen focused: the
+        // full-screen form on the top). The density stays d's own (the display's, either way), but on a TV (below).
+        val m = android.util.DisplayMetrics().also { @Suppress("DEPRECATION") d.getRealMetrics(it) }
+        val px = ScreenSize.real(service, display) ?: android.graphics.Point(m.widthPixels, m.heightPixels)
+        // 1.5.1 (#10): on a TV's own display the panel is drawn at the Thor's size: a density that
+        // makes the screen's short side 468 dp (a 1080p TV: 369 dpi, 832 x 468 dp, the top screen's 540 dp sheet). Text,
+        // cards and spacing grow together. The Thor's screens, and the top screen mirrored, keep their own density.
+        val tv = runCatching { Dock.isExternal(d) }.getOrDefault(false)
+        val dpi = PanelScale.densityDpi(minOf(px.x, px.y), m.densityDpi, tv)
+        val density = if (dpi == m.densityDpi) m.density else dpi / 160f
+        // phase B review: the window manager comes from the display context ITSELF (an AccessibilityContext: its window
+        // manager carries the overlay's token). A configuration context made from it is a plain context, whose window manager
+        // has no token: the overlay would be refused (BadTokenException) on every TV. The configuration context is the views' only.
+        val shown = service.createDisplayContext(d)
+        var base: android.content.Context = shown
+        if (dpi != m.densityDpi) {
+            // the configuration context carries it: Compose's density is read from the view's context (Density(context)),
+            // the window's size below and setWide from its resources; the screen's dp sizes for LocalConfiguration readers
+            base = base.createConfigurationContext(android.content.res.Configuration(base.resources.configuration).apply {
+                densityDpi = dpi
+                screenWidthDp = PanelScale.dp(px.x, dpi); screenHeightDp = PanelScale.dp(px.y, dpi)
+                smallestScreenWidthDp = PanelScale.dp(minOf(px.x, px.y), dpi)
+            })
+        }
+        val ctx = android.view.ContextThemeWrapper(base, R.style.Theme_Wayfinder_Glass)
+        val wm = shown.getSystemService(android.view.WindowManager::class.java)
         AppSettings.init(ctx)
         // Every settings store the UI touches (the Hub may never have run since the app started).
         LinkedVolume.init(ctx); SpeakerTune.init(ctx); SleepSettings.init(ctx); Layouts.init(ctx)
@@ -182,8 +255,8 @@ object QuickPanelWindow {
         AppConfigStore.init(ctx); ControlsStore.init(ctx)
         // what performance / fan / Hz were before any change here: the user's usual ones for
         // "Keep for <game>" (unless an override already recorded them)
-        PanelShortcuts.startPanel(ForegroundAppService.panelApp())
-        // 1.5-beta3 (SPEC 2.1): the pages (they load the cards too)
+        PanelShortcuts.startPanel(ForegroundAppService.panelTarget())   // 1.5.1 (final review): the app with its screen, read once
+        // 1.5-beta3: the pages (they load the cards too)
         if (PanelPages.ON) PanelPages.load(ctx) else PanelCards.load(ctx)
         // 1.5-beta4 (GitHub #156): ClusterTune's state, read on its worker (a call only if its tile, pressed once, is on the
         // panel: after the pages loaded)
@@ -193,16 +266,13 @@ object QuickPanelWindow {
         startFan = runCatching { Settings.System.getInt(cr, "fan_mode") }.getOrDefault(4)
         startMin = runCatching { Settings.System.getFloat(cr, "min_refresh_rate") }.getOrDefault(60f)
         startPeak = runCatching { Settings.System.getFloat(cr, "peak_refresh_rate") }.getOrDefault(60f)
-        // Wide screen (the top one): a 540 dp sheet on the right, the game dimmed beside it.
-        // Narrow screen (the bottom one): full screen, the app under it frosted (live blur).
-        // 1.3.2: the display's REAL size — this context's cached metrics sometimes answered the TOP screen's
-        // 1920 px for the bottom one: the panel then took its side-sheet form there (no blur, its own backdrop)
-        // b18g (GitHub #49): the width from ScreenSize. On display 0, d carries the service's Resources, so its real
-        // width was the process configuration's (the bottom screen's 537 dp with the bottom screen focused: the
-        // full-screen form on the top). The density stays d's own (the display's, either way).
-        val m = android.util.DisplayMetrics().also { @Suppress("DEPRECATION") d.getRealMetrics(it) }
-        val sheet = (ScreenSize.real(service, display)?.x ?: m.widthPixels) / m.density > 700
-        // 1.5-beta3 (step L, PLAIN_LOOK_PLAN phase 2): no window blur in the Plain look (nothing of it would show)
+        // the side sheet when the screen is wider than 700 dp (at the panel's density: a TV's is the Thor's, above)
+        val sheet = px.x / density > 700
+        // 1.5.1 (custom pages review F1): a keyboard WINDOW for a field on any screen but display 0 opens on display 0
+        // — the top screen, over the game, for the bottom screen's panel; under this overlay on the
+        // top screen's own sheet; dark or unseen for a TV's
+        typePlace = PageSheetRules.typePlace(tv, sheet, display == android.view.Display.DEFAULT_DISPLAY, Dock.topLit())
+        // 1.5-beta3 (step L): no window blur in the Plain look (nothing of it would show)
         val blur = !sheet && android.os.Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled && !AppSettings.plainLook
         val owner = PanelOwner()
         val root = Root(ctx, back = {
@@ -237,7 +307,7 @@ object QuickPanelWindow {
         })
         val W = android.view.WindowManager.LayoutParams.MATCH_PARENT
         val lp = android.view.WindowManager.LayoutParams(
-            if (sheet) (540 * m.density).toInt() else W, W,
+            if (sheet) (540 * density).toInt() else W, W,
             android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
                 (if (takes) 0 else android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) or
@@ -260,6 +330,7 @@ object QuickPanelWindow {
         return try {
             wm.addView(root, lp)
             view = root; this.wm = wm; this.owner = owner; displayId = display; shownAt = android.os.SystemClock.uptimeMillis()
+            Log.i(TAG, "panel on display $display: dpi $dpi (own ${m.densityDpi}), tv $tv, sheet $sheet")
             sheetForm = sheet
             MainActivity.quickPanelShown(true)
             true
@@ -268,7 +339,7 @@ object QuickPanelWindow {
         }
     }
 
-    /** 1.5-beta3 (SPEC 2.6): what the panel open now switches to ([request], read and cleared by the paged panel), or the
+    /** 1.5-beta3: what the panel open now switches to ([request], read and cleared by the paged panel), or the
      *  next opening starts with ([startWith], read once). Main thread. */
     internal var request by mutableStateOf<PanelStart?>(null)
     internal var startWith = PanelStart.NORMAL
@@ -285,12 +356,12 @@ object QuickPanelWindow {
      *  dropped, so a later ordinary press opens the panel as usual (final review). */
     internal fun dropStart() { startWith = PanelStart.NORMAL }
 
-    /** True while the side sheet spans the screen (SPEC 2.5). */
+    /** True while the side sheet spans the screen. */
     internal var wide by mutableStateOf(false)
         private set
     private var sheetForm = false
 
-    /** Top screen only: the window spans the screen while side content shows (SPEC 2.5). True = the window is as asked
+    /** Top screen only: the window spans the screen while side content shows. True = the window is as asked
      *  (false: it couldn't be changed, the panel then draws its side content inside itself). */
     internal fun setWide(on: Boolean): Boolean {
         val v = view ?: return false
@@ -325,7 +396,7 @@ object QuickPanelWindow {
     }
 }
 
-/** 1.5-beta3 (SPEC 2.4, 10.4): the keys the paged panel reads before the window's own handling (set by its composition). */
+/** 1.5-beta3: the keys the paged panel reads before the window's own handling (set by its composition). */
 internal object PanelKeys {
     /** L1 (-1) / R1 (+1) pressed; true = taken. Set by the panel's composition. */
     @Volatile var shoulder: ((Int) -> Boolean)? = null
@@ -348,7 +419,7 @@ private fun PanelContent(takes: Boolean, sheet: Boolean, close: () -> Unit) {
     // 1.5-beta2 (GitHub #139, review R1): the Screens card holds [first]; docked (or hidden in Arrange) it is not drawn and
     // the panel opened with nothing lit: Arrange (always in the header) takes the focus then
     val header = remember { FocusRequester() }
-    // 1.5-beta3 (SPEC 2.1): the new panel (pages) behind PanelPages.ON; false = today's panel below, unchanged. The paged
+    // 1.5-beta3: the new panel (pages) behind PanelPages.ON; false = today's panel below, unchanged. The paged
     // panel gives its first focus itself (the page in view's first stop, else Arrange) by the same PanelRules.focusOnOpen(takes)
     if (PanelPages.ON) { PagedPanel(first, header, close, takes, sheet); return }
     // 1.5-beta3 (PNL-015): touch-only (it doesn't take the controller), nothing lit
@@ -470,15 +541,20 @@ internal fun NowPlaying(placeholder: Boolean = false, showEmpty: Boolean = false
     val g = LocalGlass.current
     val ctx = LocalContext.current
     val v = AppConfigStore.version.intValue
-    val pkg = remember { ForegroundAppService.panelApp() } ?: run {
+    val sample = LocalWidgetSample.current          // the debug gallery's fixed app; null = live
+    val pkg = remember { if (sample != null) sample.app else ForegroundAppService.panelApp() } ?: run {
         if (placeholder) CardPlaceholder("now", "Over a game: its own performance, fan and refresh rate.")
-        // 1.5-beta3 (SPEC 2.2): in a cell, over the Hub or a home screen, its line dimmed (no invisible hole on the page)
+        // 1.5.1 (panel polish B2): in a cell, over the Hub or a home screen, the empty state: one line, no dimmed title
+        else if (showEmpty && LocalCellSize.current != null) GlassPanel(modifier, radius = Radii.Card) {
+            Box(Modifier.fillMaxSize().panelPadding()) { EmptyBlock(widgetIcon("now"), NowWords.EMPTY) }
+        }
+        // 1.5-beta3: in a cell, over the Hub or a home screen, its line dimmed (no invisible hole on the page)
         else if (showEmpty) CellNotice(WidgetCatalog.ALL["now"]?.title ?: "This app's settings",
-            "Over a game: its own performance, fan and refresh rate.", modifier)
+            "Over a game: its own performance, fan and refresh rate.", modifier, icon = widgetIcon("now"))
         return
     }
     val label = remember(pkg) {
-        runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+        sample?.appLabel ?: runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
     }
     val game = remember(v) { GameProfiles.runningIn(pkg) }
     val key = game?.let { GameProfiles.key(pkg, it.game) }?.takeIf { GameProfiles.get(it) != null } ?: pkg
@@ -488,10 +564,15 @@ internal fun NowPlaying(placeholder: Boolean = false, showEmpty: Boolean = false
     // what a tuner (ClusterTune / Pulse) owns isn't applied: not listed
     val tuner = remember { Tuners.installed(ctx) }
     val pulse = tuner == "Pulse"
-    val ownText = listOfNotNull(own.perf?.takeIf { tuner == null }?.label, own.fan?.takeIf { !pulse }?.let { "fan ${it.label.lowercase()}" },
+    // 1.5.1 (D#128): "fan quiet": the lookup finds the label by its capital (L10n.Catalogue.recased)
+    // 1.5.1 (panel polish round 2, A19 / B3): the debug gallery's state (nothing to keep, keepable, its own) with stand-in texts
+    val nowSample = sample?.now
+    val ownText = if (nowSample != null) (if (nowSample.state == NowSample.State.OWN) nowSample.own.orEmpty() else "")
+        else listOfNotNull(own.perf?.takeIf { tuner == null }?.label, own.fan?.takeIf { !pulse }?.let { "fan ${it.label.lowercase()}" },
         own.hz?.takeIf { !pulse }?.let { "$it Hz" },
         "bottom off".takeIf { own.second == SecondScreenPolicy.BLANK }).joinToString(" · ")
-    val effText = listOfNotNull(eff.perf?.takeIf { tuner == null }?.label, eff.fan?.takeIf { !pulse }?.let { "fan ${it.label.lowercase()}" },
+    val effText = if (nowSample != null) (if (nowSample.state == NowSample.State.KEEP) nowSample.own.orEmpty() else "")
+        else listOfNotNull(eff.perf?.takeIf { tuner == null }?.label, eff.fan?.takeIf { !pulse }?.let { "fan ${it.label.lowercase()}" },
         eff.hz?.takeIf { !pulse }?.let { "$it Hz" }).joinToString(" · ")
     var keptAt by remember { mutableStateOf(-1) }
     val kept = keptAt == PanelShortcuts.touchCount
@@ -510,15 +591,98 @@ internal fun NowPlaying(placeholder: Boolean = false, showEmpty: Boolean = false
             }
         }
     }
-    val keep = PanelRules.keepable(PanelShortcuts.touched.toList(), now.first, now.second, now.third,
+    val keep = if (nowSample != null) (if (nowSample.state == NowSample.State.KEEP) listOf("perf") else emptyList())
+        else PanelRules.keepable(PanelShortcuts.touched.toList(), now.first, now.second, now.third,
         QuickPanelWindow.startPerf, QuickPanelWindow.startFan, QuickPanelWindow.startPeak)
     // 1.5-beta3 review fix (step P, plan phase 3): with no button of its own the card is still a stop for the controller (the
     // column scrolls only to what can take the focus: moved under the tiles it was out of reach). A = the Hub's Apps page
     val bare = !placeholder && !(keep.isNotEmpty() && !kept) && ownText.isEmpty()
+    val openApps = { ForegroundAppService.open(OpenTargets.page(HubPage.APPS)); QuickPanelWindow.close() }
     val shell: @Composable (@Composable () -> Unit) -> Unit = { body ->
-        if (bare) FocusableGlass(onClick = { ForegroundAppService.open(OpenTargets.page(HubPage.APPS)); QuickPanelWindow.close() },
-            modifier = modifier, radius = Radii.Card, strong = false) { CellCentre { body() } }
+        if (bare) FocusableGlass(onClick = openApps, modifier = modifier, radius = Radii.Card, strong = false) { CellCentre { body() } }
         else GlassPanel(modifier, radius = Radii.Card) { CellCentre { body() } }
+    }
+    // 1.5.1 (phase B): in a cell, the panel's look: its padding, the name (Body) over its state (Caption), each one line then
+    // "…", the buttons an inner chip's radius; the old panel as it was
+    val inCell = LocalCellSize.current != null
+    val name = title + if (game != null) " · $label" else ""
+    val state = when {
+        ownText.isNotEmpty() -> "Its own: $ownText"
+        effText.isNotEmpty() -> "From $label: $effText"
+        else -> "Your usual performance, fan and refresh rate"
+    }
+    // the two actions, the same in the cell and in the old panel (their logic unchanged)
+    val keepIt: () -> Unit = {
+        val cr = ctx.contentResolver
+        val perf = runCatching { Settings.System.getInt(cr, "performance_mode") }.getOrDefault(0)
+        val fan = runCatching { Settings.System.getInt(cr, "fan_mode") }.getOrDefault(4)
+        val peak = runCatching { Settings.System.getFloat(cr, "peak_refresh_rate") }.getOrDefault(60f)
+        val k = game?.let { GameProfiles.create(pkg, it.game, it.title) } ?: pkg
+        PerfProfiles.setBaselineIfMissing(ctx, QuickPanelWindow.startPerf, QuickPanelWindow.startFan,
+            QuickPanelWindow.startMin, QuickPanelWindow.startPeak)
+        val t = keep
+        val bottomOff = ForegroundAppService.screenMode() == 1
+        Profiles.update(k) { c -> c.copy(
+            perf = if ("perf" in t && Tuners.installed(ctx) == null) PerfMode.ofAyn(perf) else c.perf,
+            fan = if ("fan" in t) FanMode.values().firstOrNull { it.value == fan } else c.fan,
+            hz = if ("hz" in t) (if (peak > 90f) 120 else 60) else c.hz,
+            // 1.3 (GitHub #25): the bottom screen turned off here → off whenever this game is on top
+            second = if ("bottomoff" in t) (if (bottomOff) SecondScreenPolicy.BLANK else SecondScreenPolicy.DEFAULT) else c.second) }
+        ForegroundAppService.reapplyPerf(); ForegroundAppService.reapplyPolicy()
+        keptAt = PanelShortcuts.touchCount; PanelShortcuts.bottomKept()
+    }
+    val useUsual: () -> Unit = {
+        Profiles.update(key) { it.copy(perf = null, fan = null, hz = null, second = SecondScreenPolicy.DEFAULT) }
+        if (GameProfiles.isGame(key)) GameProfiles.removeIfPlain(key)
+        ForegroundAppService.reapplyPerf(); ForegroundAppService.reapplyPolicy(); PanelShortcuts.touched.clear(); keptAt = -1
+        PanelShortcuts.bottomKept()
+    }
+    val canKeep = keep.isNotEmpty() && !kept
+    if (inCell) {
+        // 1.5.1 (panel polish B2, This app's settings, decision c): "Settings for {1}" (a Value, one line) over where
+        // its settings come from; a Full row adds the effective Mode, Fan and Refresh rate (own > the app's > the live ones)
+        // as three slots; the action ("Keep for …" / "Use my usual") a compact inner control at the right. A bare card: one
+        // stop, A opens the Hub's Apps page, as before.
+        // 1.5.1 (panel polish round 2, B3): the heading gives way to the bare title ("Racing") before it shrinks; nothing to
+        // keep: "Your usual settings" and a chevron at the right (the card opens something: it said nothing of it), TalkBack
+        // says what A opens; a Full row's three slots (round 3: measured by what they hold, [NowFullRow]), split from the
+        // heading and each other by dividers, their values one size (then "…"); the action or the chevron centred in the
+        // 59 dp. The gallery's actions do nothing
+        val full = (LocalCellSize.current?.w ?: 0) >= PanelGridRules.COLS
+        val values = nowSample?.eff?.takeIf { it.size == 3 }?.let { e -> NowWords.values(e[0], e[1], e[2]) }
+            ?: NowWords.values(if (tuner != null) tuner else (eff.perf ?: PerfMode.ofAyn(now.first))?.label,
+            if (pulse) PerfWords.PULSE else (eff.fan ?: FanMode.values().firstOrNull { it.value == now.second })?.label,
+            if (pulse) PerfWords.PULSE else eff.hz?.let { "$it Hz" } ?: PerfWords.hz(now.third > PerfWords.HZ_SPLIT))
+        // 1.5.1 (panel polish round 3, item 5b): nothing of its own: the usual settings in effect after "Your usual".
+        // Round-3 review (finding 5): not while a change waits to be kept (the live values are then NOT the usual ones)
+        val usual = if (canKeep) "" else NowWords.usual(values[0].first.takeIf { tuner == null }, values[1].first, values[2].first, pulse)
+        val source = NowWords.source(ownText, effText, label, usual)
+        val heading = remember(title) { NowWords.headings(title) }
+        val forms = NowWords.sourceForms(source, full, ownText, effText)
+        val trailing: @Composable () -> Unit = {
+            if (canKeep) NowAction(NowWords.keep(title, full), g.accent, full) { if (sample == null) keepIt() }
+            else if (ownText.isNotEmpty()) NowAction(listOf(NowWords.USUAL), g.textPrimary, full) { if (sample == null) useUsual() }
+            else Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.ChevronRight, null, tint = g.textSecondary, modifier = Modifier.size(NowWords.CHEVRON))
+            }
+        }
+        val cellBody: @Composable () -> Unit = {
+            // 1.5.1 (panel polish round 3, item 5a): a Full row is ONE measured layout ([NowFullRow]); a Half row as before
+            if (full) NowFullRow(heading, forms, values, Modifier.fillMaxSize().panelPadding(), trailing)
+            else Row(Modifier.fillMaxSize().panelPadding(), horizontalArrangement = Arrangement.spacedBy(PanelLook.COL_GAP)) {
+                app.wayfinder.ui.PanelBlock(Modifier.weight(1f), lineB = {
+                    PanelText(forms, TextRole.CAPTION, g.textTertiary)
+                }) { PanelText(heading, TextRole.VALUE, g.textPrimary) }
+                trailing()
+            }
+        }
+        // what TalkBack reads for the bare card: its heading, where its settings come from, what A opens; joined by ", " (the
+        // D#128 convention: trSpoken translates each piece; a ". " join went whole to one pattern, "Settings for {1}")
+        val spoken = if (bare) listOf(heading.first(), source.first(), NowWords.opens(NavPages.title(HubPage.APPS))).joinToString(", ") else null
+        if (bare) FocusableGlass(onClick = { if (sample == null) openApps() }, modifier = modifier.semantics { contentDescription = app.wayfinder.ui.trSpoken(spoken!!) },
+            radius = Radii.Card, strong = false) { cellBody() }
+        else GlassPanel(modifier, radius = Radii.Card) { cellBody() }
+        return
     }
     shell {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -526,46 +690,292 @@ internal fun NowPlaying(placeholder: Boolean = false, showEmpty: Boolean = false
             Column(Modifier.weight(1f)) {
                 // build 18 (E10, V04 / FTU-10): the app's name alone — "Now playing: RetroArch" sat under the media card's
                 // "Nothing playing" (the card is "This app's settings")
-                Text(title + if (game != null) " · $label" else "", color = g.textPrimary,
+                Text(name, color = g.textPrimary,
                     style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                Text(when {
-                    ownText.isNotEmpty() -> "Its own: $ownText"
-                    effText.isNotEmpty() -> "From $label: $effText"
-                    else -> "Your usual performance, fan and refresh rate"
-                }, color = g.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Text(state, color = g.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1)
             }
-            if (keep.isNotEmpty() && !kept) FocusableGlass(onClick = {
-                val cr = ctx.contentResolver
-                val perf = runCatching { Settings.System.getInt(cr, "performance_mode") }.getOrDefault(0)
-                val fan = runCatching { Settings.System.getInt(cr, "fan_mode") }.getOrDefault(4)
-                val peak = runCatching { Settings.System.getFloat(cr, "peak_refresh_rate") }.getOrDefault(60f)
-                val k = game?.let { GameProfiles.create(pkg, it.game, it.title) } ?: pkg
-                PerfProfiles.setBaselineIfMissing(ctx, QuickPanelWindow.startPerf, QuickPanelWindow.startFan,
-                    QuickPanelWindow.startMin, QuickPanelWindow.startPeak)
-                val t = keep
-                val bottomOff = ForegroundAppService.screenMode() == 1
-                Profiles.update(k) { c -> c.copy(
-                    perf = if ("perf" in t && Tuners.installed(ctx) == null) PerfMode.ofAyn(perf) else c.perf,
-                    fan = if ("fan" in t) FanMode.values().firstOrNull { it.value == fan } else c.fan,
-                    hz = if ("hz" in t) (if (peak > 90f) 120 else 60) else c.hz,
-                    // 1.3 (GitHub #25): the bottom screen turned off here → off whenever this game is on top
-                    second = if ("bottomoff" in t) (if (bottomOff) SecondScreenPolicy.BLANK else SecondScreenPolicy.DEFAULT) else c.second) }
-                ForegroundAppService.reapplyPerf(); ForegroundAppService.reapplyPolicy()
-                keptAt = PanelShortcuts.touchCount; PanelShortcuts.bottomKept()
-            }, radius = Radii.Control) {
+            if (canKeep) FocusableGlass(onClick = keepIt, radius = Radii.Control) {
                 Text("Keep for $title", color = g.accent, style = MaterialTheme.typography.labelLarge, maxLines = 1,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
             }
-            else if (ownText.isNotEmpty()) FocusableGlass(onClick = {
-                Profiles.update(key) { it.copy(perf = null, fan = null, hz = null, second = SecondScreenPolicy.DEFAULT) }
-                if (GameProfiles.isGame(key)) GameProfiles.removeIfPlain(key)
-                ForegroundAppService.reapplyPerf(); ForegroundAppService.reapplyPolicy(); PanelShortcuts.touched.clear(); keptAt = -1
-                PanelShortcuts.bottomKept()
-            }, radius = Radii.Control) {
+            else if (ownText.isNotEmpty()) FocusableGlass(onClick = useUsual, radius = Radii.Control) {
                 Text("Use my usual", color = g.textSecondary, style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
             }
         }
+    }
+}
+
+/** 1.5.1 (panel polish B2): This app's settings' action in a cell: a compact inner control (fill only, the focus ring inset),
+ *  its text by the fit ladder ([forms]: "Keep for Racing", then "Keep"). 1.5.1 (panel polish round 2, B1): centred in the
+ *  content's height (59 dp; it sat on the 52 dp block). */
+@Composable
+private fun NowAction(forms: List<String>, colour: androidx.compose.ui.graphics.Color, full: Boolean, onClick: () -> Unit) {
+    Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
+        FocusableGlass(onClick = onClick, modifier = Modifier.height(NowWords.BUTTON).widthIn(max = if (full) NowWords.BUTTON_MAX_FULL else NowWords.BUTTON_MAX),
+            radius = Radii.KeyCap, inner = true, contentAlignment = Alignment.Center) {
+            // round-2 review (finding 1, decision b): "Keep for …" in the accent is coloured text on the card: through the
+            // grid's ink (4.5 : 1 on a dark side, as the STATE words), never the raw accent (2.37 : 1 on the light veil)
+            val ink = app.wayfinder.ui.panelInk(LocalGlass.current, colour, app.wayfinder.ui.LocalPanelSurface.current != null)
+            PanelText(forms, TextRole.BODY, ink, Modifier.padding(horizontal = WidgetDims.SLOT_PAD))
+        }
+    }
+}
+
+/**
+ * 1.5.1 (panel polish round 2, B5): Media's line A in a Full row with its seek bar: the title (Value) then "· Artist" (Body,
+ * textSecondary) on the title's baseline, the artist only when at least [MediaWords.ARTIST_MIN] is left after the WHOLE title
+ * (else the title alone, its own "…"). ONE layout node over two texts, no subcomposition.
+ */
+@Composable
+private fun MediaTitleLine(title: String, artist: String) {
+    val g = LocalGlass.current
+    androidx.compose.ui.layout.Layout(contents = listOf(
+        { PanelText(title, TextRole.VALUE, g.textPrimary) },
+        { PanelText("· $artist", TextRole.BODY, g.textSecondary, floor = 1f) },
+    )) { (t, a), c ->
+        val room = if (c.hasBoundedWidth) c.maxWidth else androidx.compose.ui.unit.Constraints.Infinity
+        val pt = t.first().measure(androidx.compose.ui.unit.Constraints(maxWidth = room, maxHeight = c.maxHeight))
+        val gap = MediaWords.ARTIST_GAP.roundToPx()
+        val left = room - pt.width - gap
+        val pa = if (left >= MediaWords.ARTIST_MIN.roundToPx()) a.first().measure(androidx.compose.ui.unit.Constraints(maxWidth = left, maxHeight = c.maxHeight)) else null
+        val base = pt[androidx.compose.ui.layout.FirstBaseline]
+        val h = maxOf(pt.height, pa?.height ?: 0).coerceIn(c.minHeight, c.maxHeight)
+        val w = (pt.width + if (pa != null) gap + pa.width else 0).coerceIn(c.minWidth, room)
+        layout(w, h, mapOf(androidx.compose.ui.layout.FirstBaseline to base)) {
+            pt.place(0, 0)
+            if (pa != null) {
+                val ab = pa[androidx.compose.ui.layout.FirstBaseline]
+                pa.place(pt.width + gap, if (ab == androidx.compose.ui.layout.AlignmentLine.Unspecified || base == androidx.compose.ui.layout.AlignmentLine.Unspecified) 0 else base - ab)
+            }
+        }
+    }
+}
+
+/** 1.5.1 (panel polish B2, Media): its words and measures in a cell (40 dp keys 4 dp apart; the
+ *  app's icon 32 dp a Half row, 32 dp inside the 40 dp Open control a Full row; the seek bar 16 dp, line B). */
+internal object MediaWords {
+    val NONE = listOf("No music or video")
+    val GAP = 8.dp
+    val KEY = 40.dp
+    val KEY_GAP = 4.dp
+    val KEY_ICON = 24.dp
+    val ICON = 32.dp
+    val ICON_SMALL = 32.dp
+    val SEEK = 16.dp
+    /** 1.5.1 (panel polish round 2, B5): the artist beside the title only with this much room after the whole title; the
+     *  gap before its "·". */
+    val ARTIST_MIN = 48.dp
+    val ARTIST_GAP = 6.dp
+    /** 1.5.1 (album art, awaiting a decision): the app's icon on a cover's corner: its plate (Full, Half) and the icon's inset in
+     *  it (a 12 dp icon on a 16 dp plate). The cover takes the app icon's place and size ([ICON], [ICON_SMALL]): inside the
+     *  40 dp Open control the focus ring is drawn behind the content, 2 dp in, so a cover filling the key would hide it. */
+    val PLATE = 16.dp
+    val PLATE_SMALL = 16.dp
+    val PLATE_INSET = 2.dp
+}
+
+/** 1.5.1 (album art): the Media card's picture, [size] square: the track's [cover] when there is one (MediaArt), with the
+ *  app's icon on a frost plate in its bottom-right corner ([plate]; no icon: the cover alone); else the app's icon, else
+ *  the music note (TileIcon, as before). The app's icon is loaded once for both looks (review, finding 6). Drawn in ONE
+ *  node (drawWithCache: the cover's outline and the plate's, both [app.wayfinder.ui.AppIconShape]'s (review, finding 7),
+ *  built once per size, cover and icon); decorative (the Open control says what it does). */
+@Composable
+internal fun MediaCover(cover: androidx.compose.ui.graphics.ImageBitmap?, pkg: String, size: androidx.compose.ui.unit.Dp,
+                        plate: androidx.compose.ui.unit.Dp) {
+    val g = LocalGlass.current
+    val icon = rememberAppIcon(pkg)
+    if (cover == null) { TileIcon(Icons.Rounded.MusicNote, icon, g.textSecondary, size); return }
+    val frost = g.frost
+    val draw = remember(cover, icon, frost, size, plate) {
+        Modifier.size(size).drawWithCache {
+            val w = this.size.width; val h = this.size.height
+            val shape = app.wayfinder.ui.AppIconShape
+            val clip = androidx.compose.ui.graphics.Path().apply { addOutline(shape.createOutline(this@drawWithCache.size, layoutDirection, this@drawWithCache)) }
+            val dst = androidx.compose.ui.unit.IntSize(w.roundToInt(), h.roundToInt())
+            val p = plate.toPx().coerceAtMost(minOf(w, h))
+            val plateOutline = shape.createOutline(androidx.compose.ui.geometry.Size(p, p), layoutDirection, this)
+            val inset = MediaWords.PLATE_INSET.toPx()
+            val iconAt = androidx.compose.ui.unit.IntOffset((w - p + inset).roundToInt(), (h - p + inset).roundToInt())
+            val iconSize = androidx.compose.ui.unit.IntSize((p - 2 * inset).roundToInt().coerceAtLeast(1), (p - 2 * inset).roundToInt().coerceAtLeast(1))
+            onDrawBehind {
+                // the plate inside the cover's rounded outline: nothing drawn past the app icon's shape
+                clipPath(clip) {
+                    drawImage(cover, dstSize = dst, filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium)
+                    if (icon != null) {
+                        translate(w - p, h - p) { drawOutline(plateOutline, frost) }
+                        drawImage(icon, dstOffset = iconAt, dstSize = iconSize, filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium)
+                    }
+                }
+            }
+        }
+    }
+    Box(draw)
+}
+
+/** 1.5.1 (panel polish round 2, B3): a Full row slot's divider: 1 dp of the track, inset 8 dp top and bottom (as
+ *  [app.wayfinder.ui.PanelSlots]'). Drawn outside the slot, no width of its own. 1.5.1 (panel polish round 3, item 5a): in
+ *  the middle of the [NowWords.SLOT_GAP] before it (7.5 dp clear on each side; it was the 8 dp gap, "ClusterTune" touched it). */
+private fun Modifier.nowDivider(g: app.wayfinder.ui.GlassColors): Modifier = drawBehind {
+    val w = PanelLook.DIVIDER.toPx()
+    val inset = PanelLook.DIVIDER_INSET.toPx()
+    if (size.height > 2 * inset) drawRect(g.track, androidx.compose.ui.geometry.Offset(-(NowWords.SLOT_GAP.toPx() + w) / 2f, inset),
+        androidx.compose.ui.geometry.Size(w, size.height - 2 * inset))
+}
+
+/** [NowFullRow]'s last measure of its texts (plain fields, the layout phase only). */
+private class NowRowWidths {
+    var fontScale = Float.NaN
+    var density = Float.NaN
+    var gen = -1
+    var headFull = 0f
+    var headShort = 0f
+    var values = FloatArray(0)
+    var needs = FloatArray(0)
+}
+
+/**
+ * 1.5.1 (panel polish round 3, item 5a): This app's settings a Full row, ONE layout node: the heading block, the three value
+ * blocks, then [trailing] (the action or the chevron, measured first at its own width). The widths come from
+ * [NowWords.split] on the texts' real widths (measured here with the panel's measurer, cached by font scale, density and
+ * language): "Settings for X" whenever it fits beside the values, a long value ("ClusterTune") gets its room. The three
+ * values keep ONE size: a [app.wayfinder.ui.HeroShare] set here to the smallest fit of each value in its own slot (a group
+ * measured against one slot's width would shrink a short value in a narrow slot).
+ */
+@Composable
+private fun NowFullRow(heading: List<String>, forms: List<String>, values: List<Pair<String, String>>, modifier: Modifier,
+                       trailing: @Composable () -> Unit) {
+    val g = LocalGlass.current
+    val measurer = app.wayfinder.ui.LocalPanelMeasurer.current ?: rememberTextMeasurer(cacheSize = 8)
+    val sense = app.wayfinder.ui.LocalWordSense.current
+    val share = remember { app.wayfinder.ui.HeroShare() }
+    val kept = remember(heading, values, measurer, sense) { NowRowWidths() }
+    androidx.compose.ui.layout.Layout(contents = listOf(
+        { app.wayfinder.ui.PanelBlock(lineB = { PanelText(forms, TextRole.CAPTION, g.textTertiary) }) {
+            PanelText(heading, TextRole.VALUE, g.textPrimary) } },
+        { androidx.compose.runtime.CompositionLocalProvider(app.wayfinder.ui.LocalHeroShare provides share) {
+            for ((value, kind) in values) app.wayfinder.ui.PanelBlock(Modifier.nowDivider(g), lineB = {
+                PanelText(kind, TextRole.CAPTION, g.textTertiary)
+            }) { PanelText(value, TextRole.VALUE, g.textPrimary, widest = value) }
+        } },
+        trailing,
+    ), modifier) { (h, vs, t), c ->
+        val row = if (c.hasBoundedWidth) c.maxWidth else 0
+        val tall = if (c.hasBoundedHeight) c.maxHeight else androidx.compose.ui.unit.Constraints.Infinity
+        val pt = t.map { it.measure(androidx.compose.ui.unit.Constraints(maxWidth = row, maxHeight = tall)) }
+        val tw = pt.sumOf { it.width }
+        val gen = app.wayfinder.ui.LangState.gen.intValue
+        if (kept.fontScale != fontScale || kept.density != density || kept.gen != gen) {
+            val st = app.wayfinder.ui.PanelType.styles(fontScale)
+            fun w(s: String, role: TextRole) = measurer.measure(app.wayfinder.ui.tr(s, sense), st[role.ordinal], maxLines = 1,
+                softWrap = false, density = this).size.width.toFloat()
+            kept.headFull = w(heading.first(), TextRole.VALUE); kept.headShort = w(heading.last(), TextRole.VALUE)
+            kept.values = FloatArray(values.size) { i -> w(values[i].first, TextRole.VALUE) }
+            kept.needs = FloatArray(values.size) { i -> maxOf(kept.values[i], w(values[i].second, TextRole.CAPTION)) }
+            kept.fontScale = fontScale; kept.density = density; kept.gen = gen
+        }
+        val parts = NowWords.split(row / density, tw / density, kept.headFull / density, kept.headShort / density,
+            kept.needs.map { it / density })
+        fun px(dp: Float) = kotlin.math.ceil(dp * density - 0.01f).toInt().coerceAtLeast(0)
+        val hp = px(parts[0])
+        val widths = IntArray(vs.size) { i -> px(parts.getOrElse(i + 1) { 0f }) }
+        // the values' ONE size: the smallest fit of each value in its own slot
+        var s = 1f
+        for (i in vs.indices) if (i < kept.values.size)
+            s = minOf(s, app.wayfinder.ui.TextFit.fit(listOf(kept.values[i]), widths[i].toFloat(), TextRole.VALUE, fontScale, 1, number = true).scale)
+        if (share.scale.floatValue != s) share.scale.floatValue = s
+        val ph = h.map { it.measure(androidx.compose.ui.unit.Constraints(minWidth = hp, maxWidth = hp, maxHeight = tall)) }
+        val pv = vs.mapIndexed { i, m -> m.measure(androidx.compose.ui.unit.Constraints(minWidth = widths[i], maxWidth = widths[i], maxHeight = tall)) }
+        val height = if (c.hasBoundedHeight) c.maxHeight else (ph + pv + pt).maxOfOrNull { it.height } ?: 0
+        val gap = NowWords.SLOT_GAP.roundToPx()
+        layout(row, height) {
+            ph.forEach { it.place(0, 0) }
+            var x = hp
+            pv.forEach { p -> x += gap; p.place(x, 0); x += p.width }
+            pt.forEach { it.place(row - tw, 0) }
+        }
+    }
+}
+
+/** 1.5.1 (panel polish B2, This app's settings): its words and measures in a cell. Pure (PanelNowTest). */
+internal object NowWords {
+    /** Nothing in front (no final period), then its short form. */
+    val EMPTY = listOf("Open a game to save its settings", "Open a game")
+    const val USUAL = "Use my usual"
+    /** The card's heading: "Settings for Racing" (the game's title, else the app's label). */
+    fun heading(title: String): String = "Settings for $title"
+    /** 1.5.1 (panel polish round 2, B3): the heading's forms, longest first: "Settings for Racing", then "Racing" (a name,
+     *  not a catalogue entry: it gives way before the text shrinks). */
+    fun headings(title: String): List<String> = listOf(heading(title), title)
+    /** What A opens on a card with nothing to keep, for TalkBack: "Opens Games" (the Hub's page of every app). */
+    fun opens(page: String): String = "Opens $page"
+    /** The action that keeps the changes: "Keep for Racing", then "Keep". Review fix (phase B2): a Full row says "Keep" only
+     *  (its heading already names the game; "Keep for Racing" took the heading's room: "Settings f…"). */
+    fun keep(title: String, full: Boolean = false): List<String> = if (full) listOf(KEEP) else listOf("Keep for $title", KEEP)
+    const val KEEP = "Keep"
+    /** Where its settings come from, longest first: "Its own · High · fan quiet", "Its own"; "From RetroArch · …",
+     *  "From RetroArch"; "Your usual settings", "Your usual". The last form is the short one a Full row shows.
+     *  1.5.1 (panel polish round 3, item 5b): with nothing of its own, [usual] (the settings in effect, [usual]) goes first:
+     *  "Your usual · High · fan quiet · 60 Hz" (a Half row had 75 dp empty); empty (Pulse, or nothing known) = no such form.
+     *  Revert: drop that first form. */
+    fun source(own: String, eff: String, app: String, usual: String = ""): List<String> = when {
+        own.isNotEmpty() -> listOf("Its own · $own", "Its own")
+        eff.isNotEmpty() -> listOf("From $app · $eff", "From $app")
+        usual.isNotEmpty() -> listOf("Your usual · $usual", USUAL_SETTINGS, USUAL_SHORT)
+        else -> listOf(USUAL_SETTINGS, USUAL_SHORT)
+    }
+    const val USUAL_SETTINGS = "Your usual settings"
+    const val USUAL_SHORT = "Your usual"
+    /** 1.5.1 (panel polish round 3, item 5b): the usual settings in effect as one piece of [source], the format of the card's
+     *  own ("High · fan quiet · 60 Hz"): the mode only without a tuner (null [mode]), unknown pieces ("…") left out; Pulse
+     *  (it sets the fan and the refresh rate) = "" (no values form). Pure (PanelPolishRound3Test). */
+    fun usual(mode: String?, fan: String?, hz: String?, pulse: Boolean): String =
+        if (pulse) "" else listOfNotNull(mode?.takeIf { it != "…" }, fan?.takeIf { it != "…" }?.let { "fan ${it.lowercase()}" },
+            hz?.takeIf { it != "…" }).joinToString(" · ")
+    /** The forms line B shows: a Full row with settings of its own (or the app's) only the short one, its slots carry the
+     *  values; with none, "Your usual settings", "Your usual" (the slots carry the values: round 3 drops the values form
+     *  there). Round-2 review (finding 7). */
+    fun sourceForms(source: List<String>, full: Boolean, own: String, eff: String): List<String> = when {
+        full && (own.isNotEmpty() || eff.isNotEmpty()) -> source.takeLast(1)
+        full -> source.takeLast(2)
+        else -> source
+    }
+    /** A Full row's three slots: (value, its name); an unknown value = "…". */
+    fun values(mode: String?, fan: String?, hz: String?): List<Pair<String, String>> =
+        listOf((mode ?: "…") to "Performance", (fan ?: "…") to "Fan", (hz ?: "…") to "Refresh rate")
+    /** The action's height and widest (a Half row, a Full row); the chevron of a card with nothing to keep. */
+    val BUTTON = 40.dp
+    val BUTTON_MAX = 96.dp
+    val BUTTON_MAX_FULL = 96.dp
+    val CHEVRON = 20.dp
+    /** 1.5.1 (panel polish round 3, item 5a): a Full row's measured slots (the fixed 88 dp slots are gone: "ClusterTune" at
+     *  1.1 touched its divider and "Settings for" was dropped with room to spare). The gap between the heading and each value
+     *  (its divider in the middle: 7.5 dp clear on each side), a value's least width, the heading's least width. */
+    val SLOT_GAP = 16.dp
+    val VALUE_MIN = 64.dp
+    val HEAD_MIN = 100.dp
+    /**
+     * 1.5.1 (panel polish round 3, item 5a): a Full row's widths in dp, [head, v1, v2, v3]. [row] = the content's width,
+     * [trailing] = the action's or the chevron's width (measured first), [headFull] / [headShort] = "Settings for X" / "X"
+     * in Value, [values] = each value's need (the wider of its value in Value and its name in Caption). Each need is at least
+     * [VALUE_MIN]; the heading takes its full form when it fits beside the needs, else its short one, else what is left
+     * (at least [HEAD_MIN]); the values get their needs and share what is left equally, or shrink in proportion when short
+     * (their one size and "…" handle it). Gaps: [SLOT_GAP] between the parts, [PanelLook.COL_GAP] before the trailing part.
+     * Pure (PanelPolishRound3Test).
+     */
+    fun split(row: Float, trailing: Float, headFull: Float, headShort: Float, values: List<Float>): List<Float> {
+        val avail = row - trailing - values.size * SLOT_GAP.value - PanelLook.COL_GAP.value
+        val needs = values.map { maxOf(it, VALUE_MIN.value) }
+        val sum = needs.sum()
+        val head = when {
+            headFull + sum <= avail -> headFull
+            headShort + sum <= avail -> headShort
+            else -> maxOf(HEAD_MIN.value, avail - sum)
+        }
+        val rest = avail - head
+        val vs = if (rest >= sum) { val extra = (rest - sum) / needs.size.coerceAtLeast(1); needs.map { it + extra } }
+            else { val k = if (sum > 0f) (rest / sum).coerceAtLeast(0f) else 0f; needs.map { it * k } }
+        return listOf(head) + vs
     }
 }
 
@@ -622,30 +1032,177 @@ private fun CardRow(id: String, shown: Boolean, first: Boolean, last: Boolean) {
 internal fun MediaCard(live: Boolean = true, modifier: Modifier = Modifier.fillMaxWidth()) {
     val g = LocalGlass.current
     val ctx = LocalContext.current
-    var now by remember { mutableStateOf<MediaNow.Now?>(null) }
+    // the debug gallery's fixed track (no root read at all); null = live (always, in the panel)
+    val sample = LocalWidgetSample.current
+    var now by remember { mutableStateOf<MediaNow.Now?>(sample?.media?.now) }
+    // review fix (phase B2): read once yet? Not yet = placeholders in a cell, never "No music or video" (it flashed on
+    // every opening over music playing, until the first root read)
+    // 1.5.1 (panel polish round 2, A17): the gallery's loading state is not read yet either (its placeholders, not "No music")
+    var readOnce by remember { mutableStateOf(sample != null && !sample.loading) }
     var tick by remember { mutableStateOf(0) }
     // 1.5-beta3 final review: in a cell its own size says (the Add list's preview of a Media not on the panel yet)
     val small = LocalCellSize.current?.let { it == CellSize.S2x1 } ?: (PanelCards.sizeOf("media") == CardSize.SMALL)
+    // 1.5.1 (panel): GitHub #153 ask, the seek bar: the read's timing (one root read, as before: MediaNow.readLive)
+    var timing by remember { mutableStateOf<MediaNow.Live?>(sample?.media) }
+    // 1.5.1 (page fade-through): a page only passing by (L1 / R1 twice, quick) never starts the root read: on a page coming
+    // in, the first read waits the old page's fade out, and no read runs while the page is going (back to it: it reads)
+    val motion = LocalPageMotion.current
     LaunchedEffect(tick) {
-        while (true) { now = withContext(Dispatchers.IO) { MediaNow.read() }; if (!live) break; delay(2000) }
+        if (sample != null) return@LaunchedEffect
+        if (motion != null && motion.entering()) delay(PanelDims.PAGE_OUT_MS.toLong())
+        while (true) {
+            if (motion != null) androidx.compose.runtime.snapshotFlow { motion.leaving() }.first { !it }
+            val r = withContext(Dispatchers.IO) { MediaNow.readLive() }; now = r?.now; timing = r; readOnce = true
+            // 1.5.1 (album art): the shown track's cover asked for (MediaArt: when due, the helper connected); nothing plays: none
+            if (sample == null && MediaArt.ON) r?.now?.let { MediaArt.want(it.app, it.title) } ?: MediaArt.clear()
+            if (!live) break; delay(2000)
+        }
     }
     val n = now
     val appLabel = remember(n?.app) {
         n?.app?.let { p -> runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(p, 0)).toString() }.getOrDefault(p) }
     }
-    fun press(code: Int) { MediaNow.key(ctx, code); tick++ }
+    // 1.5.1 (final review): a seek still waiting (COMMIT_MS) is dropped by Previous / Next and by a new track, else the old
+    // spot landed on the next track
+    var commit by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun press(code: Int) {
+        if (code != KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) { commit?.cancel(); commit = null }
+        MediaNow.key(ctx, code); tick++
+    }
     // 1.5-beta4 (GitHub #153): a player at work with no title ([MediaNow.parse]): its app's name in the title's place
     val title = n?.let { it.title.ifEmpty { appLabel ?: it.app } }
-    GlassPanel(modifier, radius = Radii.Card) { CellCentre {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+    // 1.5.1 (panel): GitHub #153 ask, the track's length and whether its player can jump (MediaTool, root, once a track;
+    // Full size and the live card only), the value picked until the player reports it, and the clock the bar moves on
+    var info by remember { mutableStateOf<MediaSeek.Info?>(null) }
+    var refused by remember { mutableStateOf<String?>(null) }
+    var pending by remember { mutableStateOf<Long?>(null) }
+    var pendingAt by remember { mutableStateOf(0L) }
+    var clockNow by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
+    val track = n?.let { it.app + "\u0000" + it.title }
+    val trackNow by androidx.compose.runtime.rememberUpdatedState(track)
+    // 1.5.1 (album art): the track's cover (the gallery's own picture; never a live read there), null = the app's icon
+    val cover = if (sample != null) sample.mediaCover else MediaArt.cover(track)
+    LaunchedEffect(track, live, small) {
+        commit?.cancel(); commit = null   // 1.5.1 (final review): the track changed, its waiting seek goes
+        info = null; pending = null
+        if (sample != null) { info = sample.mediaInfo; return@LaunchedEffect }
+        val app = n?.app
+        if (app != null && live && !small) {
+            val shownAt = android.os.SystemClock.elapsedRealtime()
+            info = withContext(Dispatchers.IO) { MediaNow.info(ctx, app) }
+            // 1.5.1 (review): no length yet (the player sets it a second after the title while buffering): read again at
+            // MediaSeek.LENGTH_RETRY_AT, 3 tries at most, until one is known. Only info changes (a picked seek stays); a new
+            // track cancels this effect, and its tries with it
+            var retries = 0
+            while (true) {
+                val wait = MediaSeek.lengthRetryWait(retries, android.os.SystemClock.elapsedRealtime() - shownAt, info) ?: break
+                delay(wait); retries++
+                // 1.5.1 (review): no root read while the page is going (as readLive); back to it, the try goes on
+                if (motion != null) androidx.compose.runtime.snapshotFlow { motion.leaving() }.first { !it }
+                withContext(Dispatchers.IO) { MediaNow.info(ctx, app) }?.let { info = it }
+            }
+        }
+    }
+    val dur = info?.duration ?: 0L
+    val bar = n != null && MediaSeek.showBar(dur, small, live) && refused != track
+    LaunchedEffect(bar) { while (bar) { clockNow = android.os.SystemClock.elapsedRealtime(); delay(1000) } }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val read = timing?.let { MediaSeek.positionAt(it.position, it.updated, it.speed, it.now.playing, clockNow, dur) } ?: 0L
+    val position = MediaSeek.shown(pending, pendingAt, read, clockNow)
+    // a seek sent COMMIT_MS after the last change (a drag or a held key sends one); refused: a pill, no bar for that track.
+    // 1.5.1 (final review): only "ERR cannot seek" means the player can't jump (pill, no bar for that track); any other
+    // failure (the bridge, no answer) says so and keeps the bar. A track changed meanwhile: nothing is sent
+    fun pick(f: Float) {
+        val app = n?.app ?: return
+        val ms = MediaSeek.toMs(f, dur)
+        val key = track
+        pending = ms; pendingAt = android.os.SystemClock.elapsedRealtime(); clockNow = pendingAt
+        commit?.cancel()
+        commit = scope.launch {
+            delay(MediaSeek.COMMIT_MS)
+            if (trackNow != key) { pending = null; return@launch }
+            when (withContext(Dispatchers.IO) { MediaNow.seek(ctx, app, ms) }) {
+                MediaSeek.SeekResult.DONE -> { pendingAt = android.os.SystemClock.elapsedRealtime(); tick++ }
+                MediaSeek.SeekResult.CANNOT_SEEK -> { refused = key; pending = null; panelPill("This player can't jump to a spot") }
+                MediaSeek.SeekResult.FAILED -> { pending = null; panelPill("Couldn't jump to that spot") }
+            }
+        }
+    }
+    // a one-row cell: the bar takes the artist / app line's place (MediaSeek.barReplacesSecondLine)
+    val inCell = LocalCellSize.current != null
+    val density = LocalDensity.current
+    var cellDp by remember { mutableStateOf<Float?>(null) }
+    val barOnly = bar && MediaSeek.barReplacesSecondLine(cellDp.takeIf { inCell })
+    // 1.5.1 (panel polish B2, Media): in a cell, anchored at the top. Half row: the playing app's icon, the track over
+    // the artist (else the app), Play / pause. Full row: the app's icon is the Open control (no "Open" pill), the track over
+    // the artist or the seek bar, Previous / Play / Next. Nothing known: the empty state alone (no Play: it resumed a player
+    // nobody could see). Every control an inner one (fill only), the icons in the text colour (no accent)
+    if (inCell) {
+        GlassPanel(modifier, radius = Radii.Card) {
+            // 1.5.1 (panel polish round 2, B1): the row the content's full height (59 dp): the keys and the Open control centred
+            // in it, the text block still anchored at the top (its baselines line up with the row's other cards)
+            Row(Modifier.panelPadding().fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MediaWords.GAP)) {
+                if (n == null && !readOnce) app.wayfinder.ui.PanelBlock(Modifier.weight(1f).fillMaxHeight(), lineB = {
+                    app.wayfinder.ui.PanelLoading(TextRole.CAPTION, app.wayfinder.ui.PanelLook.PH_CAPTION_W)
+                }) { app.wayfinder.ui.PanelLoading(TextRole.VALUE, app.wayfinder.ui.PanelLook.PH_VALUE_W) }
+                else if (n == null) Box(Modifier.weight(1f)) { EmptyBlock(Icons.Rounded.MusicNote, MediaWords.NONE) }
+                else {
+                    val second = n.artist ?: appLabel ?: n.app
+                    val open = { ForegroundAppService.open(OpenTargets.app(n.app)); QuickPanelWindow.close() }
+                    if (small) Box(contentAlignment = Alignment.Center) {
+                        MediaCover(cover, n.app, MediaWords.ICON_SMALL, MediaWords.PLATE_SMALL)
+                    }
+                    else FocusableGlass(onClick = open, modifier = Modifier.size(MediaWords.KEY).semantics {
+                        contentDescription = app.wayfinder.ui.tr("Open ${appLabel ?: n.app}") },
+                        radius = Radii.KeyCap, inner = true, contentAlignment = Alignment.Center) {
+                        MediaCover(cover, n.app, MediaWords.ICON, MediaWords.PLATE)
+                    }
+                    // 1.5.1 (panel polish round 2, B5): a Full row with its seek bar on line B keeps the artist beside the
+                    // title ("Title · Artist", when 48 dp are left after the whole title); without the bar, line B says it
+                    val besideTitle = !small && bar
+                    app.wayfinder.ui.PanelBlock(Modifier.weight(1f).fillMaxHeight(), lineB = {
+                        if (!small && bar) MediaSeekBar(position, dur, MediaSeek.canSeek(info?.actions), ::pick)
+                        else PanelText(second, TextRole.CAPTION, g.textTertiary)
+                    }) {
+                        if (besideTitle && n.artist != null) MediaTitleLine(title ?: n.app, n.artist)
+                        else PanelText(title ?: n.app, TextRole.VALUE, g.textPrimary)
+                    }
+                    val keys = if (small) listOf(Triple(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, if (n.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play or pause"))
+                    else listOf(
+                        Triple(KeyEvent.KEYCODE_MEDIA_PREVIOUS, Icons.Rounded.SkipPrevious, "Previous"),
+                        Triple(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, if (n.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play or pause"),
+                        Triple(KeyEvent.KEYCODE_MEDIA_NEXT, Icons.Rounded.SkipNext, "Next"),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(MediaWords.KEY_GAP)) {
+                        for ((code, icon, what) in keys) FocusableGlass(onClick = { press(code) }, modifier = Modifier.size(MediaWords.KEY),
+                            radius = Radii.KeyCap, inner = true, contentAlignment = Alignment.Center) {
+                            Icon(icon, what, tint = g.textPrimary, modifier = Modifier.size(MediaWords.KEY_ICON))
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+    GlassPanel(modifier.then(if (inCell) Modifier.onSizeChanged { cellDp = with(density) { it.height.toDp().value } } else Modifier),
+        radius = Radii.Card) { CellCentre {
+        // 1.5.1 (phase B): in a cell the one padding (12 / 8) and the panel's text roles (the track in Body, the second line in
+        // Caption: fixed line heights, so the two lines and the seek bar keep inside 59 dp at font scale 1.1); no title row (the
+        // keys are 40 dp: 16 + 6 + 40 > 59). The old panel keeps its look
+        Row(if (inCell) Modifier.panelPadding() else Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Text((title ?: "No music or video") + if (small && n?.artist != null) " · ${n.artist}" else "",
                     color = if (n == null) g.textTertiary else g.textPrimary,   // build 18 (E10, V04)
-                    style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                if (n != null && !small && (n.title.isNotEmpty() || n.artist != null))
+                    style = if (inCell) app.wayfinder.ui.PanelType.style(app.wayfinder.ui.TextRole.BODY) else MaterialTheme.typography.titleSmall,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (!barOnly && n != null && !small && (n.title.isNotEmpty() || n.artist != null))   // 1.5.1 (panel): barOnly
                     Text(listOfNotNull(n.artist, appLabel.takeIf { n.title.isNotEmpty() }).joinToString(" · "), color = g.textSecondary,
-                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    style = if (inCell) app.wayfinder.ui.PanelType.style(app.wayfinder.ui.TextRole.CAPTION) else MaterialTheme.typography.bodySmall,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                // 1.5.1 (panel): GitHub #153 ask, the seek bar (a player that can't jump: a thin line that only shows)
+                if (bar) MediaSeekBar(position, dur, MediaSeek.canSeek(info?.actions), ::pick)
             }
             // its own controls always work (media keys don't reach playback on another device)
             if (n != null && !small) FocusableGlass(onClick = {
@@ -669,7 +1226,31 @@ internal fun MediaCard(live: Boolean = true, modifier: Modifier = Modifier.fillM
     } }
 }
 
-/** 1.5-beta3 (SPEC 2.2): in a grid cell the content is centred vertically in the cell; elsewhere (the old panel) as it was. */
+/** 1.5.1 (panel): GitHub #153 ask, the Media card's seek bar: a slim slider at [position] of [dur] ms, with "1:23 / 3:45"
+ *  beside it. Touch: tap or drag; the controller: the panel's slider keys (A, then Left / Right by 10 s, held repeats, A or
+ *  B ends). [seekable] false (the player has no seek): a thin line that only shows, not focusable. */
+@Composable
+private fun MediaSeekBar(position: Long, dur: Long, seekable: Boolean, onPick: (Float) -> Unit) {
+    val g = LocalGlass.current
+    // 1.5.1 (panel polish B2): in a cell it is the one-row block's line B (16 dp): no gap above, the clock in the Caption role
+    val inCell = LocalCellSize.current != null
+    Row(Modifier.fillMaxWidth().padding(top = if (inCell) 0.dp else 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val f = MediaSeek.toFraction(position, dur)
+        // 1.5.1 (final review): TalkBack says "1:23 of 3:45" (it said "out of")
+        if (seekable) GlassSlider(f, Modifier.weight(1f).semantics { contentDescription = app.wayfinder.ui.tr("Playback position"); stateDescription = app.wayfinder.ui.tr("${MediaSeek.clock(position)} of ${MediaSeek.clock(dur)}") },
+            step = MediaSeek.stepFraction(dur), height = if (inCell) MediaWords.SEEK else 18.dp, onChange = onPick)
+        else Box(Modifier.weight(1f).height(4.dp).clip(androidx.compose.foundation.shape.CircleShape).background(g.track)
+            .clearAndSetSemantics { contentDescription = app.wayfinder.ui.tr("Playback position"); stateDescription = app.wayfinder.ui.tr("${MediaSeek.clock(position)} of ${MediaSeek.clock(dur)}") }) {
+            Box(Modifier.fillMaxWidth(f).fillMaxHeight().background(g.accent))
+        }
+        Text("${MediaSeek.clock(position)} / ${MediaSeek.clock(dur)}", color = g.textTertiary,
+            style = if (inCell) app.wayfinder.ui.PanelType.style(TextRole.CAPTION) else MaterialTheme.typography.labelSmall, maxLines = 1,
+            modifier = Modifier.clearAndSetSemantics { })
+    }
+}
+
+/** 1.5-beta3: in a grid cell the content is centred vertically in the cell; elsewhere (the old panel) as it was. */
 @Composable
 internal fun CellCentre(content: @Composable () -> Unit) {
     if (LocalCellSize.current == null) content()
@@ -761,14 +1342,7 @@ internal fun ScreenModeCard(first: FocusRequester, close: () -> Unit, modifier: 
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) { kotlinx.coroutines.delay(500); mode = ForegroundAppService.screenMode() }
     }
-    // 1.5-beta3 (SPEC 2.2): [modifier] = the cell in the grid (the control centred in it); the old panel: its full width
-    Box(modifier, contentAlignment = Alignment.Center) {
-    GlassSegmentedControl(
-        options = ScreenMode.values().map { it.label },
-        selectedIndex = mode,
-        modifier = Modifier.fillMaxWidth().focusRequesterSafe(first),
-        collapse = false,
-    ) { i ->
+    val pick = { i: Int ->
         mode = i
         PanelShortcuts.touchBottom()   // 1.3 (GitHub #25): "Keep for <game>" can remember it
         // "Top only" blanks THIS screen: close first, or the panel would sit invisible
@@ -778,7 +1352,35 @@ internal fun ScreenModeCard(first: FocusRequester, close: () -> Unit, modifier: 
             close(); ForegroundAppService.later(300) { ForegroundAppService.setScreenMode(i) }
         } else ForegroundAppService.setScreenMode(i)
     }
+    // 1.5.1 (panel polish B2, Screen modes): in a cell ONE segmented track (37 dp, under the card's title row): each
+    // mode its screens' picture and its short name ("Both", "Top", "Bottom"; TalkBack the long ones), the chosen one in the
+    // accent with a check. The old panel keeps its control
+    if (LocalCellSize.current != null) {
+        Box(modifier, contentAlignment = Alignment.TopStart) {
+            app.wayfinder.ui.PanelSegments(ScreenModeWords.SHORT, mode, pick, Modifier.focusRequesterSafe(first), height = ScreenModeWords.TRACK,
+                spoken = remember { ScreenMode.values().map { it.label } }) { i, tint ->
+                app.wayfinder.ui.PanelScreenGlyph(ScreenModeWords.LIT[i], tint)
+            }
+        }
+        return
     }
+    // 1.5-beta3: [modifier] = the cell in the grid (the control centred in it); the old panel: its full width
+    Box(modifier, contentAlignment = Alignment.Center) {
+    GlassSegmentedControl(
+        options = ScreenMode.values().map { it.label },
+        selectedIndex = mode,
+        modifier = Modifier.fillMaxWidth().focusRequesterSafe(first),
+        collapse = false,
+    ) { i -> pick(i) }
+    }
+}
+
+/** 1.5.1 (panel polish B2): Screen modes in a cell: the modes' short names (existing entries, in [ScreenMode]'s order), the
+ *  screens each lights, the track's height (22 + 37 = 59 dp under the title row). Pure. */
+internal object ScreenModeWords {
+    val SHORT = listOf("Both", "Top", "Bottom")
+    val LIT = listOf(app.wayfinder.ui.ScreenLit.BOTH, app.wayfinder.ui.ScreenLit.TOP, app.wayfinder.ui.ScreenLit.BOTTOM)
+    val TRACK = 37.dp
 }
 
 private fun Modifier.focusRequesterSafe(r: FocusRequester) = this.focusRequester(r)
@@ -817,7 +1419,8 @@ private fun TilesGrid(close: () -> Unit) {
     val refresh: (Long) -> Unit = { ms -> ForegroundAppService.later(ms) { tick++ } }
     val all = PanelShortcuts.tiles(ctx, close, after, refresh)
     val chosen = PanelShortcuts.chosen(ctx).filter { PanelShortcuts.allowed(it) }.mapNotNull { all[it] }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // phase B review: the tiles' names share one text measurer (not one each)
+    app.wayfinder.ui.PanelMeasurerProvider { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         chosen.chunked(4).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { t -> TileView(t, Modifier.weight(1f)) }
@@ -825,7 +1428,7 @@ private fun TilesGrid(close: () -> Unit) {
             }
         }
         if (chosen.isEmpty()) Text("No shortcuts: press Arrange above to add some.", color = LocalGlass.current.textTertiary, style = MaterialTheme.typography.bodySmall)
-    }
+    } }
 }
 
 @Composable
@@ -833,29 +1436,74 @@ internal fun TileView(t: PanelTile, modifier: Modifier) {
     val g = LocalGlass.current
     // build 18 (E10, V05): an "on" tile is washed with the accent under its glass (its value was the only accent: blue words
     // barely read on the glass)
-    FocusableGlass(onClick = t.action, modifier = modifier.height(64.dp), radius = Radii.Row,
+    // 1.5.1 (phase B): in a cell the card radius, as every widget (the old panel's tiles keep theirs)
+    val inCell = LocalCellSize.current != null
+    if (inCell) { CellTile(t, modifier); return }
+    FocusableGlass(onClick = t.action, modifier = modifier.height(64.dp), radius = if (inCell) Radii.Card else Radii.Row,
         well = if (t.on) g.accent.copy(alpha = 0.14f) else androidx.compose.ui.graphics.Color.Unspecified) {
-        Column(Modifier.fillMaxSize().alpha(if (t.disabled) 0.5f else 1f).padding(horizontal = 4.dp, vertical = 4.dp),
+        // 64 - 8 = 56 dp inside: icon 20 + label 2 x 18, or icon 20 + 2 + label 18 + value 16
+        Column(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            TileIcon(t.icon, t.pkg, if (t.on) g.accent else g.textSecondary, 20.dp)
-            // QA2: a label too wide for the tile (large font: "Keyboard &…") shrinks to fit instead of being cut. Build 18 (E2,
-            // pF11): the catalog's names are longer ("Close background apps") — a tile without a value line wraps them on two
-            // lines first; one with a value keeps one line (the 64 dp tile has no room for three)
-            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val m = androidx.compose.ui.text.rememberTextMeasurer()
-                val base = MaterialTheme.typography.labelMedium
-                val w = m.measure(app.wayfinder.ui.tr(t.label), base).size.width.toFloat()
-                val room = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
-                val lines = if (t.value == null && w > room) 2 else 1
-                val scale = if (w > room * lines && w > 0f) (room * lines / w).coerceAtLeast(0.7f) else 1f
-                Text(t.label, color = g.textPrimary, style = base.copy(fontSize = base.fontSize * scale, letterSpacing = base.letterSpacing * scale),
-                    maxLines = lines, softWrap = lines > 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            // 1.5.1 (phase B, disabled state): the icon and the label dimmed; the value (its reason) stays readable
+            Box(Modifier.dimmed(t.disabled)) { TileIcon(t.icon, t.pkg, if (t.on) g.accent else g.textSecondary, PanelLook.TILE_ICON) }
+            // QA2 / build 18 (E2): a long name ("Close background apps") takes two lines when there is no value, else one; then
+            // it shrinks (to 85 %), then "…" (the fit ladder, PanelText: one layout node, the panel's one measurer)
+            PanelText(t.label, TextRole.BODY, g.textPrimary, Modifier.dimmed(t.disabled), lines = if (t.value == null) 2 else 1,
+                align = TextAlign.Center, fillWidth = true)
+            if (t.value != null) {
+                Spacer(Modifier.height(TILE_VALUE_GAP))
+                PanelText(t.value, TextRole.CAPTION, g.textSecondary, align = TextAlign.Center, fillWidth = true)
             }
-            // the value in the secondary text colour, semi-bold when on (the icon keeps the accent)
-            if (t.value != null) Text(t.value, color = g.textSecondary, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                fontWeight = if (t.on) androidx.compose.ui.text.font.FontWeight.SemiBold else null)
         }
     }
+}
+
+/** The gap between a tile's label and its value (20 + 2 + 18 + 16 = 56 dp inside). */
+private val TILE_VALUE_GAP = 2.dp
+
+/**
+ * 1.5.1 (panel polish B2, Shortcut tiles): a tile in a cell of the grid, in ONE fixed rhythm (nothing re-centres by
+ * its line count, so the names of a row share a baseline): the 20 dp icon 10 dp from the top, 4 dp, the name (Body, its
+ * 18 dp line; two lines from the same first line when there is no value), 2 dp, the value (Caption, 16 dp).
+ *  - A mode tile ([PanelTile.mode]: Performance, Fan, Refresh rate) and an action tile: a neutral icon, no well, the value
+ *    in textSecondary ("Off" in textTertiary).
+ *  - An on tile: the On look: the accent icon, the accent well, its value in the STATE role in the accent.
+ *  - Disabled: no alpha: the name in textSecondary, the icon in textTertiary with the slash, its reason in textTertiary.
+ */
+@Composable
+private fun CellTile(t: PanelTile, modifier: Modifier) {
+    val g = LocalGlass.current
+    val off = t.disabled
+    val lit = t.on && !t.mode && !off
+    FocusableGlass(onClick = t.action, modifier = modifier, radius = Radii.Card,
+        well = if (lit) app.wayfinder.ui.PanelToggleLook.well(g, true) else androidx.compose.ui.graphics.Color.Unspecified) {
+        Column(Modifier.fillMaxSize().padding(horizontal = TileRhythm.PAD, vertical = TileRhythm.PAD), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.height(TileRhythm.ICON_TOP))
+            val tint = when { off -> g.textTertiary; lit -> g.accent; else -> g.textSecondary }
+            Box(Modifier.size(PanelLook.TILE_ICON).slashed(off, tint)) { TileIcon(t.icon, t.pkg, tint, PanelLook.TILE_ICON) }
+            Spacer(Modifier.height(TileRhythm.NAME_GAP))
+            // 1.5.1 (panel polish round 2, B10, R1): a tile's name never shrinks (a row of tiles kept one size); too wide: "…"
+            PanelText(t.label, TextRole.BODY, if (off) g.textSecondary else g.textPrimary, lines = if (t.value == null) 2 else 1,
+                align = TextAlign.Center, fillWidth = true, floor = 1f)
+            if (t.value != null) {
+                Spacer(Modifier.height(TILE_VALUE_GAP))
+                when {
+                    off -> PanelText(t.value, TextRole.CAPTION, g.textTertiary, align = TextAlign.Center, fillWidth = true)
+                    lit -> PanelText(t.value, TextRole.STATE, g.accent, align = TextAlign.Center, fillWidth = true)
+                    else -> PanelText(t.value, TextRole.CAPTION, if (t.value == app.wayfinder.ui.PanelToggleLook.OFF) g.textTertiary else g.textSecondary,
+                        align = TextAlign.Center, fillWidth = true)
+                }
+            }
+        }
+    }
+}
+
+/** A cell tile's rhythm: 4 dp padding, the icon's top 10 dp from the tile's (6 + 4), 4 dp before the name
+ *  (4 + 6 + 20 + 4 + 18 + 2 + 16 = 70 of 75 dp). */
+private object TileRhythm {
+    val PAD = 4.dp
+    val ICON_TOP = 6.dp
+    val NAME_GAP = 4.dp
 }
 
 /** Global (not per-app) versions of AYN's quick settings, written the way AYN applies them. */

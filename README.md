@@ -21,7 +21,7 @@ press away, all without leaving your game.
 https://github.com/user-attachments/assets/226f78aa-bb8b-410a-bae7-4842b72444f0
 
 > [!NOTE]
-> **ClusterTune, Pulse, SleepManager and other Thor apps:** Since 1.4, Wayfinder leaves the CPU to ClusterTune and Pulse, so they can stay installed together. With SleepManager, Wayfinder's sleep actions and lid guard stay off unless you turn them on. And if another app does the same job as a part of Wayfinder (Mjolnir, BiFrost, OdinTools), the Hub tells you what to do. If ClusterTune and Wayfinder gave you trouble before, restart your Thor once after updating.
+> **ClusterTune, Pulse, SleepManager and other Thor apps:** Since 1.4, Wayfinder leaves the CPU to ClusterTune and Pulse, and since 1.5.1 to any app holding the CPU limits, so they can stay installed together. With SleepManager, Wayfinder's sleep actions and lid guard stay off unless you turn them on. And if another app does the same job as a part of Wayfinder (Mjolnir, BiFrost, OdinTools), the Hub tells you what to do. If ClusterTune and Wayfinder gave you trouble before, restart your Thor once after updating.
 
 ## Highlights
 
@@ -201,7 +201,7 @@ Tap a section to open it. Step-by-step help for each is in the [wiki](https://gi
   details you pick, performance, battery, temperatures, frame rate, media, controllers, app pairs and more
 - Shortcut tiles: Wayfinder, Android and AYN switches (bypass charging, 80 % charge limit, L2 / R2 mode…), a
   ClusterTune tile, plus tiles that open an app, an app pair or a Wayfinder page
-- Arrange right on the panel: move, add and resize
+- Arrange right on the panel: move, add and resize, and add pages of your own
 - "Keep for this game": performance, fan, refresh rate and the bottom screen
 
 </details>
@@ -277,22 +277,19 @@ Tap a section to open it. Step-by-step help for each is in the [wiki](https://gi
 </details>
 
 <details>
-<summary><b>New in 1.5</b></summary>
+<summary><b>New in 1.5.1</b></summary>
 
-- **Bluetooth and USB controllers**, read by Wayfinder itself: every button and stick, rumble, motion aim, the Thor's
-  buttons on each one, its own page and its own Game controls
-- **Mouse mode**: a pointer any controller moves, also on a TV
-- **Swipe to type**, and **Japanese, Chinese and Korean** keyboards
-- **A new look**: Glass or Plain, colour sets, keyboard looks, your own colours for every button
-- **Help on every setting**: a "?" (or Y) opens the whole explanation
-- **Game controls rebuilt**: settings beside the drawing, Flick stick, a button that touches the screen, a stick that
-  presses buttons
-- **The quick panel** in pages of widgets and shortcuts, a ClusterTune tile, and on the TV when docked
-- **One screen and TV** (lightly tested), **EQ import**, screen recording with the game's sound, the **Wi-Fi scanner
-  guard** and a **low battery blink** on the stick lights
-- **Screen log** in Help & status: what the screens did lately, and Copy report for a bug report
+- **Quick panel**: pages of your own, a cleaner look for every widget, album art and a seek bar on the Media card, and
+  Home on a controller opens it
+- **Gentler memory killer** (off by default): Android waits longer before closing apps for memory while a game loads,
+  and the Screen log says what it closed
+- **Rest the battery by itself**: plugged in, Direct power comes on at the level you pick
+- **Keyboard**: half-screen keys on one screen or a TV, a clipboard page, a Show the keyboard combo, better Japanese
+  word order
+- **Keyboard & mouse**: a scroll strip, plus and minus buttons where you want them, and keys you set by pressing them
+- Performance settings step aside for any app holding the CPU limits, and many fixes
 
-Settings that moved: [Where things moved](https://github.com/Thor-Wayfinder/thor-wayfinder/wiki/Where-things-moved).
+Coming from 1.4.1? Settings that moved: [Where things moved](https://github.com/Thor-Wayfinder/thor-wayfinder/wiki/Where-things-moved).
 Everything else: [What's new](CHANGELOG.md).
 
 </details>
@@ -308,7 +305,7 @@ Everything else: [What's new](CHANGELOG.md).
    [latest release](https://github.com/Thor-Wayfinder/thor-wayfinder/releases/latest) and check it (below)
    against the checksums listed there.
 2. **Used the 0.1 beta ("Thor Wayfinder", `com.thorwayfinder.app`)? Uninstall it first**: since 1.0 Wayfinder is a
-   new app (`app.wayfinder`). Each newer version installs over the one you have (1.5 over 1.4.1 or a 1.5 beta).
+   new app (`app.wayfinder`). Each newer version installs over the one you have (1.5.1 over 1.5, 1.4.1 or a 1.5 beta).
 3. Open Wayfinder: the tour sets everything up (accessibility service, keyboard, background running) and teaches
    the combos by doing them.
 
@@ -318,9 +315,9 @@ Everything else: [What's new](CHANGELOG.md).
 Every release lists the APK's **SHA-256** and the **signing certificate's SHA-256**. Check them before installing:
 
 ```
-certutil -hashfile wayfinder-1.5.apk SHA256              (Windows)
-sha256sum wayfinder-1.5.apk                               (Linux / macOS)
-apksigner verify --print-certs wayfinder-1.5.apk          (the certificate)
+certutil -hashfile wayfinder-1.5.1.apk SHA256            (Windows)
+sha256sum wayfinder-1.5.1.apk                             (Linux / macOS)
+apksigner verify --print-certs wayfinder-1.5.1.apk        (the certificate)
 ```
 
 </details>
@@ -354,8 +351,8 @@ The source is published so anyone can audit it.
   `tools/build_wfhid.sh` (the Bluetooth / USB controller reader; `tools/build_wfhid.sh test` runs its unit tests on a
   Thor) and `tools/build_fx.sh` (the speaker widener), on Windows + Git Bash with the NDK in the default SDK folder. SHA-256 of the
   shipped copies:
-  - `wfpad`: `4aaa9f0afcc4b3e03ca04ab9d48fdf7ef97a3783cdcd7febbdcf3b7717421691`
-  - `wfhid`: `2e377e4113938bcb5c2ee15b232554d4124498e2ed8c814f26e2ece211739796`
+  - `wfpad`: `3a05d76e21790ab0d4d0b4059f40a8d5e75dd0a1b7e2a679134c0910dd394652`
+  - `wfhid`: `b45fc8def680b8a463be5bf6b99d648d22e55522ef482be0bd8da39d605681de`
   - `libwfwide.so`: `f64974296927c51c1645b5c56af38504ef5e364d34df7620c07c0ce8a08d6b8a`
 
   Rebuilt from this source with NDK 27.2.12479018 and those scripts, all three come out byte-identical.

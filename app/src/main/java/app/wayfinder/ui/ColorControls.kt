@@ -248,8 +248,11 @@ fun SliderRow(modifier: Modifier = Modifier, horizontalArrangement: Arrangement.
  */
 @Composable
 fun GlassSlider(value: Float, modifier: Modifier = Modifier, step: Float = 0.05f, height: androidx.compose.ui.unit.Dp = 44.dp,
-                enabled: Boolean = true, onChange: (Float) -> Unit) {
+                enabled: Boolean = true, look: SliderLook = SliderLook.DEFAULT, onChange: (Float) -> Unit) {
     val g = LocalGlass.current
+    // 1.5.1 (panel polish B2): the quick panel's look: a 24 dp track (its height: the touch's edge stays half of it), an 18 dp
+    // off-white knob inset 3 dp, a flat accent fill, no rim. The default look is unchanged
+    val panel = look == SliderLook.PANEL
     var focused by remember { mutableStateOf(false) }
     val on by androidx.compose.runtime.rememberUpdatedState(enabled)
     val change by androidx.compose.runtime.rememberUpdatedState(onChange)
@@ -271,7 +274,7 @@ fun GlassSlider(value: Float, modifier: Modifier = Modifier, step: Float = 0.05f
         BackLayer(enabled = adjusting, onBack = { adjust.end(me) })
     }
     Box(
-        modifier.fillMaxWidth().height(height)
+        modifier.fillMaxWidth().height(if (panel) SliderLook.PANEL_TRACK else height)
             .focusRequester(req)
             // dev build 17 (WP8): the one focus look, inside its edge (was a 2 dp white border)
             .focusIndicator(CapsuleShape, inset = true)
@@ -303,7 +306,7 @@ fun GlassSlider(value: Float, modifier: Modifier = Modifier, step: Float = 0.05f
             .clip(shape)
             // The empty part must read on light glass too (white-on-white vanished). 1.5-beta3 (token pass): the theme's g.track
             .background(g.track, shape)
-            .border(1.dp, g.rimBottom, shape)
+            .then(if (panel) Modifier else Modifier.border(1.dp, g.rimBottom, shape))
             .pointerInput(Unit) { detectTapGestures { latest(posToValue(it.x, size.width.toFloat(), size.height.toFloat())) } }
             // Sideways drags only: a vertical swipe that starts on the slider scrolls the page
             // (it used to move the slider — the saturation changed while scrolling, 2026-09-24)
@@ -323,10 +326,16 @@ fun GlassSlider(value: Float, modifier: Modifier = Modifier, step: Float = 0.05f
             val r = h / 2f
             if (!enabled) return@Canvas             // A6: not known yet — the empty track only
             val x = r + (w - 2f * r) * value.coerceIn(0f, 1f)
-            drawRect(Brush.horizontalGradient(listOf(g.accent2, g.accent), endX = w), size = androidx.compose.ui.geometry.Size(x, h))
             val c = Offset(x, h / 2f)
-            drawCircle(Color.Black.copy(alpha = 0.22f), r, c + Offset(1.dp.toPx(), 0f))   // soft edge on the track side
-            drawCircle(Color.White, r - 0.5.dp.toPx(), c)
+            if (panel) {
+                // 1.5.1 (panel polish round 2, A6): no accent at 0 (its crescent peeked from under the knob's left side)
+                if (value > 0f) drawRect(g.accent, size = androidx.compose.ui.geometry.Size(x, h))
+                drawCircle(Color.White.copy(alpha = SliderLook.PANEL_KNOB_ALPHA), r - SliderLook.PANEL_INSET.toPx(), c)
+            } else {
+                drawRect(Brush.horizontalGradient(listOf(g.accent2, g.accent), endX = w), size = androidx.compose.ui.geometry.Size(x, h))
+                drawCircle(Color.Black.copy(alpha = 0.22f), r, c + Offset(1.dp.toPx(), 0f))   // soft edge on the track side
+                drawCircle(Color.White, r - 0.5.dp.toPx(), c)
+            }
             if (adjusting) {
                 // b3zb (T39): being adjusted (after A): the knob filled in the accent and the track's edge in it
                 drawCircle(g.accent, r - 2.5.dp.toPx(), c)
@@ -335,6 +344,16 @@ fun GlassSlider(value: Float, modifier: Modifier = Modifier, step: Float = 0.05f
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(r - edge), style = Stroke(2f * edge))
             } else if (focused) drawCircle(g.accent, r - 2.5.dp.toPx(), c, style = Stroke(3.dp.toPx()))
         }
+    }
+}
+
+/** 1.5.1 (panel polish B2): a [GlassSlider]'s look. PANEL = the quick panel's (PLAN 1.6 / Brightness and Volume): track
+ *  [PANEL_TRACK], an off-white knob ([PANEL_KNOB_ALPHA]) inset [PANEL_INSET] (24 - 2 x 3 = 18 dp), a flat accent fill. */
+enum class SliderLook { DEFAULT, PANEL;
+    companion object {
+        val PANEL_TRACK = 24.dp
+        val PANEL_INSET = 3.dp
+        const val PANEL_KNOB_ALPHA = 0.9f
     }
 }
 

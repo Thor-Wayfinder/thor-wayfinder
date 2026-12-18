@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -52,38 +55,67 @@ import kotlin.math.roundToInt
  * Build 18 (A6): the sliders are there from the first frame (a page opens on "Both", even while the levels load); opened
  * ([collapsible]), B folds them back and puts the controller on the expand button; [sideExit] lets Left / Right leave a
  * row at its ends (the quick panel's cards side by side).
+ * 1.5.1 (panel polish B2, Brightness / Volume): [panel] = a cell of the quick panel's grid: the panel's slider look
+ * and text roles, no "Both" label a row high (the slider takes its room), "Mixed" when the two screens differ (the label
+ * only: Both keeps the difference as before), a neutral expand button; two rows high, rows of [LevelWords.PANEL_ROW]; one
+ * screen, one row and no label. [header] = what the cell draws above (its title row; muted = the volume is at 0, for its
+ * icon). The Hub's look (panel false) is unchanged.
  */
 @Composable
-fun BrightnessSliders(compact: Boolean = false, collapsible: Boolean = compact, sideExit: Boolean = false, foldSheet: Boolean = false) {
+fun BrightnessSliders(compact: Boolean = false, collapsible: Boolean = compact, sideExit: Boolean = false, foldSheet: Boolean = false,
+                      panel: Boolean = false, header: (@Composable (muted: Boolean) -> Unit)? = null) {
     val ctx = LocalContext.current
+    // the debug gallery's fixed levels (no root read, stable screenshots); null = live (always, in the panel)
+    val sample = LocalWidgetSample.current
+    val sampleLevels = sample?.levels
     // The Thor's two built-in screens, from Android itself (the service's list is empty until
     // it runs — a fresh install showed no "Bottom" row).
     val ids = remember {
         // 1.5-beta3 (D-18): the Thor's own second screen, never a TV listed first ([SecondDisplay])
         // GitHub #153: no bottom slider with one screen or on a TV (the service's screens, else read on the spot)
-        val second = Screens.now(ctx).second
-        listOfNotNull(0, second)
+        sampled(sample, { it.levels?.keys?.toList() }) { listOfNotNull(0, Screens.now(ctx).second) }
     }
     // build 18 (A6): from the cache at once (the last read or change) — the async read then corrects it
-    var levels by remember { mutableStateOf(ids.mapNotNull { d -> ScreenLevels.known(d)?.let { d to it } }.toMap()) }
-    LaunchedEffect(Unit) { ScreenLevels.readAsync(ctx, ids) { levels = it } }
+    var levels by remember { mutableStateOf(sampled(sample, { it.levels }) { ids.mapNotNull { d -> ScreenLevels.known(d)?.let { d to it } }.toMap() }) }
+    LaunchedEffect(Unit) { if (sampleLevels == null) ScreenLevels.readAsync(ctx, ids) { levels = it } }
     // Follow changes made elsewhere (Home + R2/L2, the other slider set) the moment they land.
     val changed = ScreenLevels.changes.intValue
-    LaunchedEffect(changed) { if (changed > 0) levels = levels + ids.mapNotNull { d -> ScreenLevels.known(d)?.let { d to it } } }
+    LaunchedEffect(changed) { if (changed > 0 && sampleLevels == null) levels = levels + ids.mapNotNull { d -> ScreenLevels.known(d)?.let { d to it } } }
     // 1.5-beta3 (GitHub D#136): a folded card opens as it was left, across panel openings and restarts
-    // 1.5-beta3 (panel rework, SPEC 4.2): [foldSheet] = a fixed cell of the new panel can't grow: the expand button opens the
+    // 1.5-beta3 (panel rework): [foldSheet] = a fixed cell of the new panel can't grow: the expand button opens the
     // level sheet (the three sliders) instead of folding open in place; the levels_open_* keys stay the old panel's
     var open by rememberSaveable { mutableStateOf(!collapsible || (!foldSheet && LevelFolds.open(ctx, LevelFolds.BRIGHTNESS))) }
     val setOpen = { v: Boolean -> open = v; if (collapsible) LevelFolds.keep(ctx, LevelFolds.BRIGHTNESS, v) }
     var sheet by remember { mutableStateOf(false) }
     val fold = rememberFold(collapsible && !foldSheet, open) { setOpen(false) }
     if (sheet) LevelSheet("Brightness", fold.expandFocus, { sheet = false }) { BrightnessSliders() }
+    if (panel) {
+        val ready = levels.size == ids.size
+        val mixed = ready && LevelWords.mixed(ids.map { d -> levels[d]?.let { ScreenLevels.percent(it) } })
+        val both = if (ready) "${Math.round(ScreenLevels.snap(ScreenLevels.bothPos(levels)) * 100)} %" else null
+        val single = !collapsible && ids.size <= 1
+        // 1.5.1 (panel polish round 4, C): one screen, the value as the card's hero over a bottom slider
+        PanelLevels(fold.modifier, header?.let { h -> { h(false) } }, single = single, hero = if (mixed) LevelWords.MIXED else both,
+            heroWord = mixed) {
+            LevelRow(null, if (collapsible) "" else LevelWords.both(levelLayout(), true), compact = true, panel = true,
+                valueColumn = !(single && LevelWords.SINGLE_HERO),
+                value = if (mixed) LevelWords.MIXED else both, pos = if (ready) ScreenLevels.bothPos(levels) else null, sideExit = sideExit,
+                trailing = if (collapsible) ({ ExpandButton(open, fold.expandFocus, panel) { if (foldSheet) sheet = true else setOpen(!open) } }) else null) { p ->
+                levels = ScreenLevels.shiftBoth(ctx, levels, p - ScreenLevels.bothPos(levels))
+            }
+            if (!collapsible && ids.size > 1) for (d in ids) LevelRow(null, name(d == 0, true), compact = true, panel = true, value =
+                levels[d]?.let { "${ScreenLevels.percent(it)} %" }, pos = levels[d]?.let { ScreenLevels.toSlider(it) }, sideExit = sideExit) { p ->
+                val v = ScreenLevels.fromSlider(p); levels = levels + (d to v); ScreenLevels.setAsync(ctx, d, v)
+            }
+        }
+        return
+    }
     Column(fold.modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 2.dp)) {
         val ready = levels.size == ids.size
         // b3zc W17: one screen, no "Both" ([LevelWords.both])
         LevelRow(if (compact) null else Icons.Rounded.LightMode, LevelWords.both(PanelShortcuts.uiLayout(), compact), compact = compact, value = if (ready) "${Math.round(ScreenLevels.snap(ScreenLevels.bothPos(levels)) * 100)} %" else null,
             pos = if (ready) ScreenLevels.bothPos(levels) else null, sideExit = sideExit,
-            trailing = if (collapsible) ({ ExpandButton(open, fold.expandFocus) { if (foldSheet) sheet = true else setOpen(!open) } }) else null) { p ->
+            trailing = if (collapsible) ({ ExpandButton(open, fold.expandFocus, panel) { if (foldSheet) sheet = true else setOpen(!open) } }) else null) { p ->
             levels = ScreenLevels.shiftBoth(ctx, levels, p - ScreenLevels.bothPos(levels))
         }
         if (open) for (d in ids) LevelRow(null, name(d == 0, compact), compact = compact, value =
@@ -120,24 +152,51 @@ private fun rememberFold(collapsible: Boolean, open: Boolean, close: () -> Unit)
 }
 
 @Composable
-fun VolumeSliders(compact: Boolean = false, collapsible: Boolean = compact, sideExit: Boolean = false, foldSheet: Boolean = false) {
+fun VolumeSliders(compact: Boolean = false, collapsible: Boolean = compact, sideExit: Boolean = false, foldSheet: Boolean = false,
+                  panel: Boolean = false, header: (@Composable (muted: Boolean) -> Unit)? = null) {
     val ctx = LocalContext.current
-    var top by remember { mutableIntStateOf(LinkedVolume.top()) }
-    var bottom by remember { mutableIntStateOf(LinkedVolume.bottom()) }
+    // the debug gallery's fixed volumes (stable screenshots); null = live (always, in the panel)
+    val sample = LocalWidgetSample.current
+    val sampleVolume = sample?.volume
+    var top by remember { mutableIntStateOf(sampled(sample, { it.volume?.first }) { LinkedVolume.top() }) }
+    var bottom by remember { mutableIntStateOf(sampled(sample, { it.volume?.second }) { LinkedVolume.bottom() }) }
     // Follow the volume buttons (and anything else) the moment they change — plus a slow
     // re-read in case a change came without a broadcast.
     val changed = LinkedVolume.changes.intValue
-    LaunchedEffect(changed) { top = LinkedVolume.top(); bottom = LinkedVolume.bottom() }
-    LaunchedEffect(Unit) { while (true) { delay(2000); top = LinkedVolume.top(); bottom = LinkedVolume.bottom() } }
+    LaunchedEffect(changed) { if (sampleVolume == null) { top = LinkedVolume.top(); bottom = LinkedVolume.bottom() } }
+    LaunchedEffect(Unit) { if (sampleVolume == null) while (true) { delay(2000); top = LinkedVolume.top(); bottom = LinkedVolume.bottom() } }
     var open by rememberSaveable { mutableStateOf(!collapsible || (!foldSheet && LevelFolds.open(ctx, LevelFolds.VOLUME))) }   // 1.5-beta3 (D#136)
     val setOpen = { v: Boolean -> open = v; if (collapsible) LevelFolds.keep(ctx, LevelFolds.VOLUME, v) }
-    var sheet by remember { mutableStateOf(false) }                     // 1.5-beta3 (SPEC 4.2): [foldSheet], as Brightness
+    var sheet by remember { mutableStateOf(false) }                     // 1.5-beta3: [foldSheet], as Brightness
     val fold = rememberFold(collapsible && !foldSheet, open) { setOpen(false) }
     if (sheet) LevelSheet("Volume", fold.expandFocus, { sheet = false }) { VolumeSliders() }
+    if (panel) {
+        val layout = levelLayout()
+        val two = layout != ScreenLayout.ONE
+        val mixed = two && LevelWords.mixed(listOf(top, bottom))
+        val single = !collapsible && !two
+        // 1.5.1 (panel polish round 4, C): one screen, the value as the card's hero over a bottom slider ("Muted" a word)
+        PanelLevels(fold.modifier, header?.let { h -> { h(top <= 0) } }, single = single,
+            hero = if (mixed) LevelWords.MIXED else volumeText(top), heroWord = mixed || top <= 0) {
+            LevelRow(null, if (collapsible) "" else LevelWords.both(layout, true), compact = true, panel = true,
+                valueColumn = !(single && LevelWords.SINGLE_HERO),
+                value = if (mixed) LevelWords.MIXED else volumeText(top), valueState = !mixed && top <= 0, pos = top / 15f, step = 1f / 15f,
+                sideExit = sideExit, trailing = if (collapsible) ({ ExpandButton(open, fold.expandFocus, panel) { if (foldSheet) sheet = true else setOpen(!open) } }) else null) { p ->
+                val t = Math.round(p * 15); LinkedVolume.setBoth(t); top = t; bottom = (t + LinkedVolume.offset).coerceIn(0, 15)
+            }
+            if (!collapsible && two) {
+                LevelRow(null, name(true, true), compact = true, panel = true, value = volumeText(top), valueState = top <= 0, pos = top / 15f,
+                    step = 1f / 15f, sideExit = sideExit) { p -> val t = Math.round(p * 15); LinkedVolume.setTopOnly(t); top = t }
+                LevelRow(null, name(false, true), compact = true, panel = true, value = volumeText(bottom), valueState = bottom <= 0,
+                    pos = bottom / 15f, step = 1f / 15f, sideExit = sideExit) { p -> val b = Math.round(p * 15); LinkedVolume.setBottomOnly(b); bottom = b }
+            }
+        }
+        return
+    }
     Column(fold.modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 2.dp)) {
         // build 18 (A20, V21): volume in % like brightness, "Muted" at 0 (a bare "0" read as nothing)
         LevelRow(if (compact) null else Icons.Rounded.VolumeUp, LevelWords.both(PanelShortcuts.uiLayout(), compact), compact = compact, value = volumeText(top), pos = top / 15f, step = 1f / 15f,
-            sideExit = sideExit, trailing = if (collapsible) ({ ExpandButton(open, fold.expandFocus) { if (foldSheet) sheet = true else setOpen(!open) } }) else null) { p ->
+            sideExit = sideExit, trailing = if (collapsible) ({ ExpandButton(open, fold.expandFocus, panel) { if (foldSheet) sheet = true else setOpen(!open) } }) else null) { p ->
             val t = Math.round(p * 15); LinkedVolume.setBoth(t); top = t; bottom = (t + LinkedVolume.offset).coerceIn(0, 15)
         }
         if (open) LevelRow(null, name(true, compact), compact = compact, value = volumeText(top), pos = top / 15f, step = 1f / 15f,
@@ -163,7 +222,7 @@ fun VolumeSliders(compact: Boolean = false, collapsible: Boolean = compact, side
     }
 }
 
-/** 1.5-beta3 (panel rework, SPEC 4.2): the level sheet: one side's three sliders, full size (B or a tap outside closes it, the
+/** 1.5-beta3 (panel rework): the level sheet: one side's three sliders, full size (B or a tap outside closes it, the
  *  controller goes back to the expand button [back]). */
 @Composable
 private fun LevelSheet(title: String, back: FocusRequester, close: () -> Unit, sliders: @Composable () -> Unit) {
@@ -189,7 +248,99 @@ private const val LEVEL_SHEET_WIDTH = 0.8f
 internal object LevelWords {
     fun both(layout: ScreenLayout, compact: Boolean): String =
         if (layout == ScreenLayout.ONE) "" else if (compact) "Both" else "Both screens"
+    /** 1.5.1 (panel polish B2): the Both value in a panel cell when the two screens differ (the label only: moving the
+     *  slider keeps the difference, as before). */
+    const val MIXED = "Mixed"
+    /** Whether the screens' levels differ (a level not read yet: not mixed). Pure. */
+    fun mixed(levels: List<Int?>): Boolean = levels.size > 1 && levels.all { it != null } && levels.distinct().size > 1
+    /** A panel cell's measures: a row high the Both row is 30 dp (the expand button's), two rows high each row
+     *  36 dp, 6 dp apart (22 + 3 x 36 + 2 x 6 = 142 of 143 dp); the label column, the value column (right-aligned),
+     *  the expand button. */
+    val PANEL_ROW_ONE = 30.dp
+    val PANEL_ROW = 36.dp
+    val PANEL_ROW_GAP = 6.dp
+    val PANEL_LABEL = 44.dp
+    val PANEL_VALUE = 40.dp
+    /** 1.5.1 (panel polish round 2, B4): the label column at most (wider: "…", never smaller than at font scale 1); the
+     *  value column's widest texts (its width = the widest of them, measured once per card: [levelColumns]); a row high, the
+     *  expand button draws the two screens ([PanelScreenGlyph]) instead of the chevron (false = the chevron, as before). */
+    val PANEL_LABEL_MAX = 72.dp
+    val PANEL_VALUES = listOf("100 %", MIXED)
+    const val MUTED = "Muted"
+    const val EXPAND_GLYPH = true
+    val PANEL_GAP = 8.dp
+    val PANEL_EXPAND_GAP = 6.dp
+    val PANEL_EXPAND = 30.dp
+    val PANEL_EXPAND_ICON = 22.dp
+    /** 1.5.1 (panel polish round 4, C): one screen in a two-row card: the value as a hero under the title row
+     *  ([SINGLE_HERO_GAP] after it) and the slider on the card's last row, full width, no value column. Set false to revert
+     *  (the one row centred in the card's height). */
+    const val SINGLE_HERO = true
+    val SINGLE_HERO_GAP = 6.dp
+    /** The hero's widest reading (one scale, nothing jumps). */
+    const val SINGLE_HERO_WIDEST = "100 %"
 }
+
+/** 1.5.1 (panel polish B2): the panel cell's level rows: [header] (the cell's title row), then the rows, 6 dp apart,
+ *  anchored at the top. Tells [ExpandButton] and [LevelRow] they are in a cell's look through their `panel` parameter.
+ *  1.5.1 (panel polish round 2, B4): the card's label and value columns ([levelColumns], measured once per card) for its
+ *  rows; [single] = one row in a two-row card (one screen): centred in the height under the title row. */
+@Composable
+private fun PanelLevels(modifier: Modifier, header: (@Composable () -> Unit)?, single: Boolean = false, hero: String? = null,
+                        heroWord: Boolean = false, rows: @Composable () -> Unit) {
+    val cols = levelColumns(levelLayout())
+    androidx.compose.runtime.CompositionLocalProvider(LocalLevelColumns provides cols) {
+        Column(modifier) {
+            header?.invoke()
+            // 1.5.1 (panel polish round 4, C): one screen: the header, 6 dp, the value as a hero (textPrimary; "Muted" and
+            // "Mixed" words; the placeholder while not read), then the slider row on the card's last row (the halves of a
+            // Levels card line up)
+            if (single && LevelWords.SINGLE_HERO) {
+                Spacer(Modifier.height(LevelWords.SINGLE_HERO_GAP))
+                app.wayfinder.ui.PanelHero(hero, LocalGlass.current.textPrimary, LevelWords.SINGLE_HERO_WIDEST, word = heroWord)
+                Spacer(Modifier.weight(1f))
+                rows()
+            }
+            else if (single) Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.CenterStart) { rows() }
+            else Column(verticalArrangement = Arrangement.spacedBy(LevelWords.PANEL_ROW_GAP)) { rows() }
+        }
+    }
+}
+
+/** 1.5.1 (panel polish round 3, item 12): the screens the panel's level rows follow: the debug gallery's sample (read only,
+ *  as every widget reads it; null in the panel and a release build) else the live layout. The gallery's empty sample (one
+ *  screen) then draws what a one-screen Thor draws (it showed "Both" over one slider). */
+@Composable
+private fun levelLayout(): ScreenLayout = LocalWidgetSample.current?.screens ?: PanelShortcuts.uiLayout()
+
+/** 1.5.1 (panel polish round 2, B4): a level card's two columns: the labels' (as wide as the widest of "Both", "Top",
+ *  "Bottom" in Kicker, at most [LevelWords.PANEL_LABEL_MAX]) and the values' (the widest of "100 %" and "Mixed" in Value
+ *  and "Muted" in State). */
+internal class LevelColumns(val label: androidx.compose.ui.unit.Dp, val value: androidx.compose.ui.unit.Dp)
+
+private val LocalLevelColumns = androidx.compose.runtime.staticCompositionLocalOf<LevelColumns?> { null }
+
+/** The card's [LevelColumns] in this window's language and font scale, measured with the panel's one measurer (the Hub's
+ *  own when there is none) and remembered by the layout, the font scale and the language: once per card, never per row. */
+@Composable
+private fun levelColumns(layout: ScreenLayout): LevelColumns {
+    val measurer = app.wayfinder.ui.LocalPanelMeasurer.current ?: androidx.compose.ui.text.rememberTextMeasurer(cacheSize = 4)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val sense = app.wayfinder.ui.LocalWordSense.current
+    val gen = app.wayfinder.ui.LangState.gen.intValue
+    return remember(layout, density, measurer, sense, gen) {
+        val st = app.wayfinder.ui.PanelType.styles(density.fontScale)
+        fun w(t: String, role: app.wayfinder.ui.TextRole): Int =
+            measurer.measure(app.wayfinder.ui.tr(t, sense), st[role.ordinal], maxLines = 1, softWrap = false, density = density).size.width
+        val labels = listOf(LevelWords.both(layout, true), name(true, true), name(false, true)).filter { it.isNotEmpty() }
+        val lw = labels.maxOfOrNull { w(it, app.wayfinder.ui.TextRole.KICKER) } ?: 0
+        val vw = maxOf(LevelWords.PANEL_VALUES.maxOf { w(it, app.wayfinder.ui.TextRole.VALUE) }, w(LevelWords.MUTED, app.wayfinder.ui.TextRole.STATE))
+        with(density) { LevelColumns(minOf(lw.toDp() + LEVEL_COL_SLACK, LevelWords.PANEL_LABEL_MAX), vw.toDp() + LEVEL_COL_SLACK) }
+    }
+}
+
+/** Rounding room on a measured column (a text measured at its exact width never meets "…" by a sub-pixel). */
+private val LEVEL_COL_SLACK = 1.dp
 
 private fun name(top: Boolean, compact: Boolean) = if (top) (if (compact) "Top" else "Top screen") else (if (compact) "Bottom" else "Bottom screen")
 
@@ -199,6 +350,7 @@ internal fun volumeText(v: Int, max: Int = 15): String =
 
 /** D-14: the volume combo's pill in % like the sliders ([volumeText]): one screen's, or both ([bottom] not null). */
 internal fun volumePill(top: Int, bottom: Int?): String =
+    // 1.5.1 (D#128): the lookup finds each label by its capital (L10n.Catalogue.recased)
     "Volume: " + if (bottom == null) volumeText(top) else "top ${volumeText(top).lowercase()}, bottom ${volumeText(bottom).lowercase()}"
 
 /**
@@ -209,8 +361,35 @@ internal fun volumePill(top: Int, bottom: Int?): String =
 @Composable
 internal fun LevelRow(icon: ImageVector?, label: String, compact: Boolean, value: String?, pos: Float?, step: Float = 0.05f,
                       sideExit: Boolean = false, trailing: (@Composable () -> Unit)? = null, iconSlot: Boolean = true,
-                      onChange: (Float) -> Unit) {
+                      panel: Boolean = false, valueState: Boolean = false, valueColumn: Boolean = true, onChange: (Float) -> Unit) {
     val g = LocalGlass.current
+    // 1.5.1 (panel polish B2): a quick panel cell's row: [label] (none a row high), the panel slider, 8 dp, the value
+    // right-aligned ([valueState] = a state, "Muted": the STATE role in textPrimary), then [trailing] (the expand button) 6 dp
+    // after it. One height per row, nothing jumps. 1.5.1 (panel polish round 2, B4): the label a Kicker in textSecondary
+    // (quieter than the value; it was a louder Body), never smaller than at font scale 1, the value a Value in textPrimary
+    // (tabular), each in its card's column ([LocalLevelColumns]: as wide as its widest text, "Bottom" no longer fitted alone)
+    if (panel) {
+        val cols = LocalLevelColumns.current
+        app.wayfinder.ui.SliderRow(Modifier.fillMaxWidth().height(if (trailing != null) LevelWords.PANEL_ROW_ONE else LevelWords.PANEL_ROW),
+            verticalAlignment = Alignment.CenterVertically, sideExit = sideExit) {
+            if (label.isNotEmpty()) {
+                app.wayfinder.ui.PanelText(label, app.wayfinder.ui.TextRole.KICKER, g.textSecondary, Modifier.width(cols?.label ?: LevelWords.PANEL_LABEL),
+                    floor = 1f)
+                Spacer(Modifier.width(LevelWords.PANEL_GAP))
+            }
+            GlassSlider(pos ?: 0f, Modifier.weight(1f), step = step, enabled = pos != null, look = app.wayfinder.ui.SliderLook.PANEL,
+                onChange = onChange)
+            // 1.5.1 (panel polish round 4, C): [valueColumn] false (one screen: the value is the card's hero): the slider
+            // takes the whole row
+            if (valueColumn) {
+                Spacer(Modifier.width(LevelWords.PANEL_GAP))
+                app.wayfinder.ui.PanelText(value ?: "…", if (valueState) app.wayfinder.ui.TextRole.STATE else app.wayfinder.ui.TextRole.VALUE,
+                    g.textPrimary, Modifier.width(cols?.value ?: LevelWords.PANEL_VALUE), align = TextAlign.End, fillWidth = true)
+            }
+            if (trailing != null) { Spacer(Modifier.width(LevelWords.PANEL_EXPAND_GAP)); trailing() }
+        }
+        return
+    }
     // dev build 16 (WP7): Left / Right stay in the row — the slider at a limit lets them reach its expand button
     // (build 18, A6: [sideExit] — and beyond the row's ends)
     app.wayfinder.ui.SliderRow(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
@@ -237,8 +416,22 @@ private fun ExpandSpace() = Box(Modifier.size(30.dp))
 
 /** Shows / hides the per-screen sliders under the "Both" one (the drawer keeps just "Both"). */
 @Composable
-private fun ExpandButton(open: Boolean, focus: FocusRequester? = null, onClick: () -> Unit) {
+private fun ExpandButton(open: Boolean, focus: FocusRequester? = null, panel: Boolean = false, onClick: () -> Unit) {
     val g = LocalGlass.current
+    // 1.5.1 (panel polish B2): in a panel cell a 30 dp inner control, its arrow neutral (the accent is for what is on or set)
+    if (panel) {
+        // 1.5.1 (panel polish round 2, B4): the two screens instead of the chevron (it opens each screen's level: a chevron
+        // read as "more of this card"); its words for TalkBack as before. [LevelWords.EXPAND_GLYPH] false = the chevron
+        val words = if (open) "Hide top and bottom" else "Top and bottom"
+        app.wayfinder.ui.FocusableGlass(onClick = onClick, modifier = Modifier.size(LevelWords.PANEL_EXPAND)
+            .then(if (LevelWords.EXPAND_GLYPH) Modifier.semantics { contentDescription = app.wayfinder.ui.tr(words) } else Modifier),
+            radius = Radii.KeyCap, focusRequester = focus, inner = true, contentAlignment = Alignment.Center) {
+            if (LevelWords.EXPAND_GLYPH) app.wayfinder.ui.PanelScreenGlyph(app.wayfinder.ui.ScreenLit.BOTH, g.textSecondary)
+            else Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, words,
+                tint = g.textSecondary, modifier = Modifier.size(LevelWords.PANEL_EXPAND_ICON))
+        }
+        return
+    }
     app.wayfinder.ui.FocusableGlass(onClick = onClick, radius = Radii.Chip, focusRequester = focus) {
         Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) "Hide top and bottom" else "Top and bottom",
             tint = g.accent, modifier = Modifier.padding(4.dp).size(22.dp))

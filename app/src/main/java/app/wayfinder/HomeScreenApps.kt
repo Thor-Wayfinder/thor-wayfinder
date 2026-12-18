@@ -61,6 +61,55 @@ internal object HomeScreenApps {
     fun keepOnAgain(keepOn: Boolean, blanked: Boolean, bothDark: Boolean, dock: Boolean): Boolean =
         keepOn && blanked && !bothDark && !dock
 
+    /** 1.5.1 (GitHub #161): "When unused" waits while an app showing on the bottom screen says Keep on: the top's app or home
+     *  ([top]: the per-app rule as before), the app tracked on the bottom itself ([bottom]: its activity there, its second view
+     *  on top or not), or the app whose second screen covers the bottom ([cover]: a Presentation, owner read). Only the top's
+     *  was read, so an app on the bottom with Keep on (a home or another app on top) went black after the timer. Keep on
+     *  only: Off still comes from the top alone, an app on the bottom never blanks itself. Null = no app there or unknown. */
+    fun idleKeptOn(top: SecondScreenPolicy?, bottom: SecondScreenPolicy?, cover: SecondScreenPolicy?): Boolean =
+        SecondScreenPolicy.KEEP_ON == top || SecondScreenPolicy.KEEP_ON == bottom || SecondScreenPolicy.KEEP_ON == cover
+
+    /** 1.5.1 (GitHub #161, general): an app brought to the front on the bottom screen within [BROUGHT_MS] of a touch on either
+     *  screen (a tap on a launcher, a drawer, Recents) is the user using that screen, at any rule: "When unused" counts again
+     *  from now and its own cover lifts. The same app reopened counted for nothing (only a new package reset the count). A
+     *  touch only: a controller press is constant in a game on top, and an app that changes windows by itself under the
+     *  cover must not wake it. [lastTouch] 0 = no touch seen yet (the helper not up): never. */
+    const val BROUGHT_MS = 1_500L
+    fun broughtByUser(now: Long, lastTouch: Long): Boolean = lastTouch > 0L && now - lastTouch in 0L..BROUGHT_MS
+
+    /** 1.5.1 (review): the cover "When unused" put up ([idleBlanked]) and still up ([blanked]) lifts, never Dock's ([dock])
+     *  nor under a top app's Off ([topOff]: its rule found the timer's cover up and kept it). The user's own blank and Both
+     *  dark are never [idleBlanked]. */
+    fun timerCoverLifts(idleBlanked: Boolean, blanked: Boolean, dock: Boolean, topOff: Boolean): Boolean =
+        idleBlanked && blanked && !dock && !topOff
+
+    /** 1.5.1 (review): a window that covers at least 80 % of a screen of [area] pixels (an app's second screen, a
+     *  Presentation, with no known type). An unknown size ([area] 0) never does. */
+    fun coversScreen(width: Int, height: Int, area: Long): Boolean = area > 0 && width.toLong() * height >= area * 8 / 10
+
+    /** 1.5.1 (GitHub #161, review): an app started showing its own screen on the bottom: a window id in [now] that the last
+     *  look did not see ([seen]; null = no look yet, the first look only notes them). One that stays is no new use. */
+    fun newOwnScreen(seen: Set<Int>?, now: Set<Int>): Boolean = seen != null && now.any { it !in seen }
+
+    /** 1.5.1 (GitHub #161, review): what the next look compares with. Under a cover ([blanked]) the windows below it may not
+     *  be listed, so none is forgotten then: the same screen seen again after the wake is no new one. */
+    fun ownScreensSeen(seen: Set<Int>?, now: Set<Int>, blanked: Boolean): Set<Int> =
+        if (blanked && seen != null) seen + now else now
+
+    /** 1.5.1 (review): the timer's end on [display] with its app [app] and last use [last] (the touch, the wake or the app's
+     *  arrival): a read of the covering screen's owner made for another end (a touch, a wake, a new app since) is no answer. */
+    data class IdleEnd(val display: Int, val app: String?, val last: Long)
+
+    enum class OwnerStep { USE, WAIT, ASK }
+
+    /** 1.5.1 (review): at the timer's end, the owner's read (off the main thread): use it when it was made for this end
+     *  ([fits]), else wait for the one on its way ([asked]), else ask for one. */
+    fun idleOwnerStep(fits: Boolean, asked: Boolean): OwnerStep = when {
+        fits -> OwnerStep.USE
+        asked -> OwnerStep.WAIT
+        else -> OwnerStep.ASK
+    }
+
     /** What a bottom-screen "Off" does now ([ForegroundAppService.onTopAppMaybeChanged]'s BLANK branch). */
     enum class Cover { BLANK, WAIT, LIFT, KEEP }
 

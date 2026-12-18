@@ -18,7 +18,8 @@ import android.util.Log
 object InputMonitor {
 
     private const val TAG = "ThorInput"
-    private const val SOCK = "app.wayfinder.input"
+    /** 1.5.1 (security bundle): this process's socket name, new and random at each bind ([HelperGraceRules.sockName]). */
+    @Volatile private var sockName: String? = null
     /** The root helper's own stdout/stderr: kept only in debug builds (and never in a shared
      *  place like /data/local/tmp, where root would follow a planted symlink). */
     private val HELPER_LOG get() = if (BuildConfig.DEBUG) "/data/local/tmp/thor_input_helper.log" else "/dev/null"
@@ -43,7 +44,10 @@ object InputMonitor {
     fun start(context: Context) {
         Log.d(TAG, "start() called; running=$running clientConnected=$clientConnected")
         appCtx = context.applicationContext
-        ensureServer()
+        // 1.5.1 (review): the layer's mode read before any helper can connect (the Hub can start this before the service):
+        // a kept "on" must meet the mode's wanted, not the field's first value. Once per process, then a null check
+        PadLayerCtl.init(context)
+        ensureServer(context)
         maybeLaunchHelper(context) // self-heals if the helper died; single-flighted
     }
 
@@ -63,13 +67,33 @@ object InputMonitor {
         launchHelper(context)
     }
 
-    private fun ensureServer() {
+    private fun ensureServer(context: Context) {
         if (running) return
         // Bind SYNCHRONOUSLY before returning so the helper (launched right after)
         // can't race ahead of the socket being ready.
-        val ss = try { LocalServerSocket(SOCK) } catch (e: Exception) {
-            Log.w(TAG, "server socket failed: ${e.message}"); return
+        // 1.5.1 (security bundle): a new random name each process, tried again with another one if the bind fails (an
+        // abstract name is first-come: a fixed one could be taken by another app first, and no helper ever came)
+        var bound: Pair<LocalServerSocket, String>? = null
+        for (attempt in 0 until 3) {
+            val n = HelperGraceRules.sockName(ByteArray(16).also { java.security.SecureRandom().nextBytes(it) })
+            try { bound = LocalServerSocket(n) to n; break }
+            catch (e: Exception) { Log.w(TAG, "server socket failed: ${e.message}") }
         }
+        val (ss, n) = bound ?: return
+        // ... and handed to the helper in no_backup (app-private), written BEFORE any launch: a kept helper reads it there
+        // to find this process. Through a temp file and a rename, so it never reads half a name.
+        val dir = runCatching { context.noBackupFilesDir }.getOrNull()
+        val written = dir != null && runCatching {
+            val tmp = java.io.File(dir, HelperGraceRules.SOCK_FILE + ".tmp")
+            tmp.writeText(n + "\n")
+            tmp.renameTo(java.io.File(dir, HelperGraceRules.SOCK_FILE))
+        }.getOrDefault(false)
+        if (!written) {
+            // never leave the last process's name there: a helper would look for it in vain (its command line still has ours)
+            if (dir != null) runCatching { java.io.File(dir, HelperGraceRules.SOCK_FILE).delete() }
+            Log.w(TAG, "socket name not written: a kept helper will not find this Wayfinder")
+        }
+        sockName = n
         server = ss
         running = true
         Thread {
@@ -81,12 +105,8 @@ object InputMonitor {
         }.apply { isDaemon = true; start() }
     }
 
-    fun stop(context: Context) {
-        running = false
-        try { server?.close() } catch (_: Exception) {}  // release the abstract socket name now
-        server = null
-        try { PServiceBridge.exec("pkill -f app.wayfinder.InputMonitorTool") } catch (_: Exception) {}
-    }
+    // 1.5.1 (final review): no stop() any more: it was never called. The one deliberate stop is a backup restore's restart,
+    // whose BYE Backup.restartApp sends itself (InputMonitor.send("BYE"), then 150 ms) before the process goes away.
 
     @Volatile private var clientOut: java.io.OutputStream? = null
     /** Frames presented in the last second by the watched app (see [FpsSampler]): its busiest layer's, then the kept surface's
@@ -150,6 +170,10 @@ object InputMonitor {
         // The handshake: a helper waits for this before touching anything. A second helper
         // (launched while the first was slow to connect) sits in the accept backlog and never
         // gets it — it used to run its startup anyway and kill the live input layer (review).
+        // 1.5.1 (ram-b): the hello names this build (version and APK path): a helper that kept the controller through a restart
+        // takes up the link only for the same build (HelperGraceRules.onHello). Then a bare "H" for a helper of 1.5 or older,
+        // which waits for exactly that line
+        send(HelperGraceRules.helloLine(BuildConfig.VERSION_CODE, appCtx?.applicationInfo?.sourceDir ?: "-"))
         send("H")
         onHelperConnected?.invoke()
         try {
@@ -165,6 +189,7 @@ object InputMonitor {
                     continue
                 }
                 if (p[0] == "P") { PadLayerCtl.onStatus(line.removePrefix("P ")); continue }   // input layer status
+                if (p[0] == "R" && p.size == 2) { ScreenLog.helperKept(); continue }   // 1.5.1 (ram-b): the helper waited for us
                 if (p[0] == "Z") { ExtPadsCtl.onLine(line); continue }                       // external controllers
                 if (p[0] == "N" && p.getOrNull(1) == "-") { softBackListener?.invoke(); continue }   // 1.5-beta4: a Back went as Android's
                 if (p[0] == "B" && p.size == 3) {   // a screen's brightness (answer to "Q")
@@ -212,6 +237,8 @@ object InputMonitor {
                     val t = p[1].toIntOrNull() ?: -1; val b = p.getOrNull(2)?.toIntOrNull() ?: -1
                     fpsListener?.invoke(t, b, p.getOrNull(3)?.toIntOrNull() ?: t, p.getOrNull(4)?.toIntOrNull() ?: b); continue
                 }
+                // 1.5.1 (album art): I <seq> <tag> <webp base64> | I <seq> - <reason>, the Media card's cover (MediaArt checks it)
+                if (p[0] == "I") { MediaArt.onLine(p); continue }
                 if (p.size < 4) continue
                 val idx = p[0].toIntOrNull() ?: continue
                 val type = p[1].toIntOrNull() ?: continue
@@ -229,6 +256,41 @@ object InputMonitor {
         PadLayerCtl.onStatus("stopped (helper gone)")
         ExtPadsCtl.helperLost()             // its controllers' readers went with it (the next helper tells the live ones)
         relaunchSoon()
+    }
+
+    /** 1.5.1 (ram-b): one wait at a time ([waitForKeptHelper]). */
+    private val keptWait = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * 1.5.1 (ram-b): the pidfile names a live helper of this very build (it waits [HelperGraceRules.GRACE_MS] for us after a
+     * kill): wait for it to connect, up to [HelperGraceRules.APP_WAIT_MS], instead of launching another. True = it connected
+     * (or another launch thread is already waiting): no launch. Its liveness: root reads /proc/<pid>/cmdline (an app cannot see
+     * root's processes), checked again every 2 s. Never pkill.
+     */
+    private fun waitForKeptHelper(context: Context): Boolean {
+        val dir = runCatching { context.noBackupFilesDir }.getOrNull()   // made here, as the app's: the helper writes its pidfile in it
+        val pid = HelperGraceRules.parsePid(runCatching { java.io.File(dir, HelperGraceRules.PID_FILE).readText() }.getOrNull()) ?: return false
+        val apk = context.applicationInfo.sourceDir
+        if (HelperGraceRules.appLaunch(pid, true, BuildConfig.VERSION_CODE, apk, 0L)) return false   // another build's: launch
+        if (!keptWait.compareAndSet(false, true)) return true
+        try {
+            val t0 = SystemClock.uptimeMillis()
+            var live = false; var checkedAt = -10_000L
+            while (true) {
+                if (clientConnected) { Log.d(TAG, "the kept helper connected: no launch"); return true }
+                // its pidfile gone or another helper's: it exited (a clean exit drops it first), launch now
+                if (HelperGraceRules.parsePid(runCatching { java.io.File(dir, HelperGraceRules.PID_FILE).readText() }.getOrNull()) != pid) return clientConnected
+                val waited = SystemClock.uptimeMillis() - t0
+                if (waited - checkedAt >= 2_000L) {
+                    checkedAt = waited
+                    // 1.5.1 (device pass 12-17): pservice hands back output only up to its first NUL, so a `cat` of the
+                    // NUL-separated cmdline gave just "app_process": never live, and the kept helper was never waited for
+                    live = HelperGraceRules.liveFromGrep(PServiceBridge.exec(HelperGraceRules.liveCmd(pid.pid)))
+                }
+                if (HelperGraceRules.appLaunch(pid, live, BuildConfig.VERSION_CODE, apk, waited)) return clientConnected
+                Thread.sleep(250)
+            }
+        } finally { keptWait.set(false) }
     }
 
     @Volatile private var appCtx: Context? = null
@@ -294,7 +356,6 @@ object InputMonitor {
         // Runs off the main thread: pservice transacts + the launch keeper below
         // (`sleep 1`) block for ~1s, and start() is called from onResume/onServiceConnected.
         Thread {
-            val gen = launchGen.incrementAndGet()
             if (!PServiceBridge.isAvailable()) {
                 // 1.5-beta2 (GitHub #145, review R1): right after a boot pservice may not be up yet: tried again a few times
                 val tries = noRootTries.incrementAndGet()
@@ -306,6 +367,15 @@ object InputMonitor {
                 return@Thread
             }
             noRootTries.set(0)
+            // 1.5.1 (ram-b): a helper of this build kept the controller through Wayfinder's restart and is looking for us: no
+            // second helper (a second root VM in a memory storm, and its startup would drop the controller)
+            if (waitForKeptHelper(context)) return@Thread
+            // 1.5.1 (ram-b, device pass): the kept helper may have connected in between: no second one
+            if (clientConnected) { Log.d(TAG, "a helper connected meanwhile: no launch"); return@Thread }
+            // 1.5.1 (final review): the gen is taken here, just before the launch, not at the thread's start: a thread that
+            // returned early (another one already waiting for the kept helper) took the newest gen and voided the connect check
+            // of the waiter that launched later, so a launch pservice dropped was never tried again (GitHub #145)
+            val gen = launchGen.incrementAndGet()
             // NOTE: we deliberately do NOT pkill old helpers. `pkill -f
             // ...InputMonitorTool` self-matches: the pservice shell running it has the
             // class name in its OWN cmdline, so it kills its own shell mid-run and
@@ -330,9 +400,10 @@ object InputMonitor {
             // command) it runs faithfully, and the script's operators work normally.
             // Devices are resolved by the helper itself from matchers, and re-resolved
             // whenever one disappears (AYN re-creates the controller on layout switches).
+            val name = sockName ?: return@Thread   // set with the bind ([ensureServer]); checked again by the helper
             val script =
                 "CLASSPATH=$apk app_process /system/bin " +
-                "app.wayfinder.InputMonitorTool $SOCK uid:${android.os.Process.myUid()} " +
+                "app.wayfinder.InputMonitorTool $name uid:${android.os.Process.myUid()} " +
                 "${ThorInput.DEVICE_MATCHERS.joinToString(" ")} " +
                 "</dev/null >$HELPER_LOG 2>&1 &\n" +
                 "sleep 1\n"  // keep the launcher shell alive so app_process detaches (survives pclose)
@@ -345,7 +416,7 @@ object InputMonitor {
             }
             Log.d(TAG, "helper launch requested (ok=$ok)")
             // 1.5-beta2 (GitHub #145): a launch that never connects is a death too (pservice can drop a call silently, see
-            // above): tried again as one ([relaunchSoon]). Only the last launch's check counts (gen: taken at the start)
+            // above): tried again as one ([relaunchSoon]). Only the last launch's check counts (gen: taken just before the launch)
             Thread.sleep(HelperRetry.CONNECT_WAIT_MS)
             if (gen == launchGen.get() && running && !clientConnected) {
                 Log.w(TAG, "helper launch: no helper connected after ${HelperRetry.CONNECT_WAIT_MS / 1000} s")

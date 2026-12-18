@@ -107,6 +107,7 @@ object SpeakerTune {
         if (started) return
         init(ctx)
         started = true
+        checker.execute { runCatching { AudioFx.tidyOld(app) } }   // 1.5.1 (security bundle): an older version's files, fix on or off
         app.getSystemService(AudioManager::class.java).registerAudioDeviceCallback(devices, main)
         apply()
         main.postDelayed(watchdog, WATCH_MS)
@@ -262,7 +263,13 @@ object SpeakerTune {
     fun boostStatus(): String = when {
         boost == 0 -> "Off"
         dp != null && dpBoost == boost -> "+$boost dB, with the speaker fix"
-        HeadphoneEq.active() -> "+$boost dB, with the ${HeadphoneEq.playing?.title?.lowercase() ?: "headphone"} EQ"
+        // 1.5.1 (D#128): a whole text per output, each in the template ("usb" / "bluetooth" lowered had no entry)
+        HeadphoneEq.active() -> when (HeadphoneEq.playing) {
+            HeadphoneEq.Out.WIRED -> "+$boost dB, with the wired headphones EQ"
+            HeadphoneEq.Out.USB -> "+$boost dB, with the USB audio EQ"
+            HeadphoneEq.Out.BT -> "+$boost dB, with the Bluetooth EQ"
+            null -> "+$boost dB, with the headphones EQ"
+        }
         boostFx != null && runCatching { boostFx!!.hasControl() }.getOrDefault(false) -> "+$boost dB"
         boostFx != null -> "+$boost dB (another app has priority on the audio effect)"
         else -> "+$boost dB: couldn't start"

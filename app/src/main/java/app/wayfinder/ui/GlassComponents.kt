@@ -12,6 +12,9 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,6 +66,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.focusRequester
@@ -115,8 +119,8 @@ fun GlassScreen(
 ) {
     val g = LocalGlass.current
     val realGlass = LocalRealGlass.current
-    // The aurora animates every frame; with real glass there's nothing to animate. 1.5-beta3 (step L, PLAIN_LOOK_PLAN "Existing
-    // problems" 1): nor when the aurora can't be seen (blobAlpha 0: Black, Your own colours, Plain) — its ~30 fps clock ran
+    // The aurora animates every frame; with real glass there's nothing to animate. 1.5-beta3 (step L):
+    // nor when the aurora can't be seen (blobAlpha 0: Black, Your own colours, Plain) — its ~30 fps clock ran
     // there for nothing, and with Light refraction every panel's lens shader with it
     val still = g.blobAlpha == 0f
     val clock = if (realGlass || still) null else androidx.compose.runtime.produceState(android.os.SystemClock.uptimeMillis() / 1000f) {
@@ -229,7 +233,7 @@ fun Modifier.glassSurface(
         shape,
     )
 
-/** 1.5-beta3 (step L, PLAIN_LOOK_PLAN phase 2): [glassSurface] in the Plain look — the solid card ([GlassColors.panelFill] is
+/** 1.5-beta3 (step L): [glassSurface] in the Plain look — the solid card ([GlassColors.panelFill] is
  *  one colour there) and a solid 1 dp outline ([GlassColors.rimTop] = rimBottom): the glass rim's clear middle would fade even
  *  equal colours. No lens, no light, no outer line (the outline reads against the base). */
 private fun Modifier.plainSurface(g: GlassColors, shape: Shape, raised: Boolean, well: Color): Modifier = this
@@ -238,7 +242,63 @@ private fun Modifier.plainSurface(g: GlassColors, shape: Shape, raised: Boolean,
     .background(if (raised) g.panelFillFocused else g.panelFill, shape)
     .border(1.dp, g.rimTop, shape)
 
-/** A static frosted glass panel (no interaction). */
+/** 1.5.1 (panel polish B2, 2026-12-14 "see both first"): the quick panel grid's Glass tint. LIGHT = today's veil (the
+ *  app's default, pixel-identical); DARK = the darker candidate (#0E1216 at 58 % under the blur, a 1 dp rim at 14 % white),
+ *  reachable ONLY from the debug gallery (`--es glass dark`): main never provides it. Delete DARK if LIGHT is kept. */
+enum class PanelGlassTint { LIGHT, DARK }
+
+/** The tint the panel grid draws with ([PanelGlassTint]); LIGHT everywhere but the debug gallery. */
+val LocalPanelGlassTint = androidx.compose.runtime.staticCompositionLocalOf { PanelGlassTint.LIGHT }
+
+/** 1.5.1 (panel polish B2): the surface rule of the quick panel's grid ([PanelLookProvider]); null outside it (the Hub, the
+ *  sheets, the old panel: unchanged). [tint]: the Glass tint; [hc]: High contrast (Plain keeps its outlines there);
+ *  [outside]: the window's own colours, before the grid changed any (a sheet opened from a cell takes them back: GlassSheet). */
+internal class PanelSurface(val tint: PanelGlassTint, val hc: Boolean, val outside: GlassColors? = null)
+
+internal val LocalPanelSurface = androidx.compose.runtime.staticCompositionLocalOf<PanelSurface?> { null }
+
+/**
+ * 1.5.1 (panel polish B2): [glassSurface] inside the quick panel's grid ([panel]) or for an inner control
+ * ([inner]: a segment, a toggle, a button inside a card). [card] = a card of the grid (radius [Radii.Card]); anything else
+ * in the grid is an inner control when the grid draws its own look (DARK tint, Plain without strokes).
+ *  - Outside the grid and not inner, or Glass LIGHT: [glassSurface] itself (pixel-identical: no code path changes).
+ *  - Glass DARK (dark side only; a no-op on a light side, dark text on a dark tint would fail): a flat [TokenArgb.PANEL_TINT]
+ *    fill, no bevel, no outer line, a solid 1 dp rim at 14 % white; the lens kept.
+ *  - Plain in the grid ([PanelLook.PLAIN_NO_STROKE]): the card's fill, no stroke (the focus ring is the only outline);
+ *    High contrast keeps today's outlines.
+ *  - Inner: fill only ([fill], else the inner token), no stroke (High contrast Plain: its outline), no lens, no bevel.
+ */
+internal fun Modifier.panelGlassSurface(g: GlassColors, shape: Shape, raised: Boolean, well: Color, panel: PanelSurface?,
+                                        inner: Boolean, card: Boolean, hc: Boolean, fill: Color = Color.Unspecified): Modifier {
+    val tintDark = panel?.tint == PanelGlassTint.DARK && g.dark && !g.plain
+    val plainBare = panel != null && g.plain && PanelLook.PLAIN_NO_STROKE && !hc
+    // 1.5.1 (panel polish round 2, A4): in the grid a card's well (an On tile's accent) is drawn ON TOP of the card's own
+    // surface (under it, the opaque Plain fill hid it and the frost and the 58 % tint washed it out); outside the grid as before
+    val onTop = if (panel != null && well.isSpecified) Modifier.background(well, shape) else Modifier
+    return when {
+        inner || (panel != null && !card && (tintDark || plainBare)) -> {
+            val base = if (fill.isSpecified) fill
+                else if (g.plain) Color(TokenArgb.panelInnerPlain(g.dark, TokenArgb.of(g.base.toArgb())))
+                else Color(TokenArgb.panelInnerGlass(g.dark, tintDark))
+            this.clip(shape).background(base, shape).then(if (g.plain && hc) Modifier.border(1.dp, g.rimTop, shape) else Modifier)
+        }
+        tintDark -> this
+            .clip(shape)
+            .glassLens(shape)
+            .background(Color(TokenArgb.PANEL_TINT).copy(alpha = (if (raised) TokenArgb.PANEL_TINT_RAISED else TokenArgb.PANEL_TINT_ALPHA).toFloat()), shape)
+            .border(1.dp, Color(TokenArgb.PANEL_TINT_RIM), shape)
+            .then(onTop)
+        plainBare -> this
+            .clip(shape)
+            .background(if (raised) g.panelFillFocused else g.panelFill, shape)
+            .then(onTop)
+        panel != null -> glassSurface(g, shape, raised).then(onTop)
+        else -> glassSurface(g, shape, raised, well)
+    }
+}
+
+/** A static frosted glass panel (no interaction). 1.5.1 (panel polish B2): in the quick panel's grid, the grid's surface rule
+ *  ([panelGlassSurface]; a [Radii.Card] radius is a card). */
 @Composable
 fun GlassPanel(
     modifier: Modifier = Modifier,
@@ -247,7 +307,10 @@ fun GlassPanel(
     content: @Composable () -> Unit,
 ) {
     val g = LocalGlass.current
-    Box(modifier.glassSurface(g, RoundedCornerShape(radius), raised = strong)) { content() }
+    val panel = LocalPanelSurface.current
+    val shape = RoundedCornerShape(radius)
+    Box(if (panel == null) modifier.glassSurface(g, shape, raised = strong)
+        else modifier.panelGlassSurface(g, shape, strong, Color.Unspecified, panel, inner = false, card = radius == Radii.Card, hc = panel.hc)) { content() }
 }
 
 /**
@@ -305,7 +368,8 @@ fun Modifier.focusIndicator(shape: Shape, inset: Boolean = false): Modifier = co
     val grow by animateFloatAsState(if (on && !inset) 1f else 0f, spring(dampingRatio = 0.55f), label = "s")
     // one Paint per element (it was allocated every frame), only its colour changes
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val maxGrowPx = with(density) { FOCUS_GROW_MAX.toPx() }
+    // 1.5.1 (#15, awaiting a decision): the quick panel's grid caps it at 4 dp (LocalFocusGrowMax); elsewhere 12 dp as before
+    val maxGrowPx = with(density) { (LocalFocusGrowMax.current ?: FOCUS_GROW_MAX).toPx() }
     val paint = remember(density, inset) {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
@@ -355,8 +419,7 @@ fun Modifier.focusIndicator(shape: Shape, inset: Boolean = false): Modifier = co
         }
         // build 18 (A11): 1 + min(0.035, 12 dp / width) — a pill keeps its 3.5 %, a wide row grows ~6 dp a side
         .then(if (inset) Modifier else Modifier.graphicsLayer {
-            val w = size.width
-            val s = 1f + grow * (if (w > 0f) minOf(FOCUS_SCALE - 1f, maxGrowPx / w) else FOCUS_SCALE - 1f)
+            val s = 1f + grow * (focusGrowScale(size.width, maxGrowPx) - 1f)
             scaleX = s; scaleY = s
         })
         // Focus halo: a blurred accent STROKE just outside the edge. (Not a Modifier.shadow — a filled shadow shows THROUGH
@@ -399,6 +462,46 @@ fun Modifier.focusIndicator(shape: Shape, inset: Boolean = false): Modifier = co
 /** The focused element's scale (a pill's, a small control's) and, build 18 (A11), the most it may grow in width. */
 private const val FOCUS_SCALE = 1.035f
 private val FOCUS_GROW_MAX = 12.dp
+
+/** Build 18 (A11): a focused element [widthPx] wide grows to this scale at most: 1 + min(0.035, [maxGrowPx] / width) (a pill
+ *  keeps its 3.5 %, a wide row grows [maxGrowPx] in all). Pure (PanelPiecesTest). */
+internal fun focusGrowScale(widthPx: Float, maxGrowPx: Float): Float =
+    1f + (if (widthPx > 0f) minOf(FOCUS_SCALE - 1f, maxGrowPx / widthPx) else FOCUS_SCALE - 1f)
+
+/** 1.5.1 (#15, built per recommendation, awaiting a decision): the most a focused element grows in width under it (null =
+ *  [FOCUS_GROW_MAX], 12 dp). The quick panel's grid gives 4 dp ([PanelLookProvider]): 12 dp crossed its 8 dp gap. */
+val LocalFocusGrowMax = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.ui.unit.Dp?> { null }
+
+/** 1.5.1 (#15, built per recommendation, awaiting a decision): true = a card-level [FocusableGlass] (radius [Radii.Card]) under it
+ *  shows its press: the press veil over it and a 0.98 scale while A or a finger is down. Only the quick panel's grid sets
+ *  it ([PanelLookProvider]), off while arranging. Dynamic: only the cards that read it recompose when Arrange starts. */
+val LocalPressFeedback = androidx.compose.runtime.compositionLocalOf { false }
+
+/** #15: the press look of a card ([LocalPressFeedback]). It only watches (never takes a key or a touch): A down (a select
+ *  key, not cancelled) or a finger down shows it, the release, a cancel, a swipe taking the moves or the focus leaving
+ *  clears it. Its state is read only in the layer and the draw, so a press redraws and never recomposes. Put it BEFORE the
+ *  focus target (an ancestor: it sees the keys, and its layer scales the ring too). */
+private fun Modifier.pressFeedback(shape: Shape, g: GlassColors): Modifier = composed {
+    val pressed = remember { mutableStateOf(false) }
+    this
+        .graphicsLayer { val s = if (pressed.value) PanelLook.PRESS_SCALE else 1f; scaleX = s; scaleY = s }
+        .drawWithCache {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            onDrawWithContent { drawContent(); if (pressed.value) drawOutline(outline, g.pressVeil) }
+        }
+        .onPreviewKeyEvent {
+            if (ReleaseGate.isSelect(it)) pressed.value = it.type == KeyEventType.KeyDown && !it.nativeKeyEvent.isCanceled
+            false
+        }
+        .onFocusChanged { if (!it.hasFocus) pressed.value = false }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                pressed.value = true
+                try { waitForUpOrCancellation() } finally { pressed.value = false }
+            }
+        }
+}
 /** Build 18 (A11): a focused element brought into view keeps this much room above and below it (it stopped flush on the
  *  screen's edge: More's last row). As much as the page's padding allows. Device pass (P2-4, B): internal — a card's own
  *  request (Hub.kt `SettingCard`) holds its focused control's, margin included, so the two nest instead of cancelling. */
@@ -508,9 +611,15 @@ fun FocusableGlass(
     contentAlignment: Alignment = Alignment.TopStart,
     well: Color = Color.Unspecified,
     role: FocusRole? = null,
+    inner: Boolean = false,
+    fill: Color = Color.Unspecified,
     content: @Composable (focused: Boolean) -> Unit,
 ) {
     val g = LocalGlass.current
+    // 1.5.1 (panel polish B2): in the quick panel's grid its surface rule; [inner] = a control inside a card
+    // (fill only: [fill], else the inner token; the focus ring inset), anywhere
+    val panel = LocalPanelSurface.current
+    val hc = LocalLook.current?.highContrast == true
     // The touch handler below is installed once; without this it kept calling the FIRST
     // onClick — a toggle's second tap repeated its first action (found 2026-09-23).
     val click by androidx.compose.runtime.rememberUpdatedState(onClick)
@@ -535,11 +644,15 @@ fun FocusableGlass(
     // build 18 (A14): what it is, for the page's button legend (cleared when it leaves the composition focused)
     val roles = if (role != null) LocalFocusRole.current else null
     if (roles != null) androidx.compose.runtime.DisposableEffect(roles) { onDispose { roles.clear(own) } }
+    // 1.5.1 (#15, awaiting a decision): a card of the quick panel's grid shows its press (cards only: chips, keys and segments
+    // inside a card never pay for it)
+    val press = LocalPressFeedback.current && radius == Radii.Card
     Box(
-        modifier
+        (if (press) modifier.pressFeedback(shape, g) else modifier)
             .focusRequester(req)
-            .focusIndicator(shape)
-            .glassSurface(g, shape, raised = focused, well = well)
+            .focusIndicator(shape, inset = inner)
+            .then(if (panel == null && !inner) Modifier.glassSurface(g, shape, raised = focused, well = well)
+                else Modifier.panelGlassSurface(g, shape, focused, well, panel, inner, card = radius == Radii.Card, hc = hc, fill = fill))
             .onFocusChanged {
                 focused = it.isFocused
                 FocusTruth.report(req, it.hasFocus)          // device pass (P1-3): requestAfterLayout reads it
@@ -570,6 +683,8 @@ fun FocusableGlass(
  * Build 18 (A19): [keyboardOptions] = the keyboard's kind (capitals, no correction: a colour code; its action key stays
  * [imeAction]); [selectAllOnStart] = typing starts with the whole text selected, so the first key replaces it (a colour code
  * typed without seven Backspaces) — else the cursor at the end, as before.
+ * 1.5.1 (GitHub #168): [onKeyPress] sees each key before the field (a keyboard's F4 types nothing), typing or not
+ * (its Boolean = typing now); true = taken, the field and the page never see it.
  */
 @Composable
 fun ControllerTextField(
@@ -585,9 +700,11 @@ fun ControllerTextField(
     focusId: String? = null,
     keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
     selectAllOnStart: Boolean = false,
+    onKeyPress: ((androidx.compose.ui.input.key.KeyEvent, Boolean) -> Boolean)? = null,
 ) {
     val g = LocalGlass.current
     var editing by remember { mutableStateOf(startEditing) }
+    val keyPress by androidx.compose.runtime.rememberUpdatedState(onKeyPress)
     val field = remember { androidx.compose.ui.focus.FocusRequester() }
     val ownGate = remember { androidx.compose.ui.focus.FocusRequester() }
     val gate = gateFocus ?: ownGate
@@ -655,7 +772,9 @@ fun ControllerTextField(
         onDispose { if (typing) TypingNow.fields-- }
     }
     // dev build 17 (WP8): the one focus look, inside its edge (hasFocus: the gate or the field while typing)
-    Box(modifier.focusIndicator(shape, inset = true).then(surface)) {
+    // 1.5.1 (GitHub #168): the caller's key hook first (preview: before the gate and the field, typing or not)
+    Box(modifier.focusIndicator(shape, inset = true).then(surface)
+        .onPreviewKeyEvent { e -> keyPress?.invoke(e, editing) == true }) {
         androidx.compose.foundation.text.BasicTextField(
             tfv, { v -> tfv = v; if (v.text != value) onValueChange(v.text) }, singleLine = singleLine, textStyle = textStyle,
             cursorBrush = androidx.compose.ui.graphics.SolidColor(g.accent),
@@ -773,7 +892,7 @@ fun GlassListRow(
     /** 1.5-beta3 step C review (V1, the mockup's order): marks right after the label (a controller's player badge and
      *  battery); the label is cut before them, never they. Not focusable. */
     afterLabel: (@Composable () -> Unit)? = null,
-    /** 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN N1): this row's help entry (a ROW of HelpText): a "?" at its end (touch) and the help
+    /** 1.5-beta3 step H0: this row's help entry (a ROW of HelpText): a "?" at its end (touch) and the help
      *  button on the row; null = none. */
     help: String? = null,
     onClick: () -> Unit,
@@ -856,21 +975,23 @@ internal object RowRules {
     }
 }
 
-/** 1.5-beta3 step H0 (HELP_OVERHAUL_PLAN N1): [help] = its section's entry (a SECTION of HelpText): a "?" after the header (touch);
+/** 1.5-beta3 step H0: [help] = its section's entry (a SECTION of HelpText): a "?" after the header (touch);
  *  the help button on the section's controls comes from `Modifier.helpScope` on them. */
 @Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier, help: String? = null) {
     val g = LocalGlass.current
     if (help != null && helpOn(help)) {
         Row(modifier.padding(start = 6.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlyphText(text.uppercase(), color = g.textTertiary, style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
+            // 1.5.1 (D#128): looked up first, then in capitals (the entry is "Battery", never "BATTERY")
+            GlyphText(text, caps = true, color = g.textTertiary, style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
             HelpMark(help, text, null, focused = false)
         }
         return
     }
     // dev build 15 (WP2): a hint in it ("… ✕ on the wheel …") draws PlayStation's marks as shapes
     GlyphText(
-        text.uppercase(),
+        text,
+        caps = true,
         color = g.textTertiary,
         style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
         modifier = modifier.padding(start = 6.dp, top = 8.dp, bottom = 6.dp),

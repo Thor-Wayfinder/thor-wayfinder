@@ -62,7 +62,8 @@ internal object ScreenGate {
             ThorAction.RECORD_SCREEN, ThorAction.AYN_DRAWER, ThorAction.SWIPE_UP, ThorAction.SWIPE_DOWN, ThorAction.SWIPE_LEFT,
             ThorAction.SWIPE_RIGHT, ThorAction.HOME_HERE, ThorAction.QUICK_MENU, ThorAction.LOUDER, ThorAction.QUIETER,
             ThorAction.TOP_LOUDER, ThorAction.TOP_QUIETER, ThorAction.FPS_COUNTER, ThorAction.GAME_CONTROLS, ThorAction.OPEN,
-            ThorAction.WAYFINDER_OFF, ThorAction.NOTHING -> Verdict.Go
+            ThorAction.WAYFINDER_OFF, ThorAction.NOTHING,
+            ThorAction.SHOW_KEYBOARD -> Verdict.Go                      // 1.5.1 (kb): the keyboard places itself (a TV too)
         }
     }
 }

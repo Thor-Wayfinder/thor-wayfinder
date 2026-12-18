@@ -213,12 +213,27 @@ internal object LiftedMove {
 /** A tile's icon — an app tile shows the app's own (1.4). */
 @Composable
 internal fun TileIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, pkg: String?, tint: androidx.compose.ui.graphics.Color, size: Dp) {
-    val ctx = LocalContext.current
-    val bmp = remember(pkg) {
-        pkg?.let { p -> runCatching { ctx.packageManager.getApplicationIcon(p).toBitmap(96, 96).asImageBitmap() }.getOrNull() }
-    }
+    val bmp = rememberAppIcon(pkg)
+    TileIcon(icon, bmp, tint, size)
+}
+
+/** [TileIcon] from an app icon the caller already holds ([rememberAppIcon]); null: [icon]. 1.5.1 (album art, review finding
+ *  6): the Media card's cover loads its app's icon once for both of its looks. */
+@Composable
+internal fun TileIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, bmp: androidx.compose.ui.graphics.ImageBitmap?,
+                      tint: androidx.compose.ui.graphics.Color, size: Dp) {
     if (bmp != null) androidx.compose.foundation.Image(bmp, null, Modifier.size(size))
     else Icon(icon, null, tint = tint, modifier = Modifier.size(size))
+}
+
+/** An app's icon at 96 x 96 px, made once per package ([pkg] null or not installed: null). 1.5.1 (album art): out of
+ *  [TileIcon], so the Media card's cover badge reuses it. */
+@Composable
+internal fun rememberAppIcon(pkg: String?): androidx.compose.ui.graphics.ImageBitmap? {
+    val ctx = LocalContext.current
+    return remember(pkg) {
+        pkg?.let { p -> runCatching { ctx.packageManager.getApplicationIcon(p).toBitmap(96, 96).asImageBitmap() }.getOrNull() }
+    }
 }
 
 /** What the selected tile does, with the matching Add / Remove — so touch users can read it too. */

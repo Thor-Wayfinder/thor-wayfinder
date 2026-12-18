@@ -4,7 +4,7 @@ Wayfinder needs more access than most apps: it's an accessibility service and a 
 system commands through the AYN Thor's own system service (the same one AYN's "Run script as root"
 uses). So before 1.0 its code went through repeated, dedicated security review passes (September 2026;
 AI-assisted, like the code — no outside firm), each finding fixed and re-tested on a real Thor. This is
-what was checked and what was found. This page describes 1.5 (December 2026). The Bluetooth / USB
+what was checked and what was found. This page describes 1.5.1 (December 2026). The Bluetooth / USB
 controller support added in 1.5-beta1, and what 1.5-beta2 changes, went through the same kind of review.
 
 ## What was reviewed
@@ -50,6 +50,18 @@ controller support added in 1.5-beta1, and what 1.5-beta2 changes, went through 
   numbers kept), ClusterTune's replies (only from ClusterTune's own app; names shown as one line of plain text), and
   two new commands for the controller reader (passing the Thor's rumble to a controller, and a one-frame hello), which
   the app sends only as fixed lines and the reader checks strictly.
+- **New in 1.5.1**, reviewed the same way:
+  - The Gentler memory killer (off by default): when you turn it on, it bind-mounts an edited copy of the Thor's perf
+    config file over the original (only two numbers changed, nothing written to /vendor), restarts the perf service
+    and has lmkd read its settings again. Turning it off or restarting the Thor undoes it.
+  - The Media card's seek bar and album art: as root, Wayfinder reads the playing app's media session for the track's
+    length, the seek and a small picture. The title never goes over the helper's socket, and the picture is never saved.
+  - The input helper now waits up to 20 s when Android closes Wayfinder, so the controller keeps working. It takes up
+    the link again only with a Wayfinder of the same app user id, version and APK.
+  - The memory log: one root read of Android's app exit records and lmkd's log lines. Only Wayfinder, your home apps
+    and your games are named; other apps are only counted.
+  - The check for an app holding the CPU limits only looks at the file modes of the CPU speed files (no root, nothing
+    written).
 - **Logging and debug code**: the release build is not debuggable, has no test receivers, and writes no
   debug/info logs from the app (the release script checks the built app for any); its own warnings don't
   name apps or keys (logs could reveal which apps you use; an Android error message quoted in a rare
@@ -68,6 +80,14 @@ controller support added in 1.5-beta1, and what 1.5-beta2 changes, went through 
 - A command-injection path through an app-supplied package name (a malicious app could have named
   itself so that a system command ran extra code) — every package name is now validated and quoted.
 - The app ↔ helper socket accepted any peer — now identity-checked on both ends.
+- The helper's socket had a fixed name, so an app that took that name first could stop Wayfinder's combos
+  and input features (it could not read or inject anything). Since 1.5.1 the name is random for each
+  Wayfinder process, kept in a private file that is never backed up, and both ends still check the other's
+  user id.
+- The input layer's range math could overflow on a controller reporting extreme axis ranges. Since 1.5.1
+  it is done in 64 bits.
+- Since 1.5.1, the input helper (root) no longer follows links when it reads or writes its files in
+  Wayfinder's folder, and the speaker fix's files are no longer readable by other apps.
 - An activity-name injection in a system `am start` call — now validated.
 - A crafted media title could fake a whole playback session (the Media card then showed, and its "Open"
   button opened, another app) — the separator is now removed from titles before parsing, and only exact,
@@ -83,9 +103,6 @@ controller support added in 1.5-beta1, and what 1.5-beta2 changes, went through 
   and Wayfinder doesn't make it wider.
 - Wayfinder doesn't need root or Shizuku, but uses them as fallbacks when present: on a rooted Thor your
   root manager may ask once, and if Shizuku runs it asks for its permission (saying no is fine to both).
-- The helper's socket has a fixed name. An app that grabs that name first can't read or inject anything
-  (the helper refuses it), but it can stop Wayfinder's combos and input features from working — a
-  denial of service only. (A per-launch random name is planned.)
 - Screenshots and screen recordings capture everything shown, including content apps hide from
   screenshots (passwords, banking), and are saved to your Pictures / Movies folders.
 - When Wayfinder gives a controller back, its input node comes back with the same permissions as the

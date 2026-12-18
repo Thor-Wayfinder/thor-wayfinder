@@ -113,6 +113,13 @@ class ThorKeyboardService : InputMethodService() {
      *  same field keeps it, on either screen: the move's own echo, a tap on the field, a config change
      *  ([KeyboardRules.keysOnOther]). Cleared when the field goes. */
     private var movedOther: Boolean? = null
+    /** 1.5.1 (GitHub #169): the half of the field's own screen its keys take ([KeyboardRules.keysArea]), chosen once for the
+     *  field [areaFor] ([KeyboardRules.fieldKey]) and kept for its later show requests (echoes, taps, the combo), so the keys
+     *  never jump. Cleared when the field goes. */
+    private var keysArea = KeyboardRules.KeysArea.LOWER
+    private var areaFor: String? = null
+    /** 1.5.1 (GitHub #169): the thin window under half-screen keys on its own screen: Empty (see-through, no words). */
+    private var stripEmpty by mutableStateOf(false)
 
     override fun onCreate() {
         super.onCreate()
@@ -144,11 +151,14 @@ class ThorKeyboardService : InputMethodService() {
             BarKey.HIDE -> close()
             BarKey.BUTTONS -> kb.toggleHelp()
         } }
+        ClipHistory.onChange = { kb.followClips() }   // 1.5.1 (kb, device pass 2026-12-13): the open clipboard page's light follows
         ClipHistory.start(this)       // 1.3.2 (GitHub #45): the active keyboard may read the clipboard
     }
 
     override fun onDestroy() {
+        stopHeld()                                                          // 1.5.1 (kb)
         ClipHistory.stop()
+        ClipHistory.onChange = null                                         // 1.5.1 (kb)
         ImeData.loaded = null; ImeData.open = null; ImeData.keep(emptySet())   // step K: the data goes with the keyboard
         GlideData.open = null; GlideData.drop()                                 // swipe: the word lists too
         if (glideThread.isInitialized()) glideThread.value.quitSafely()
@@ -210,7 +220,7 @@ class ThorKeyboardService : InputMethodService() {
                         )
                     // review R2: where the keys really are (the overlay's screen); the other screen only when it isn't up
                     } else if (keepStrip) KeyboardStrip((ForegroundAppService.keyboardOverlay()?.displayId ?: otherDisplay()) ==
-                        android.view.Display.DEFAULT_DISPLAY)
+                        android.view.Display.DEFAULT_DISPLAY, empty = stripEmpty)
                     else Spacer(Modifier.height(0.dp))
                 }}}
             }
@@ -219,17 +229,22 @@ class ThorKeyboardService : InputMethodService() {
 
     /** 1.4: the thin window left open for apps that watch it — says where the keys are ([keysOnTop]: on the top screen).
      *  Build 18: what picks a key (KB1, decision H2), Start and Back as the controller in hand's badges with what they do
-     *  (KB3, A7 tokens). b19 (I21): the window keeps Android's own insets (KB5's strip insets removed, see below). */
+     *  (KB3, A7 tokens). b19 (I21): the window keeps Android's own insets (KB5's strip insets removed, see below).
+     *  1.5.1 (GitHub #169): [empty], the keys are right above it on the same screen (half-screen keys): always Empty. */
     @androidx.compose.runtime.Composable
-    private fun KeyboardStrip(keysOnTop: Boolean) = androidx.compose.runtime.CompositionLocalProvider(
+    private fun KeyboardStrip(keysOnTop: Boolean, empty: Boolean = false) = androidx.compose.runtime.CompositionLocalProvider(
         app.wayfinder.ui.LocalPadLook provides app.wayfinder.ButtonNames.handLook) {
         val g = app.wayfinder.ui.LocalGlass.current
-        val text = KeyboardWords.strip(if (keysOnTop) "top screen" else "bottom screen", KeyboardSettings.dpadKeys, kb.enterAction,
+        // 1.5.1 (kb, GitHub #160): Keyboard's "What the thin bar says": Full (as before), Short (a lower bar, where the keys are
+        // only) or Empty (1 dp, see-through: never gone, the games that watch the keyboard window need it up)
+        val hints = if (empty) 2 else KeyboardSettings.barHints
+        val text = KeyboardWords.stripFor(hints, if (keysOnTop) "top screen" else "bottom screen", KeyboardSettings.dpadKeys, kb.enterAction,
             app.wayfinder.ButtonNames.handLook)
-        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(34.dp)
-            .background(g.base.copy(alpha = 0.92f)),
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(KeyboardRules.stripHeightDp(hints).dp)
+            .background(if (hints == 2) androidx.compose.ui.graphics.Color.Transparent else g.base.copy(alpha = 0.92f)),
             contentAlignment = androidx.compose.ui.Alignment.Center) {
-            app.wayfinder.ui.GlyphText(text, color = g.textSecondary, style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+            if (text.isNotEmpty()) app.wayfinder.ui.GlyphText(text, color = g.textSecondary,
+                style = if (hints == 1) androidx.compose.material3.MaterialTheme.typography.labelMedium else androidx.compose.material3.MaterialTheme.typography.labelLarge,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
@@ -245,11 +260,15 @@ class ThorKeyboardService : InputMethodService() {
         super.onStartInput(attribute, restarting)
         // 1.5-beta2 (big test t8): the app's box went while the keys are on the other screen with no keyboard window on its
         // screen (Keyboard's "Keep a thin bar" off): the app's own hide reached nobody, the keys close below, any app
+        // 1.5.1 (device pass 2026-12-13): the thin bar on too, for a restart: a start on nothing can come with no hide seen
+        // (Search's dead start, KeyboardRules.fieldGone); a new window's first start keeps the keys (keysAwayFor)
         val gone = KeyboardRules.fieldGone(wasText = KeyboardRules.typesText(editor?.inputType),
             nowText = KeyboardRules.typesText(attribute?.inputType),
             // review: the same view (Compose: one per window) — another view that takes typing itself (a terminal) is no box gone
             sameView = editor?.packageName == attribute?.packageName && editor?.fieldId == attribute?.fieldId,
-            noWindowHere = overlayUp && !keepStrip)
+            keysAway = KeyboardRules.keysAwayFor(KeyboardRules.keysWereUp(overlayUp, SystemClock.uptimeMillis(), hiddenAt),
+                thinBar = keepStrip, restarting = restarting))
+        hiddenAt = 0L                                            // 1.5.1: once, for the start right after the hide
         editor = attribute
         // 1.5-beta2 (GitHub #129, lost key): Chrome connects the same box again a moment after it gets the keys; a key sent
         // to the old connection then is dropped. The typing thread checks a restart of the same box and sends it again
@@ -267,18 +286,27 @@ class ThorKeyboardService : InputMethodService() {
         // main thread), and the keys drew the previous field's text until then. 1.5-beta2 (big test t7): a new field also
         // when Android calls it a restart: another box, or the keys closed since they showed (Wayfinder's own boxes share
         // one view: the next one opened on the last one's page). Nothing here asks the field on the main thread
-        if (KeyboardRules.newField(sameBox, keysClosed)) { preview = Preview("", ""); kb.reset() } else kb.afterEdit()
+        val fresh = KeyboardRules.newField(sameBox, keysClosed)
+        if (fresh) { preview = Preview("", ""); kb.reset() } else kb.afterEdit()
+        // 1.5.1 (review): another box of the same view (Compose, WebView, Chrome: a restart, no onFinishInput) gets its own half;
+        // with the keys up on the field, any start reads again (two boxes alike come as the same box, FieldSink.sameEditor)
+        val reread = KeyboardRules.areaReread(fresh, keysUpOnField = overlayUp && keysOnField)
+        areaFor = KeyboardRules.areaAfterStart(areaFor, reread)
+        // 1.5.1 (review): every start with no half chosen while the keys are up: a quick second start never loses the read
+        if (areaFor == null && overlayUp) areaLater(attribute)
         refreshPreview()
-        if (overlayUp) ForegroundAppService.keyboardOverlay()?.setSecure(isPassword())
+        if (overlayUp) ForegroundAppService.keyboardOverlay()?.let { it.setSecure(keysSecure(it.displayId ?: android.view.Display.DEFAULT_DISPLAY)) }
         goneAt = if (gone) attribute else null                  // 1.5-beta2 (gv2 F2): Android's own show that follows is no request
         if (gone) boxGone(attribute)
     }
 
     /** 1.5-beta2 (review of big test t8): the box went ([onStartInput]): the keys close [LEAVE_SETTLE_MS] later, if no other
-     *  start ([at] still the field) and no show request came meanwhile (another box took them: no close and reopen). */
+     *  start ([at] still the field) and no show request came meanwhile (another box took them: no close and reopen).
+     *  1.5.1 (device pass 2026-12-13): with the thin bar on too (it was skipped then: the keys stayed up on a dead start). */
     private fun boxGone(at: EditorInfo?) {
         val asked = showRequests
-        main.postDelayed({ if (editor === at && showRequests == asked && overlayUp && !keepStrip) close() }, LEAVE_SETTLE_MS)
+        // 1.5.1 (cold Search open): also when a hide already took the keys down: close() then only tells Android (the pad back)
+        main.postDelayed({ if (editor === at && showRequests == asked) close() }, LEAVE_SETTLE_MS)
     }
 
     /**
@@ -309,9 +337,12 @@ class ThorKeyboardService : InputMethodService() {
             KeyboardRules.tvMirrors(field, android.view.Display.DEFAULT_DISPLAY, screens.tvs) { ForegroundAppService.ownAppsOn(it) }
         val wantOther = KeyboardRules.keysOnOther(movedOther, placementOther = KeyboardSettings.placement == KeyboardPlacement.OTHER_SCREEN,
             fieldOnTop = field == android.view.Display.DEFAULT_DISPLAY, otherScreen = other != null, tvShowsField = tvShows)
+        // 1.5.1 (GitHub #169): no second screen (one screen, or docked) and the field on the screen the user sees: half-screen keys
+        val compact = KeyboardRules.compactKeys(KeyboardSettings.compactKeys, field, screens.layout, screens.tvs, ForegroundAppService.mainScreenNow())
         // GitHub #153: a field on a TV gets its keys on the TV, as an overlay (the bottom screen's path: no keyboard window)
-        val at = KeyboardRules.keysScreen(field, screens.layout, screens.tvs, other, wantOther)
+        val at = KeyboardRules.keysScreen(field, screens.layout, screens.tvs, other, wantOther, compact)
         val onField = at != null && at == field
+        if (onField) chooseArea(field)                           // 1.5.1 (GitHub #169): which half, once per field
         overlayResult = null
         var up = at != null && showOverlay(at, onField = onField)
         // 1.5-beta4 (T4, H2 a): keys meant for a TV field and refused there: full size on the device's own lit screen
@@ -324,7 +355,7 @@ class ThorKeyboardService : InputMethodService() {
         // 1.5-beta4 (T6): one line that says how the field's screen was found and what became of the keys. W: release builds
         // keep it (the #153 tester's log); screens and layout only, no app's name
         val outcome = KeyboardRules.showOutcome(at, up, afterRefusal)
-        Log.w(TAG, "show requested field=$field (${fs.how.name.lowercase()}) layout=${screens.layout} tvs=${screens.tvs} other=$other moved=$movedOther tvShows=$tvShows -> ${outcome.name.lowercase()} at=$at overlay=${refusal?.name?.lowercase()} own=$own")
+        Log.w(TAG, "show requested field=$field (${fs.how.name.lowercase()}) layout=${screens.layout} tvs=${screens.tvs} other=$other moved=$movedOther tvShows=$tvShows compact=$compact area=$keysArea -> ${outcome.name.lowercase()} at=$at overlay=${refusal?.name?.lowercase()} own=$own")
         // review (batch 1): never on the TV, which refuses the pill as it refused the keys ([KeyboardRules.refusalPillScreen])
         if (afterRefusal != null) KeyboardRules.refusalPillScreen(own, screens.tvs)?.let { refusalPill(afterRefusal, it) }
         up = up || ownUp
@@ -337,7 +368,9 @@ class ThorKeyboardService : InputMethodService() {
             // here at all, so AYN's keyboard-mode navigation bar (the black bar) doesn't come either — those apps submit at once.
             // #153: no thin bar beside keys on the field's own screen; 1.5-beta4 (T4): nor for a TV field's keys shown here
             // (its keyboard window would go to the top screen, under them)
-            keepStrip = KeyboardSettings.thinBar && !onField && !ownUp
+            // 1.5.1 (GitHub #169): half-screen keys on the top screen keep it (Eden docked): Android puts it there, under them
+            keepStrip = KeyboardRules.stripWithKeys(KeyboardSettings.thinBar, onField, keysOnTop = at == android.view.Display.DEFAULT_DISPLAY && at !in screens.tvs, ownUp)
+            stripEmpty = onField
             if (keepStrip) return super.onShowInputRequested(flags, configChange)
             // Off, with this screen's window still up from the previous field (its keys were here): it would stay, empty,
             // with AYN's bar under it — hidden right after this request, as the move down hides it; the keys stay there
@@ -384,6 +417,7 @@ class ThorKeyboardService : InputMethodService() {
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         shown = false
+        if (!movingToOverlay) stopHeld()                                    // 1.5.1 (kb): a held direction ends with the keys
         // b18n review: not for the move to the other screen ([hideHereKeepKeys]) — the keys stay up there with the key or bar
         // button lit and the badges ([showOverlay] just lit them): "Move down" with A cleared them, the next A only lit a key
         if (!movingToOverlay) kb.dismissFocus()
@@ -392,11 +426,13 @@ class ThorKeyboardService : InputMethodService() {
     override fun onFinishInput() {
         kb.finishComposing()                                    // step K: leaving the field, the buffer goes in as typed (old box)
         super.onFinishInput()
+        stopHeld()                                              // 1.5.1 (final review): the field went
         hideOverlay()
         upForOwnField = false                                   // b18n (N3-ui 2): the field went
         keysClosed = true                                       // 1.5-beta2 (big test t7): the next start is a new field
         goneAt = null                                           // 1.5-beta2 (gv2 F2)
         movedOther = null                                       // b19 (F1): the next field opens by "Where it opens"
+        areaFor = null                                          // 1.5.1 (GitHub #169): the next field's half is chosen again
         keepStrip = false
     }
 
@@ -413,6 +449,8 @@ class ThorKeyboardService : InputMethodService() {
             return
         }
         kb.finishComposing()                                    // step K: the keys closing send the buffer as typed (not a move)
+        if (overlayUp) hiddenAt = SystemClock.uptimeMillis()    // 1.5.1 (cold Search open, KeyboardRules.keysWereUp)
+        stopHeld()                                              // 1.5.1 (final review): the keys closed (not a move, not the echo)
         hideOverlay()
         upForOwnField = false                                   // b18n (N3-ui 2): closed (not a move)
         keysClosed = true                                       // 1.5-beta2 (big test t7): closed (not a move)
@@ -424,6 +462,7 @@ class ThorKeyboardService : InputMethodService() {
     /** Close the keyboard wherever it is. */
     fun close() {
         hideOverlay()
+        stopHeld()                                              // 1.5.1 (final review): the user closed the keys
         upForOwnField = false                                   // b18n (N3-ui 2): the user closed it (B, Back, the hide key)
         keysClosed = true                                       // 1.5-beta2 (big test t7): the next start is a new field
         goneAt = null                                           // 1.5-beta2 (gv2 F2)
@@ -443,6 +482,8 @@ class ThorKeyboardService : InputMethodService() {
     /** 1.5-beta2 (GitHub #129, review): show requests so far ([onShowInputRequested]): a close or an action key's close that
      *  waited for the typing doesn't hide keys asked for since. */
     private var showRequests = 0
+    /** 1.5.1 (cold Search open): when [hideWindow] last took the keys down (uptime ms; 0 = not since the last start). */
+    private var hiddenAt = 0L
     /** 1.5-beta2 (big test t7): the keys closed (the user, the app, the field gone; never a move between the screens) since
      *  they last showed ([markUp]): the next start of the input is a new field ([KeyboardRules.newField]). */
     private var keysClosed = true
@@ -453,8 +494,10 @@ class ThorKeyboardService : InputMethodService() {
     /** 1.5-beta2 (big test t8): no box of Wayfinder's own types any more ([ownTyping]) and the keys are still up for one,
      *  on the other screen with no keyboard window on its screen: Compose's hide reached nobody, they close. With a window
      *  there (the thin bar, or the keys on the box's screen) Compose's own hide works, as before. Not if the keys were asked
-     *  for since [asked] (another box of ours took them). */
-    private fun ownFieldLeft(asked: Int) { if (showRequests == asked && upForOwnField && overlayUp && !keepStrip) close() }
+     *  for since [asked] (another box of ours took them). 1.5.1 (device pass 2026-12-13, review): with the thin bar on too:
+     *  Compose sends its hide through the window's insets, and that hide can fail to reach the keys (window focus moving, IME
+     *  control elsewhere) when a box of ours stops typing (ControllerTextField's onFocusChanged): the keys stayed. Keep this. */
+    private fun ownFieldLeft(asked: Int) { if (showRequests == asked && upForOwnField && overlayUp) close() }
 
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
@@ -550,10 +593,66 @@ class ThorKeyboardService : InputMethodService() {
      *  1.5-beta4 (T4): [fixed], keys with no move (on the field's own screen, or keys a TV refused, shown full size on the
      *  device's own screen: the TV can't take them back). */
     private fun showOverlay(displayId: Int, onField: Boolean = false, fixed: Boolean = onField): Boolean {
-        val r = ForegroundAppService.keyboardOverlay()?.show(displayId, this, secure = isPassword(), half = onField) ?: KeyboardRules.OverlayResult.NO_SERVICE
+        val r = ForegroundAppService.keyboardOverlay()?.show(displayId, this, secure = keysSecure(displayId),
+            area = if (onField) keysArea else KeyboardRules.KeysArea.FULL) ?: KeyboardRules.OverlayResult.NO_SERVICE
         overlayResult = r                                       // 1.5-beta4 (T4, T6): for the log
         return (r == KeyboardRules.OverlayResult.UP)
             .also { if (it) { overlayUp = true; keysOnField = fixed; markUp(); firstTimeTip(displayId); lightIfPad() } }
+    }
+
+    /** 1.5.1 (GitHub #169): a password box's keys stay out of screenshots, but not on a screen a TV mirrors (they were black
+     *  there, [KeyboardRules.secureKeys]). */
+    private fun keysSecure(d: Int): Boolean {
+        val tvs = app.wayfinder.Screens.now(this).tvs
+        return KeyboardRules.secureKeys(isPassword(), tvs.isNotEmpty() &&
+            KeyboardRules.tvMirrors(d, android.view.Display.DEFAULT_DISPLAY, tvs) { ForegroundAppService.ownAppsOn(it) })
+    }
+
+    /** 1.5.1 (GitHub #169): the half of the field's screen [field] its keys take, once per field, then kept ([keysArea]). The
+     *  lower half at once (1.5.1 review: or the half already shown there, [KeyboardRules.areaUntilRead]); where its text box is comes from a read off the main thread ([ForegroundAppService.editorBoundsLater]:
+     *  getRoot waits on the app in front, review of #169), and [areaRead] moves the keys up if the box is in the lower half. */
+    private fun chooseArea(field: Int) {
+        val key = KeyboardRules.fieldKey(editor?.packageName, editor?.fieldId ?: 0)
+        if (key != null && key == areaFor) return
+        // 1.5.1 (review): the half shown stays until the read lands (no LOWER then UPPER, no window built twice)
+        val ov = ForegroundAppService.keyboardOverlay()
+        keysArea = KeyboardRules.areaUntilRead(keysUpThere = overlayUp && keysOnField && ov?.displayId == field, shown = ov?.area)
+        areaFor = key
+        val pkg = editor?.packageName ?: return
+        val h = app.wayfinder.ScreenSize.real(this, field)?.y
+        ForegroundAppService.editorBoundsLater(pkg, field) { r -> areaRead(key, field, KeyboardRules.keysArea(r?.top, r?.bottom, h)) }
+    }
+
+    /** 1.5.1 (review): a new box [at] started while half-screen keys are up on its screen: a box of the same view moved to
+     *  with no show request (a page's next box) kept the last box's half and could sit under the keys. [LEAVE_SETTLE_MS]
+     *  later (accessibility's focus on the new box), if no show request came meanwhile (it chose already: never twice) and
+     *  [at] is still the box, its half is chosen from its place ([KeyboardRules.areaWithoutShow]); [areaRead] moves the keys
+     *  only when the half differs. Device pass to do: check the read follows the focus in Chrome / WebView (a read of the
+     *  old box would keep its half for the new one). */
+    private fun areaLater(at: EditorInfo?) {
+        if (!overlayUp) return
+        val asked = showRequests
+        main.postDelayed({
+            val ov = ForegroundAppService.keyboardOverlay() ?: return@postDelayed
+            val d = ov.displayId ?: return@postDelayed
+            if (editor === at && KeyboardRules.areaWithoutShow(keysOnField = overlayUp && keysOnField && ov.area != KeyboardRules.KeysArea.FULL,
+                    askedSince = showRequests != asked, areaChosen = areaFor != null)) chooseArea(d)
+        }, LEAVE_SETTLE_MS)
+    }
+
+    /** 1.5.1 (GitHub #169, review): [chooseArea]'s read landed (main thread) with the half [read] for the field [readFor] on
+     *  screen [field]. Kept only while that field is still the one ([areaFor]: a newer field, or none, drops it); the keys
+     *  already up as half-screen keys on that screen move to it ([KeyboardRules.areaMoves]). Refused there: back to the lower
+     *  half, else closed (never counted up with nothing drawn). */
+    private fun areaRead(readFor: String?, field: Int, read: KeyboardRules.KeysArea) {
+        if (readFor == null || readFor != areaFor) return
+        keysArea = read
+        val ov = ForegroundAppService.keyboardOverlay() ?: return
+        if (!KeyboardRules.areaMoves(overlayUp && keysOnField, ov.displayId, field, ov.area, read)) return
+        Log.w(TAG, "keys moved to the ${read.name.lowercase()} half (where the box is)")
+        if (ov.show(field, this, secure = keysSecure(field), area = read) == KeyboardRules.OverlayResult.UP) return
+        keysArea = KeyboardRules.KeysArea.LOWER
+        if (ov.show(field, this, secure = keysSecure(field), area = keysArea) != KeyboardRules.OverlayResult.UP) close()
     }
 
     /** 1.5-beta4 (T4): the field [refusalSaidFor] was last told about (its [KeyboardRules.fieldKey]): the pill is once per field. */
@@ -602,6 +701,9 @@ class ThorKeyboardService : InputMethodService() {
     /** [keepFocus] (b18n review): the keys move back to the field's screen ([moveToSameScreen]) — the lit key or bar button,
      *  the badges and the legend go with them, as across the move down. */
     private fun hideOverlay(keepFocus: Boolean = false) {
+        // 1.5.1 (final review): no stopHeld() here — onStartInputView calls this on every start, restarts of the same box
+        // included (Chrome's #129 reconnect), and a held D-pad died there. The real close paths stop it themselves: close(),
+        // hideWindow, onFinishInputView, onFinishInput, onDestroy (and a tick ends itself once the keys are gone).
         if (!overlayUp) return
         overlayUp = false
         keysOnField = false
@@ -642,6 +744,18 @@ class ThorKeyboardService : InputMethodService() {
         // Showing must go through Android: since Android 11 the app's side owns the
         // keyboard window's visibility, so a local showWindow() alone stays invisible.
         // onShowInputRequested() sees movedOther = false and lets the IME window open.
+        requestShowSelf(0)
+    }
+
+    // ── 1.5.1 (kb, GitHub #160): the "Show the keyboard" combo ([app.wayfinder.ThorAction.SHOW_KEYBOARD]) ──
+    /** The keys are up (on either screen). */
+    fun keysUp(): Boolean = keyboardVisible
+    /** An app's text box is connected now: one the combo can open the keys for. */
+    fun hasBox(): Boolean = currentInputConnection != null && KeyboardRules.typesText(editor?.inputType)
+    /** The combo opens the keys for the box in use: the usual show request ([onShowInputRequested] places them, as a tap on
+     *  the box does), a key lit at once (a controller opened them, [lightIfPad]). */
+    fun showByCombo() {
+        app.wayfinder.ui.InputMode.notePadKey()
         requestShowSelf(0)
     }
 
@@ -766,7 +880,7 @@ class ThorKeyboardService : InputMethodService() {
         when (b) {
             ThorButton.A -> { aLongFired = false; aDown = true; kb.controllerArm(event.eventTime); main.postDelayed(longPressA, KeyboardRules.HOLD_MS) }
             ThorButton.B -> close()
-            ThorButton.X -> kb.press(KeySpec(KeyKind.BACKSPACE))
+            ThorButton.X -> kb.xPress()                                    // 1.5.1 (kb, GitHub #160): Backspace, or the lit copied text off the list
             ThorButton.Y -> kb.press(KeySpec(KeyKind.SPACE))
             // 1.5-beta2 (Q2, GitHub D#127): held = Shift held (capitals until it comes up), a tap = Shift as before
             ThorButton.L2 -> kb.shiftDown(event.eventTime)
@@ -807,31 +921,70 @@ class ThorKeyboardService : InputMethodService() {
         else -> null
     }
 
-    // The Thor's D-pad is a HAT axis (→ text cursor) and the left stick an analog pair
-    // (→ key highlight) — both step on edges.
-    private var hatX = 0; private var hatY = 0; private var stickLatched = false
+    // The Thor's D-pad is a HAT axis (→ text cursor) and the left stick an analog pair (→ key highlight). 1.5.1 (kb, GitHub
+    // #160): both keep moving while held ([HeldDir]), as the Hub's menus and Keyboard & mouse do; they stepped once per push.
+
+    /** 1.5.1 (kb, GitHub #160): one held direction (the stick's or the D-pad's): a step at once, the next after
+     *  [KeyboardRules.HELD_FIRST_MS], then one each [KeyboardRules.HELD_EVERY_MS] until it is let go, the keys close or the
+     *  step closed the accents ([KeyboardRules.keepsRepeating]). Moving the text cursor, a tick waits while the field hasn't
+     *  had the last move ([KeyboardController.repeatReady], as a held Backspace). Each repeat is a move with its own time, so
+     *  A still types the key lit when A went down (#61). */
+    private inner class HeldDir(private val keys: () -> Boolean, private val step: (Int, Int, Long) -> Unit) {
+        var cur: Pair<Int, Int>? = null
+            private set
+        /** 1.5.1 (final review): the direction whose step ended the repeat (it closed the accents) — ignored until the input
+         *  lets go or changes ([KeyboardRules.stillBlocked]); without it the next motion event stepped and repeated again. */
+        private var blocked: Pair<Int, Int>? = null
+        /** 1.5.1 (final review): what the stick holds for [KeyboardRules.stickDir]: a blocked direction stays latched until
+         *  the stick falls below [KeyboardRules.STICK_OFF], as the old one-push-one-step latch. */
+        val latched: Pair<Int, Int>? get() = cur ?: blocked
+        private val tick = object : Runnable {
+            override fun run() {
+                val d = cur ?: return
+                if (!keyboardVisible) { cur = null; return }
+                if (!keys() && !kb.repeatReady()) { main.postDelayed(this, KeyboardRules.HELD_EVERY_MS); return }
+                if (!once(d)) { cur = null; blocked = d; return }   // 1.5.1 (final review)
+                main.postDelayed(this, KeyboardRules.HELD_EVERY_MS)
+            }
+        }
+        /** One step; false = the repeat stops here (it closed the accents). */
+        private fun once(d: Pair<Int, Int>, at: Long = SystemClock.uptimeMillis()): Boolean {
+            val before = kb.popup != null
+            step(d.first, d.second, at)
+            return KeyboardRules.keepsRepeating(before, kb.popup != null)
+        }
+        fun set(dir: Pair<Int, Int>?, at: Long = SystemClock.uptimeMillis()) {
+            if (KeyboardRules.stillBlocked(dir, blocked)) return           // 1.5.1 (final review): still the same push
+            blocked = null
+            if (dir == cur) return
+            main.removeCallbacks(tick)
+            cur = dir
+            if (dir == null) return
+            if (once(dir, at)) main.postDelayed(tick, KeyboardRules.HELD_FIRST_MS) else { cur = null; blocked = dir }
+        }
+        fun stop() { main.removeCallbacks(tick); cur = null; blocked = null }
+    }
+
+    /** The D-pad picks the keys ([KeyboardSettings.dpadKeys]) or moves the text cursor; the stick does the other. */
+    private fun cursor(dx: Int, dy: Int) = keyTap(when {
+        dx < 0 -> KeyEvent.KEYCODE_DPAD_LEFT; dx > 0 -> KeyEvent.KEYCODE_DPAD_RIGHT
+        dy < 0 -> KeyEvent.KEYCODE_DPAD_UP; else -> KeyEvent.KEYCODE_DPAD_DOWN })
+    private val hatHeld = HeldDir({ KeyboardSettings.dpadKeys }) { dx, dy, at ->
+        if (KeyboardSettings.dpadKeys) kb.moveFocus(dx, dy, at) else cursor(dx, dy) }
+    private val stickHeld = HeldDir({ !KeyboardSettings.dpadKeys }) { dx, dy, at ->
+        if (KeyboardSettings.dpadKeys) cursor(dx, dy) else kb.moveFocus(dx, dy, at) }
+    /** 1.5.1 (kb): the held directions end with the keys (closed, moved, the field gone, the keyboard stopped). */
+    private fun stopHeld() { hatHeld.stop(); stickHeld.stop() }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (!keyboardVisible || event.source and InputDevice.SOURCE_JOYSTICK != InputDevice.SOURCE_JOYSTICK)
             return super.onGenericMotionEvent(event)
         val hx = event.getAxisValue(MotionEvent.AXIS_HAT_X).let { if (it > 0.5f) 1 else if (it < -0.5f) -1 else 0 }
         val hy = event.getAxisValue(MotionEvent.AXIS_HAT_Y).let { if (it > 0.5f) 1 else if (it < -0.5f) -1 else 0 }
-        val swap = KeyboardSettings.dpadKeys        // 1.3 (GitHub #11): D-pad = keys, stick = cursor
-        fun cursor(dx: Int, dy: Int) = keyTap(when {
-            dx < 0 -> KeyEvent.KEYCODE_DPAD_LEFT; dx > 0 -> KeyEvent.KEYCODE_DPAD_RIGHT
-            dy < 0 -> KeyEvent.KEYCODE_DPAD_UP; else -> KeyEvent.KEYCODE_DPAD_DOWN })
-        if (hx != hatX || hy != hatY) {
-            if (hx != 0 && hx != hatX) { if (swap) kb.moveFocus(hx, 0, event.eventTime) else cursor(hx, 0) }
-            if (hy != 0 && hy != hatY) { if (swap) kb.moveFocus(0, hy, event.eventTime) else cursor(0, hy) }
-            hatX = hx; hatY = hy
-        }
+        // 1.3 (GitHub #11): D-pad = keys, stick = cursor when Keyboard's switch says so. 1.5.1 (kb, GitHub #160): held, both repeat
+        hatHeld.set(KeyboardRules.hatDir(hx, hy), event.eventTime)
         val x = event.getAxisValue(MotionEvent.AXIS_X); val y = event.getAxisValue(MotionEvent.AXIS_Y)
-        val mag = maxOf(kotlin.math.abs(x), kotlin.math.abs(y))
-        if (mag > 0.6f && !stickLatched) {
-            stickLatched = true
-            val (dx, dy) = if (kotlin.math.abs(x) > kotlin.math.abs(y)) (if (x > 0) 1 else -1) to 0 else 0 to (if (y > 0) 1 else -1)
-            if (swap) cursor(dx, dy) else kb.moveFocus(dx, dy, event.eventTime)
-        } else if (mag < 0.3f) stickLatched = false
+        stickHeld.set(KeyboardRules.stickDir(x, y, stickHeld.latched), event.eventTime)   // 1.5.1 (final review): latched
         return true
     }
 }

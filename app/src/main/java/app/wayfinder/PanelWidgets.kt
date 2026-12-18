@@ -50,8 +50,29 @@ import app.wayfinder.ui.LocalGlass
 import app.wayfinder.ui.Radii
 import app.wayfinder.ui.Sparkline
 import app.wayfinder.ui.heatColour
+import app.wayfinder.ui.levelColour
 import app.wayfinder.ui.rateColour
+import app.wayfinder.ui.rateLevel
 import app.wayfinder.ui.requestAfterLayout
+import app.wayfinder.ui.GlassColors
+import app.wayfinder.ui.PanelEmpty
+import app.wayfinder.ui.PanelHero
+import app.wayfinder.ui.PanelLoading
+import app.wayfinder.ui.PanelLook
+import app.wayfinder.ui.PanelSlots
+import app.wayfinder.ui.PanelText
+import app.wayfinder.ui.PanelTitleRow
+import app.wayfinder.ui.RingCell
+import app.wayfinder.ui.TextRole
+import app.wayfinder.ui.panelPadding
+import app.wayfinder.ui.GraphScale
+import app.wayfinder.ui.PanelGraphFrame
+import app.wayfinder.ui.WASH_FPS
+import app.wayfinder.ui.SparkBucket
+import app.wayfinder.ui.storageColour
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 
 /*
  * 1.5-beta3 (step P): the quick panel's widgets, built from the shared ui/ pieces and tokens only
@@ -80,7 +101,7 @@ internal fun UseHardware(stats: PanelStats, on: Boolean = true) {
 }
 
 /** A card that A opens or acts on ([onClick] null: a still card, as in Arrange). [spoken] = what TalkBack reads. 1.5-beta3
- *  (panel rework, SPEC 11.3): [modifier] sizes it (a cell of the new panel: [cellModifier], the whole cell). */
+ *  (panel rework): [modifier] sizes it (a cell of the new panel: [cellModifier], the whole cell). */
 @Composable
 private fun CardShell(onClick: (() -> Unit)?, spoken: String, modifier: Modifier = Modifier.fillMaxWidth(), content: @Composable () -> Unit) {
     val m = modifier.semantics { contentDescription = app.wayfinder.ui.tr(spoken) }
@@ -88,14 +109,16 @@ private fun CardShell(onClick: (() -> Unit)?, spoken: String, modifier: Modifier
     else FocusableGlass(onClick = onClick, modifier = m, radius = Radii.Card, strong = false) { content() }
 }
 
-/** 1.5-beta3 (SPEC 4.1): in a cell ([cell] not null) a widget fills it; in the old panel it is as wide as the column. */
+/** 1.5-beta3: in a cell ([cell] not null) a widget fills it; in the old panel it is as wide as the column. */
 internal fun cellModifier(cell: CellSize?): Modifier = if (cell != null) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
 
-/** 1.5-beta3 (SPEC 4.1): in a cell, [content] is centred vertically in it; in the old panel drawn as it was. */
+/** 1.5-beta3: in a cell, [content] fills it; in the old panel drawn as it was. 1.5.1 (phase B): in a cell, the
+ *  one widget padding (12 / 8). 1.5.1 (panel polish B2): anchored at the top padding (never centred by its own line
+ *  count), left-aligned; centred across only in a 1x1. */
 @Composable
 internal fun InCell(cell: CellSize?, content: @Composable () -> Unit) {
     if (cell == null) content()
-    else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) { content() }
+    else Box(Modifier.fillMaxSize().panelPadding(), contentAlignment = if (cell == CellSize.S1x1) Alignment.TopCenter else Alignment.TopStart) { content() }
 }
 
 // ── Details ──────────────────────────────────────────────────────────────
@@ -106,20 +129,27 @@ internal fun InCell(cell: CellSize?, content: @Composable () -> Unit) {
 @Composable
 internal fun DetailsCard(open: (() -> Unit)?) {
     val stats = LocalPanelStats.current ?: return
-    DisposableEffect(stats) { stats.use(true); onDispose { stats.use(false) } }
     UseHardware(stats)
-    val items = PanelCards.details.toList()
+    val sample = LocalWidgetSample.current          // the debug gallery's fixed values; null = live (always, in the panel)
+    val items = sample?.detailsItems ?: PanelCards.details.toList()
     @Suppress("UNUSED_VARIABLE") val tick = PanelFps.tick.intValue          // a new frame-rate look: read again
-    val r = stats.readings(if ("fps" in items) PanelFps.view() else null)
-    // 1.5-beta3 (panel rework, SPEC 4.2): in a cell its size picks what it shows ([DetailsShapes]); null = the old panel's card
+    val r = stats.readings(if ("fps" in items) sample?.fps ?: PanelFps.view() else null)
+    // 1.5-beta3 (panel rework): in a cell its size picks what it shows ([DetailsShapes]); null = the old panel's card
     val cell = LocalCellSize.current
-    val shape = DetailsShapes.of(cell, PanelCards.sizeOf("details"), if (cell == null) CardSize.FULL else PanelPages.detailsLook(), items)
+    val shape = DetailsShapes.of(cell, PanelCards.sizeOf("details"), if (cell == null) CardSize.FULL else sample?.detailsLook ?: PanelPages.detailsLook(), items)
     val shown = shape.items
-    CardShell(open, "Details: " + DetailsText.spoken(if (cell == null) items else shown, r), cellModifier(cell)) {
+    // 1.5.1: the slower reads (the charger, the draw, the fan, storage) only when a readout it shows needs
+    // them (they ran for any Details, even one of temperatures and load only), as the Top row does
+    val read = if (cell == null) items else shown
+    UseSlowReadsFor(stats, read)
+    val refresh = if (cell != null && "fps" in shown) rememberRefresh() else null
+    CardShell(open, "Details: " + DetailsText.spoken(read, r), cellModifier(cell)) {
         InCell(cell) {
-            when (shape.kind) {
+            // 1.5.1 (phase B): in a cell, the new look; the old panel's card as it was
+            if (cell != null) DetailsInCell(shape, r, cell, refresh)
+            else when (shape.kind) {
                 DetailsShapes.Kind.LINE -> FitLine(shown.map { id -> (DetailsItems.NAMES[id] ?: id).let { n -> n to DetailsText.short(id, r, shown).removePrefix(n) } })
-                DetailsShapes.Kind.BIG -> DetailsLarge(shown, r, tight = cell != null)
+                DetailsShapes.Kind.BIG -> DetailsLarge(shown, r)
                 DetailsShapes.Kind.ROWS -> shown.chunked(shape.perRow).let { rows ->
                     ReadoutRows(rows.map { row -> row.map { (DetailsItems.NAMES[it] ?: it) to DetailsText.value(it, r, shown) } },
                         widest = rows.map { row -> row.map { DetailsText.widest(it) } })
@@ -130,7 +160,7 @@ internal fun DetailsCard(open: (() -> Unit)?) {
 }
 
 /**
- * 1.5-beta3 (panel rework, SPEC 4.2): what Details shows at its size. Pure (PanelWidgetsMoreTest). Not in a cell ([cell] null):
+ * 1.5-beta3 (panel rework): what Details shows at its size. Pure (PanelWidgetsMoreTest). Not in a cell ([cell] null):
  * the old card's sizes ([old]: Small one line, Large the first [DetailsItems.LARGE_COUNT] big, Full rows of three). In a cell:
  * Small the first readout big, Half row the first two big, Full row by its [look] (Big numbers or One line), Square rows of
  * two (up to [SQUARE_MAX]), Large rows of three (up to [LARGE_MAX]).
@@ -139,7 +169,11 @@ internal object DetailsShapes {
     enum class Kind { LINE, BIG, ROWS }
     data class Shape(val kind: Kind, val items: List<String>, val perRow: Int = ROW_OF_LARGE)
     const val SQUARE_MAX = 6
-    const val LARGE_MAX = 9
+    /** 1.5.1 (panel polish B2): Large holds 3 x 2 cells (was 9 in 3 rows of 36 dp: too tight). */
+    const val LARGE_MAX = 6
+    /** 1.5.1 (panel polish B2): a Full row's Big numbers show the first four (was three); its One line holds six slots. */
+    const val BIG_ROW = 4
+    const val LINE_MAX = app.wayfinder.ui.PanelLook.MAX_SLOTS
     const val ROW_OF_SQUARE = 2
     const val ROW_OF_LARGE = 3
 
@@ -151,17 +185,140 @@ internal object DetailsShapes {
         }
         cell.h >= 2 && cell.w >= PanelGridRules.COLS -> Shape(Kind.ROWS, items.take(LARGE_MAX), ROW_OF_LARGE)
         cell.h >= 2 -> Shape(Kind.ROWS, items.take(SQUARE_MAX), ROW_OF_SQUARE)
-        cell.w >= PanelGridRules.COLS -> if (look == CardSize.LARGE) Shape(Kind.BIG, items.take(DetailsItems.LARGE_COUNT)) else Shape(Kind.LINE, items)
+        cell.w >= PanelGridRules.COLS -> if (look == CardSize.LARGE) Shape(Kind.BIG, items.take(BIG_ROW)) else Shape(Kind.LINE, items.take(LINE_MAX))
         else -> Shape(Kind.BIG, items.take(cell.w.coerceAtLeast(1)))
     }
 }
 
-/** Large: three columns, a big number coloured by heat (tokens), its name and a second value under it (D#112: "more clear").
- *  1.5-beta3 (SPEC 4.2): [tight] = in a cell of the new panel (a smaller vertical margin: the cell's height is fixed). */
+/**
+ * 1.5.1 (phase B; panel polish B2): Details in a cell, every readout drawn by its ONE
+ * formatter ([DetailsText.hero] over [DetailsText.heroCaption]), its units small, coloured only when it alerts. Small: a ring
+ * for a share (battery, usage, fan: chosen by the readout, so it never flips) or the hero, centred; Half and Full rows (Big
+ * numbers): heroes in slots, one hero scale; Full row "One line": six slots of a 20 sp number over its name, 1 dp dividers;
+ * Square: the title row, then 2 x 3 cells (a number over a 14 dp caption, 38 dp, rows 3 dp apart); Large: the title row,
+ * then 3 x 2 cells (a hero, 2 dp, its caption: 50 dp, rows 8 dp apart), anchored under the title. Reads nothing itself.
+ */
 @Composable
-private fun DetailsLarge(items: List<String>, r: PanelReadings, tight: Boolean = false) {
+private fun DetailsInCell(shape: DetailsShapes.Shape, r: PanelReadings, cell: CellSize, refresh: Int?) {
+    val shown = shape.items
+    if (shown.isEmpty()) return
+    val widest = remember(shown) { DetailsText.widestOf(shown) }
+    when (shape.kind) {
+        DetailsShapes.Kind.LINE -> PanelSlots(shown.size, Modifier.fillMaxWidth(), widest = widest, role = TextRole.NUMBER) { i ->
+            DetailsStripSlot(shown[i], r, refresh)
+        }
+        DetailsShapes.Kind.BIG -> if (cell.w == 1) DetailsSmall(shown.first(), r, refresh)
+            else PanelSlots(shown.size, Modifier.fillMaxWidth(), widest = widest) { i -> DetailsHero(shown[i], r, refresh) }
+        DetailsShapes.Kind.ROWS -> Column(Modifier.fillMaxSize()) {
+            PanelTitleRow(widgetIcon("details"), WidgetCatalog.ALL.getValue("details").title)
+            val square = shape.perRow == DetailsShapes.ROW_OF_SQUARE
+            // 1.5.1 (panel polish round 2, A11): the Large's spare height split evenly (above row 1, between, under row 2)
+            // instead of all of it under the grid; the Square has none to spare (22 + 3 x 38 + 2 x 3 = 142 of 143 dp)
+            Column(if (square) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = if (square) Arrangement.spacedBy(DETAILS_ROW_GAP) else Arrangement.SpaceEvenly) {
+                for (row in shown.chunked(shape.perRow)) PanelSlots(shape.perRow, Modifier.fillMaxWidth(), filled = row.size, widest = widest,
+                    role = if (square) TextRole.NUMBER else TextRole.HERO) { i ->
+                    row.getOrNull(i)?.let { if (square) DetailsCell(it, r, refresh, TextRole.NUMBER) else DetailsCell(it, r, refresh, TextRole.HERO) }
+                }
+            }
+        }
+    }
+}
+
+/** 3 dp between the Square's rows (three cells of 38 dp under the title row: 22 + 114 + 6 = 142 of 143 dp). */
+private val DETAILS_ROW_GAP = 3.dp
+/** The Square's caption line (a 14 dp line under its 24 dp number); the Large's gap under its hero. */
+private val DETAILS_CAPTION_SMALL = 14.dp
+private val DETAILS_HERO_GAP = 2.dp
+
+/** Details' Small: a 36 dp ring with the share in it for a share ([DetailsText.ring]), else the hero centred over its caption.
+ *  The ring is a readout: neutral unless it alerts (the battery's level rules: charging green, low amber, very low red). */
+@Composable
+private fun DetailsSmall(id: String, r: PanelReadings, refresh: Int?) {
     val g = LocalGlass.current
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = if (tight) 4.dp else 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+    if (!DetailsText.ring(id, r)) { DetailsHero(id, r, refresh, centred = true); return }
+    val pct = DetailsText.percent(id, r)
+    val caption = DetailsText.caption(id, r, ring = true)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        RingCell(pct?.let { it / 100f }, if (DetailsText.waiting(id, r)) null else pct?.toString() ?: "…", DetailsText.widestNumber(id).substringBefore(' '),
+            caption, detailsColour(g, id, r, g.textSecondary, refresh))
+    }
+}
+
+/** A readout's hero ([DetailsText.hero]: one reading, coloured only when it alerts) over its caption ([DetailsText.heroCaption]:
+ *  its name with its second values, or the alert in words) in ONE block. */
+@Composable
+private fun DetailsHero(id: String, r: PanelReadings, refresh: Int?, centred: Boolean = false) {
+    val g = LocalGlass.current
+    val h = DetailsText.hero(id, r)
+    val caption = DetailsText.heroCaption(id, r, refresh)
+    HeroBlock(if (DetailsText.waiting(id, r)) null else h.text, detailsColour(g, id, r, g.textPrimary, refresh), DetailsText.widestNumber(id),
+        caption, word = h.word, centred = centred, words = h.forms)
+}
+
+/** The One line strip's slot (75 dp): a 20 sp number (its units small) on line A, its name on line B, or its alert in words
+ *  ("CPU · hot", "Battery low", "Storage low"). */
+@Composable
+private fun DetailsStripSlot(id: String, r: PanelReadings, refresh: Int?) {
+    val g = LocalGlass.current
+    val h = DetailsText.hero(id, r)
+    HeroBlock(if (DetailsText.waiting(id, r)) null else h.text, detailsColour(g, id, r, g.textPrimary, refresh), DetailsText.widestNumber(id),
+        DetailsText.nameCaption(id, r, refresh), word = h.word, role = TextRole.NUMBER, words = h.forms)
+}
+
+/** A Details cell two rows high, left-aligned: [role] NUMBER (the Square: a 24 dp number over a 14 dp caption) or HERO (the
+ *  Large: a 32 dp hero, 2 dp, a 16 dp caption). */
+@Composable
+private fun DetailsCell(id: String, r: PanelReadings, refresh: Int?, role: TextRole) {
+    val g = LocalGlass.current
+    val h = DetailsText.hero(id, r)
+    val waiting = DetailsText.waiting(id, r)
+    // 1.5.1 (panel polish round 2, A11): the Square's cells too say their second values when they fit ("CPU · 34 % load",
+    // longest first), not the bare name
+    val caption = DetailsText.heroCaption(id, r, refresh)
+    val small = role == TextRole.NUMBER
+    Column(Modifier.fillMaxWidth()) {
+        PanelHero(if (waiting) null else h.text, detailsColour(g, id, r, g.textPrimary, refresh), DetailsText.widestNumber(id), role = role, word = h.word, words = h.forms)
+        if (!small) Spacer(Modifier.height(DETAILS_HERO_GAP))
+        val line = if (small) Modifier.height(DETAILS_CAPTION_SMALL) else Modifier
+        if (waiting) PanelLoading(TextRole.CAPTION, PanelLook.PH_CAPTION_W, line)
+        else PanelText(caption.forms, if (caption.tone == Tone.PLAIN) TextRole.CAPTION else TextRole.STATE, toneColour(g, caption.tone), line)
+    }
+}
+
+/** A readout's colour, only for an alert (decision b): the frame rate against the screen's [refresh] rate; the
+ *  battery's charge by its level (charging green first, then 15 % danger, 30 % warn); storage under 10 % / 5 % free; heat for
+ *  CPU, GPU (80 / 90°); "No game" and "Idle" in textTertiary; else [normal] (the text colour; a ring: neutral). */
+private fun detailsColour(g: GlassColors, id: String, r: PanelReadings, normal: Color, refresh: Int?): Color = when (id) {
+    "fps" -> r.fps?.takeIf { it.game }?.now?.let { rateColour(g, it, refresh) } ?: g.textTertiary
+    "battery" -> levelColour(g, r.snap?.battery, r.plugged, normal)
+    "storage" -> storageColour(g, r.storage?.inside, r.storage?.insideTotal, normal)
+    "cpu", "gpu" -> DetailsText.heat(id, r)?.takeIf { it > 0 }?.let { heatColour(g, it) } ?: normal
+    else -> normal
+}
+
+/** 1.5.1 (panel polish B2): the screen's refresh rate the frame rate is judged against, read ONCE per
+ *  opening (the widget's composition): peak_refresh_rate above 90 = 120 Hz, else 60; the debug gallery's fixed one. */
+@Composable
+internal fun rememberRefresh(): Int {
+    val sample = LocalWidgetSample.current
+    val ctx = LocalContext.current
+    return sample?.refresh ?: remember {
+        PanelRefresh.of(runCatching { android.provider.Settings.System.getFloat(ctx.contentResolver, "peak_refresh_rate", 60f) }.getOrNull())
+    }
+}
+
+/** The refresh rate's rule (pure; PanelWidgetsMoreTest): above [PerfWords.HZ_SPLIT] = 120 Hz, else 60 (unread: 60). */
+internal object PanelRefresh {
+    fun of(peak: Float?): Int = if ((peak ?: 0f) > PerfWords.HZ_SPLIT) 120 else 60
+}
+
+/** Large: three columns, a big number coloured by heat (tokens), its name and a second value under it (D#112: "more clear").
+ *  The old panel's card (1.5.1: a cell draws [DetailsInCell]). */
+@Composable
+private fun DetailsLarge(items: List<String>, r: PanelReadings) {
+    val g = LocalGlass.current
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
         for (id in items) Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             val colour = if (id == "fps") r.fps?.now?.let { rateColour(g, it) } ?: g.textPrimary else heatColour(g, DetailsText.heat(id, r))
             Text(DetailsText.big(id, r), color = colour, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -247,16 +404,25 @@ internal fun Readout(label: String, value: String, scale: Float = 1f) {
 internal fun FpsCard(toggle: (() -> Unit)?) {
     val g = LocalGlass.current
     @Suppress("UNUSED_VARIABLE") val tick = PanelFps.tick.intValue
-    val v = if (QuickPanelWindow.isOpen) PanelFps.view() else FpsView.NONE
+    val sample = LocalWidgetSample.current          // the debug gallery's fixed values; null = live (always, in the panel)
+    val v = sample?.fps ?: if (QuickPanelWindow.isOpen) PanelFps.view() else FpsView.NONE
     val counter = if (AppSettings.fpsCounter) "counter on" else "counter off"
     // review fix (step P): under the line in Arrange nothing counts it (only a shown card asks): not "No game" over a game
-    val waiting = QuickPanelWindow.isOpen && !v.game && PanelCards.cards.none { it.first == "fps" && it.second }
+    val waiting = QuickPanelWindow.isOpen && !v.game && PanelCards.cards.none { it.first == "fps" && it.second } && sample == null
     val spoken = "Frame rate: ${if (waiting) PanelFpsRules.WAITING else PanelFpsRules.small(v)}. ${PanelFpsRules.span(v)}, $counter" +
         if (v.lowest != null) ". ${PanelFpsRules.LOWEST_HELP}" else ""
-    // 1.5-beta3 (panel rework, SPEC 4.2): in a cell, a Half row is its Small look, a Full row its Full look
+    // 1.5-beta3 (panel rework): in a cell, a Half row is its Small look, a Full row its Full look
     val cell = LocalCellSize.current
-    CardShell(toggle, spoken, cellModifier(cell)) { InCell(cell) {
+    // 1.5.1 (panel polish B2): in a cell the counter's state is no longer written on the card: A turns it
+    // on or off and a pill says which (the counter's tile keeps showing it; TalkBack still reads it and the span)
+    val act: (() -> Unit)? = if (cell == null) toggle else toggle?.let { t -> {
+        t(); Overlays.pill(PanelFpsRules.toggled(AppSettings.fpsCounter), Overlays.panelOrigin(), done = true)
+    } }
+    val refresh = if (cell != null) rememberRefresh() else 60
+    CardShell(act, spoken, cellModifier(cell)) { InCell(cell) {
         val size = FpsShape.of(cell, PanelCards.sizeOf("fps"))
+        // 1.5.1 (phase B): in a cell, the new look; the old panel's card as it was (its FPS a word of its own too)
+        if (cell != null) { FpsInCell(v, waiting, refresh, small = size == CardSize.SMALL); return@InCell }
         if (size == CardSize.SMALL) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (waiting) PanelFpsRules.WAITING else PanelFpsRules.small(v), color = v.now?.let { rateColour(g, it) } ?: g.textSecondary, style = MaterialTheme.typography.labelLarge,
@@ -274,11 +440,14 @@ internal fun FpsCard(toggle: (() -> Unit)?) {
                     waiting -> Text("Not counting", color = g.textSecondary, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     !v.game -> Text("No game", color = g.textSecondary, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     v.now == null -> Text("Counting…", color = g.textSecondary, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                    v.now == 0 -> Text("Idle", color = g.textTertiary, style = big, maxLines = 1)
-                    else -> Text(buildAnnotatedString {
-                        append("${v.now}")
-                        withStyle(SpanStyle(fontSize = MaterialTheme.typography.labelLarge.fontSize)) { append(" FPS") }
-                    }, color = rateColour(g, v.now), style = big, maxLines = 1)
+                    // 1.5.1 (device pass): a word never at the number's size
+                    v.now == 0 -> Text("Idle", color = g.textTertiary, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                    // 1.5.1 (phase B): the number and "FPS" as two texts (a styled text skipped the lookup: "FPS" never translated)
+                    else -> Row {
+                        Text("${v.now}", color = rateColour(g, v.now), style = big, maxLines = 1, modifier = Modifier.alignByBaseline())
+                        Text("FPS", color = rateColour(g, v.now), style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                            modifier = Modifier.padding(start = 4.dp).alignByBaseline())
+                    }
                 }
                 val line = if (waiting) PanelFpsRules.WAITING else if (!v.game) "Over a game, its frame rate" else PanelFpsRules.line(v)
                 if (line.isNotEmpty()) Text(line, color = g.textSecondary, style = MaterialTheme.typography.labelMedium, maxLines = 1,
@@ -297,7 +466,70 @@ internal fun FpsCard(toggle: (() -> Unit)?) {
     } }
 }
 
-/** 1.5-beta3 (panel rework, SPEC 4.2): the Frame rate card's look. Not in a cell: the card's own size ([old]); in a cell, narrower
+/**
+ * 1.5.1 (phase B): Frame rate in a cell. Left: the number and "FPS" over "average 59 · lowest 48" (or its
+ * short form); right (a Half row: 40 %): the minute's graph over the counter's state (a Full row: and how long the minute is).
+ * The empty states: "No game", the tray's "Not counting", "Counting…" with a loading bar, "Idle".
+ */
+@Composable
+private fun FpsInCell(v: FpsView, waiting: Boolean, refresh: Int, small: Boolean) {
+    val g = LocalGlass.current
+    // review fix (phase B2, decision b: colour never the only signal): a slow frame rate (its hero in warn or danger) says it
+    // in its caption ("Frame rate · low"), else the average and the lowest
+    val level = if (v.game) v.now?.let { rateLevel(it, refresh) } ?: 0 else 0
+    val line = remember(v.average, v.lowest, level) {
+        PanelFpsRules.alert(level) ?: Caption(listOfNotNull(PanelFpsRules.line(v).ifEmpty { null }, PanelFpsRules.shortLine(v)))
+    }
+    // the graph's fixed scale: from min(lowest x 0.9, half the refresh rate) to max(refresh rate, peak): the dashed
+    // refresh line sits on the top edge; its colour by the minute's average (the text colour while it keeps up)
+    val scale = remember(v.points, v.lowest, refresh) {
+        val pts = v.points.filterNotNull()
+        GraphScale.fps(v.lowest ?: pts.minOrNull()?.toInt(), refresh, pts.maxOrNull()?.toInt())
+    }
+    val avg = v.average ?: v.now ?: 0
+    val colour = if (v.game && avg > 0) rateColour(g, avg, refresh) else g.textTertiary
+    // 1.5.1 (panel polish B2): the words' block (a Half row 60 %, a Full row 150 dp), the graph over the
+    // whole 52 dp block beside it (8 / 16 dp apart); no span or counter state on the card (TalkBack reads them)
+    // 1.5.1 (panel polish round 2, A12, rules R4 / R5): no game = the one empty look (its icon and "Shows when a game is open",
+    // centred in the card's height) beside an empty frame (a hairline, no dashed line: it promised a reading); the tray's
+    // "Not counting" the same; loading = the placeholders and the loading wash; the minute's line in buckets of its lowest
+    // (a stutter survives the merge), the refresh rate's dashed line clear of its top
+    // 1.5.1 (panel polish round 3, item 9): waiting or no game = ONE empty block across the whole card (no split, no frame:
+    // its hairline sat under nothing)
+    if (waiting || !v.game) {
+        EmptyBlock(widgetIcon("fps"), if (waiting) FPS_WAITING else FPS_EMPTY)
+        return
+    }
+    Row(Modifier.fillMaxWidth()) {
+        Box(if (small) Modifier.weight(1f) else Modifier.width(WidgetDims.FPS_WORDS)) {
+            when {
+                v.now == null -> HeroBlock(null, g.textPrimary, FPS_WIDEST, line)
+                v.now == 0 -> HeroBlock(DetailsText.IDLE, g.textTertiary, FPS_WIDEST, line, word = true)
+                else -> HeroBlock("${v.now} FPS", rateColour(g, v.now, refresh), FPS_WIDEST, line)
+            }
+        }
+        Spacer(Modifier.width(if (small) PanelLook.COL_GAP else WidgetDims.TEMPS_GRAPH_GAP))
+        val box = Modifier.weight(if (small) WidgetDims.PICTURE_WEIGHT else 1f).height(FPS_GRAPH)
+        when {
+            v.now == null -> PanelGraphFrame(box, loading = true)
+            else -> Sparkline(v.points, colour, box, min = scale.first, max = scale.second, refLine = refresh.toFloat(), washAlpha = WASH_FPS,
+                bucket = SparkBucket.MIN)
+        }
+    }
+}
+
+/** The tray's Frame rate (nothing counts it yet), then its short form. */
+private val FPS_WAITING = listOf(PanelFpsRules.WAITING, "Not counting")
+/** 1.5.1 (panel polish round 2, R5): the one wording of a readout that needs a game, then its short form (no final period). */
+internal val NEEDS_GAME = listOf("Shows when a game is open", "Needs a game")
+/** 1.5.1 (panel polish round 3, item 9): Frame rate with no game, across its whole card: the readout named, then
+ *  [NEEDS_GAME]'s forms (up to two lines, the ladder picks the form). */
+internal val FPS_EMPTY = listOf("Frame rate shows when a game is open", "Shows when a game is open", "Needs a game")
+private const val FPS_WIDEST = "120 FPS"
+/** The graph takes the whole one-row block (32 + 4 + 16 dp). */
+private val FPS_GRAPH = 52.dp
+
+/** 1.5-beta3 (panel rework): the Frame rate card's look. Not in a cell: the card's own size ([old]); in a cell, narrower
  *  than a full row = Small, a full row = Full. Pure (PanelWidgetsMoreTest). */
 internal object FpsShape {
     fun of(cell: CellSize?, old: CardSize): CardSize = when {
@@ -307,7 +539,7 @@ internal object FpsShape {
     }
 }
 
-/** 1.5-beta3 (panel rework, SPEC 4.2): the Details sheet's rules and words in the new panel. Pure (PanelWidgetsMoreTest). */
+/** 1.5-beta3 (panel rework): the Details sheet's rules and words in the new panel. Pure (PanelWidgetsMoreTest). */
 internal object DetailsWords {
     const val HISTORY_BY_TEMPS = "On while Temperatures is on your panel."
     /** b3y (T41): the widget's size shows [shown] (null: not on the panel) of the [on] readouts turned on: said when fewer
@@ -349,8 +581,8 @@ internal fun DetailsSheet(choose: Boolean, onDismiss: () -> Unit) {
 @Composable
 private fun HistoryPart(first: FocusRequester, choose: () -> Unit) {
     val ctx = LocalContext.current
-    // 1.5-beta3 (panel rework, SPEC 4.2): Temperatures on the panel keeps the history on; the switch shows it, a press says why
-    val byTemps = DetailsWords.historyByTemps(PanelPages.ON, PanelPages.onPanel(PanelCell.WIDGET + "temps"))
+    // 1.5-beta3 (panel rework): Temperatures on the panel keeps the history on; the switch shows it, a press says why
+    val byTemps = DetailsWords.historyByTemps(PanelPages.ON, PanelPages.hasKind("temps"))
     if (byTemps) GlassSwitchRow("Keep the last 10 minutes", true, { Overlays.pill(DetailsWords.HISTORY_BY_TEMPS, Overlays.panelOrigin()) },
         explanation = DetailsWords.HISTORY_BY_TEMPS, focusRequester = first)
     else GlassSwitchRow("Keep the last 10 minutes", PanelCards.history, { PanelCards.setHistory(ctx, it) },
@@ -407,7 +639,7 @@ private fun DetailsPicker(first: FocusRequester, back: () -> Unit) {
     val items = PanelCards.details.toList()
     val size = PanelCards.sizeOf("details")
     val sizes = PanelCardRules.SIZES.getValue("details")
-    // 1.5-beta3 (panel rework, SPEC 4.2): in the new panel the size is Arrange's (its options): no Size here
+    // 1.5-beta3 (panel rework): in the new panel the size is Arrange's (its options): no Size here
     if (DetailsWords.pickerHasSize(PanelPages.ON))
         GlassSegmentedControl(sizes.map { it.label }, sizes.indexOf(size), Modifier.fillMaxWidth(), collapse = false, label = "Size") { i ->
             while (PanelCards.sizeOf("details") != sizes[i]) PanelCards.cycleSize(ctx, "details") ?: break

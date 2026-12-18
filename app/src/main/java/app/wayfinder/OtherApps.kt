@@ -8,14 +8,16 @@ import app.wayfinder.lights.LightSettings
 
 /**
  * 1.4 — other Thor apps that do what a part of Wayfinder does. Two kinds:
- *  - handled: Wayfinder steps aside by itself (ClusterTune / Pulse: the CPU; SleepManager: sleep and the lid);
+ *  - handled: Wayfinder steps aside by itself (ClusterTune / Pulse, or 1.5.1 any app holding the CPU limits: the CPU;
+ *    SleepManager: sleep and the lid);
  *  - not handled: both would act — Wayfinder warns on the Hub (once per app, "Got it") and lists it in Help & status,
  *    with what to do. Only when the other app is ACTIVE (its accessibility service on, or Mjolnir as the Home screen),
  *    not merely installed.
  */
 object OtherApps {
-    /** [page]: the Hub page where it's set (opened from Help & status). */
-    data class App(val pkg: String, val name: String, val handled: Boolean, val text: String, val page: String)
+    /** [page]: the Hub page where it's set (opened from Help & status). [row]: the row's whole text when it is not a name
+     *  (1.5.1, GitHub #170: "Another app: handled"), else the name and ": handled" / ": can conflict". */
+    data class App(val pkg: String, val name: String, val handled: Boolean, val text: String, val page: String, val row: String? = null)
 
     private fun installed(ctx: Context, pkg: String) =
         runCatching { ctx.packageManager.getApplicationInfo(pkg, 0).enabled }.getOrDefault(false)
@@ -32,7 +34,9 @@ object OtherApps {
     /** The ones on this Thor right now. */
     fun detected(ctx: Context): List<App> = buildList {
         Tuners.installed(ctx)?.let { t ->
-            add(App(if (t == "Pulse") "com.kei.pulse" else "com.aure.clustertune", t, true,
+            // 1.5.1 (GitHub #170): another app holds the CPU limits (no known tuner): no package, its own words
+            if (t == Tuners.OTHER) add(App(CPU_HOLDER, t, true, CPU_HOLDER_TEXT, HubPage.APPS, row = CPU_HOLDER_ROW))
+            else add(App(if (t == "Pulse") "com.kei.pulse" else "com.aure.clustertune", t, true,
                 if (t == "Pulse") "Wayfinder leaves the CPU, GPU, fan and refresh rate to it: no per-game performance, fan or refresh rate, " +
                     "and the quick panel's Performance tile changes nothing."
                 else "Wayfinder leaves the CPU to it: no per-game performance, and the quick panel's Performance tile changes nothing.",
@@ -60,6 +64,12 @@ object OtherApps {
             "Both set performance and the fan for each app, so they undo each other. Use one: leave Wayfinder's games on " +
                 "“Usual” performance and fan, or turn OdinTools' app overrides off.", HubPage.APPS))
     }
+
+    /** 1.5.1 (GitHub #170): the row's key when another app holds the CPU limits (not a package: nothing to open of it). */
+    const val CPU_HOLDER = "cpu-limits"
+    const val CPU_HOLDER_ROW = "Another app: handled"
+    const val CPU_HOLDER_TEXT = "It limits the CPU, so Wayfinder leaves performance to it: no per-game performance, and the " +
+        "quick panel's Performance tile changes nothing."
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("thor_settings", Context.MODE_PRIVATE)
     /** Not handled, active, and not yet acknowledged with "Got it". */

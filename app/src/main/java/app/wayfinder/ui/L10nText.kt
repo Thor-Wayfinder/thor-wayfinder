@@ -53,6 +53,18 @@ fun tr(text: String, sense: String?): String {
 
 private fun gen() = LangState.gen.intValue
 
+/** 1.5.1 (D#128): TalkBack's words joined by ", " ("The Thor, player 1, battery full, charging"), piece by piece
+ *  ([app.wayfinder.L10n.tSpoken]): a pattern never takes the rest of the list as its value. */
+fun trSpoken(text: String): String {
+    gen()
+    return app.wayfinder.L10n.tSpoken(text)
+}
+
+/** 1.5.1 (D#128): [text] looked up, THEN in capitals by the language's rules (a section header, the Hub's strip): the entry
+ *  is the English as written ("Battery"), never its capitals. */
+@Composable
+fun trCaps(text: String): String = app.wayfinder.L10n.upper(tr(text, LocalWordSense.current))
+
 /**
  * 1.5-beta4 (D#128 P4): the sense every [Text] under it is drawn in ([WordSense]): a word with two meanings gets the one its
  * place means ("Light" under the gyro's steadiness), and names stay names. Null = plain. One lookup, where the text is drawn.
@@ -113,6 +125,18 @@ fun Text(
     if (text.spanStyles.isEmpty() && text.paragraphStyles.isEmpty() && inlineContent.isEmpty()) AnnotatedString(tr(text.text, LocalWordSense.current)) else text,
     modifier, color, fontSize, fontStyle, fontWeight, fontFamily, letterSpacing, textDecoration, textAlign, lineHeight, overflow,
     softWrap, maxLines, minLines, inlineContent, onTextLayout, style)
+
+/** 1.5.1 (D#128): a small label in capitals ("BATTERY" on the Hub's strip, a page's kicker): [text] is the English as
+ *  written, looked up first, then put in capitals ([trCaps]). English: the same capitals as before. */
+@Composable
+fun CapsText(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    style: TextStyle = LocalTextStyle.current,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+) = androidx.compose.material3.Text(trCaps(text), modifier, color, style = style, maxLines = maxLines, overflow = overflow)
 
 /**
  * 1.5-beta4 (D#128 P2): Wayfinder's words already in the app's language (a help paragraph, looked up whole before its tokens

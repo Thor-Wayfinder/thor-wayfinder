@@ -1,5 +1,177 @@
 # Changelog
 
+## 1.5.1, December 2026
+
+A small update to 1.5: fewer apps closed for memory during games, the keyboard and quick panel asks from GitHub, and
+fixes. It installs over 1.5 and keeps your settings.
+
+**New**
+- **Pages of your own on the quick panel**: in Arrange, the + after the page names adds a page, up to four. Start it
+  empty, or with Game stats, Battery or Media and sound: only widgets that are not on the panel yet go on it. Press A on
+  the page's name (X on any page name, or tap it) to name the page from a short list (or, on the bottom screen, type up
+  to 16 characters), move it left or right, or delete it. What was on a deleted page can be added again.
+- **Gentler memory killer** (More › Help & status › If something's wrong, off): when a game loads, the Thor often closes
+  Wayfinder and the bottom screen's home to free memory. On, Android waits longer before closing an app. It is set at a
+  quiet moment (never while an app is opening), not in the first 5 minutes after a restart, and a restart undoes it. It
+  is off because, when memory really runs out, the longer wait could freeze or restart the Thor. If the Thor restarts
+  soon after you first turn it on, it turns itself off. The first time Android closes Wayfinder, your home or a game for
+  memory, one silent notification offers it.
+- **What Android closed for memory**: the Screen log now says when Android closed Wayfinder, your game or your home to
+  free memory, and why. Other apps are only counted, never named. Copy report adds the past week.
+- **Rest the battery by itself** (#163, Battery, off): plugged in, Wayfinder turns on Direct power once the battery
+  reaches your level (20, 40, 60 or 80 %), always or only while you play, so the battery rests. Unplugged, it turns
+  Direct power off again. It never touches a Direct power you turned on yourself.
+- **Scroll strip** (#164, Keyboard › Keyboard & mouse for games, off): in Mouse, a one-finger drag along the trackpad's
+  right edge scrolls like a mouse wheel.
+- **Home opens the quick panel** (#165, Quick panel › Home opens the panel, on): a tap of Home on a connected
+  controller (the Xbox or PS button), or docked on a TV, opens the quick panel, so there is no need to hold it. A second
+  tap goes home. The Thor's own Home in your hands still goes home. And two tiles to add in Arrange: **Close this app**
+  and **Power off** (press each twice).
+- **Seek bar on the Media card** (#153): on Full size, when the player gives the track's length. Tap or drag it, or
+  press A, then Left / Right to jump 10 seconds.
+- **Album art on the Media card**: the Media card shows the album cover or video picture when the player shares one,
+  with the app's icon on its corner; otherwise the app's icon, as before.
+- **Plus and minus buttons** (#166): Keyboard & mouse for games › Pointer speed now puts the trackpad's plus and minus
+  buttons On the right, On the left, or Off.
+- **Show the keyboard** (#160): a combo action (Combos › Controller) that shows or hides Wayfinder Keyboard's keys for
+  the text box in use. And Keyboard › Keep a thin bar now lets you pick what the bar says: Full, Short or Empty.
+- **Half-screen keys on one screen or a TV** (#169, Keyboard, on): docked or with one screen, Wayfinder Keyboard opens on
+  half of the screen you see, with a line that shows your text, and the same keys and buttons. If the text box is in the
+  lower half, the keys go to the top. Turn off Half-screen keys for the usual keyboard.
+- **Game's stick curve** (Game controls › Gyro › More gyro feel, off): many games turn the camera slowly for small stick
+  moves. Mild or Steep makes up for it, so small turns of the Thor move the camera more.
+
+**Changed**
+- **The quick panel's widgets show when you press them**: a card or tile dims and shrinks a little while A or your
+  finger is on it, and the focus no longer grows into the next widget.
+- **Docked on a TV, the quick panel is drawn at the Thor's size**, so it looks like the top screen's panel.
+- **Quick panel tiles match the widgets**: the same rounded corners, and every tile's name sits on the same line. A tile
+  that can't act now shows its icon crossed out and says why, without fading. Performance, Fan and Refresh rate show
+  their mode in grey; a tile that is on shows it in your accent colour.
+- **A cleaner look for all the quick panel's widgets**: one card style, bigger numbers with small units ("58°", "64 %",
+  "9.6 W", "1 h 23 min"), a small title on the taller widgets, and clearer empty and loading states. Widgets side by
+  side line up their numbers and their captions. A long text now shows a shorter form before it is cut. Brightness and
+  volume is one card with its two halves. Alert numbers read redder and stand out over good news, page names show in
+  Arrange more often, also at larger font sizes, empty widgets say what they are, and the page sheets dim the panel
+  behind them.
+- **Colour only when something needs you**: normal readings are white. A temperature turns amber and then red only when
+  it is really warm (CPU and GPU 80° and 90°, battery 42° and 46°), the frame rate when it falls well under the screen's
+  refresh rate, storage under 10 % free. The words say it too ("CPU · hot", "Frame rate · low", "Storage low"), at every
+  size. Warning words are drawn a little lighter so they stay easy to read over a bright game, and On shows clearly in
+  every look, Plain too.
+- **The Battery widget warns you**: its number turns amber at 30 % and red at 15 % and it says Low or Very low. While
+  charging it is green and says Charging, even when low, and shows how long until it is full when Android knows it. The
+  full-row Battery shows the level, time left, power and temperature side by side. The battery in Details does the same.
+- **Temperatures, Frame rate, Details, Storage and This session show more at a glance**: Temperatures adds a 10-minute
+  CPU graph in a full row; large, it shows CPU and GPU with bigger temperature and load graphs, the load as numbers and
+  the battery's temperature next to the title. Frame rate shows "58 FPS" over the average and lowest with the screen's
+  refresh rate as a dashed line, on a cleaner graph that still shows a single stutter, and A turns the on-game counter
+  on or off ("Frame rate shown on the game"); Details shows 4 big numbers in a full row and up to 6 readouts as numbers
+  over names; Storage adds the total and a bar that shows the free space; This session adds the battery used, the rate
+  per hour and the average frame rate, which warns when it is low.
+- **This app's settings fits in half a row** (its size when you add it): "Settings for" the game, where its settings
+  come from, and a Keep or Use my usual button. The full row shows the Performance, Fan and Refresh rate in effect, and
+  its button just says Keep. With nothing to keep, an arrow shows that A opens Wayfinder's Games page.
+- **Performance** is one row per setting with its name, the chosen one lit with a check. In a full row its levels sit
+  beside Fan and Refresh rate buttons. It says "Pulse sets it" when Pulse controls the fan and refresh rate.
+- **Screen modes is one bar under its name**: Both, Top and Bottom, each with a small picture of the screens it
+  lights, the chosen one with a check.
+- **Brightness and Volume**: the slider takes the whole row, the value says Mixed when the two screens differ, and
+  Volume's icon shows the speaker muted at 0. Brightness has a sun icon.
+- **Media**: the playing app's icon opens it (the Open button is gone), and with nothing playing the widget just says
+  so (only once it has looked: it no longer says so for a moment while music plays). The seek bar sits under the title in
+  a full row, and the artist then shows beside the title.
+- **Sound** shows where the sound goes, then the three switches side by side, each saying On or Off.
+- **Controllers** shows each player's number and battery dots (amber at 1 of 4, a red ring at 0), with the name
+  under it in a full row, and "Player 1: ... · 3 connected" in half a row. A controller's low battery is also said in
+  words ("Battery low", "Player 2: battery empty"). The controller lock shows only while it is on ("Locked to top").
+- **App pairs** shows each pair as a tile with its two apps' icons, and "All pairs ›" next to the title. The tiles fill
+  the widget with no gaps, whatever the number of pairs, and with none saved it says what a pair is.
+- **My pad keys by pressing them** (#168): in Presses keys, press the keys on a keyboard or on Keyboard & mouse (F4,
+  Ctrl+S...) and they fill in. Typing their names still works.
+- **Gyro Speed goes much higher**: up to ×10 on the Thor (was ×4) and up to 250 for a controller's Aim with motion (was
+  50). When a quick turn puts the stick all the way, the game's own camera speed is the limit, so raise it in the game
+  too.
+- **The clipboard is a page of its own** on Wayfinder Keyboard (#160): the clipboard key opens it, newest text first. A
+  pastes the lit text, X deletes it from Wayfinder's list (the system clipboard keeps it). A copy made while the page is
+  open shows at once, and the light stays on the same text.
+- **A held stick or D-pad keeps moving** on Wayfinder Keyboard (#160), on the keys or the text cursor.
+- **Japanese word order**: the word suggestions now use Mozc's connection costs and its charge for a suffix typed alone,
+  so the usual word comes first more often (辞書 before 自処, 橋 before 派し, 川 before 側, 無い before 内, 月 before 付き).
+  A verb typed in full gets the verb first too: yonda gives 読ん before 四, omotta 思っ, itta 言っ.
+- **The controller keeps working while Wayfinder restarts**: when Android closes Wayfinder, the controller, its button
+  remaps and your external controllers carry on until it is back (up to 20 seconds). After repeated closings it also
+  starts lighter, so it adds less to a game's load.
+- **Japanese, Chinese and Korean** no longer say "new" in Keyboard › Add a language.
+- **Screen record says when it has no sound** (#169): the default recording has no sound, and the message when it
+  starts now says so and where to add it (Screens › Screenshots › Sound: Game sound).
+- **ClusterTune tile** (#156): when the panel takes the controller and you tap Allow on the other screen, the controller
+  now comes back to the panel's screen, on the profile list. When ClusterTune took a moment to send its profiles, the
+  controller stayed on the tiles behind the list; it now goes to the list once the profiles are there.
+- **Performance settings step aside when another app holds the CPU limits** (#170, such as Thor Guard), not only for
+  ClusterTune and Pulse: no per-game performance, and the quick panel's Performance tile changes nothing, so the two
+  never fight. Fan and refresh rate still work.
+
+**Fixed**
+- The Frame rate widget's FPS, Storage's free space and the one-line Details' names are now translated, and so are "GB"
+  and "FPS" in Details' values, the Thor's name in the Controllers widget, and "none" and "idle".
+- Wayfinder could freeze for a moment, and then miss or delay a button press, when the app in front was slow to answer.
+  Its check of that app now runs in the background (#159).
+- "When unused" could turn the bottom screen off under an app set to Keep on, when that app was on the bottom screen or
+  covered it with its own screen (#161). Its Keep on now counts too. An app you open on the bottom screen, or one that
+  starts showing its own screen there, now counts as use: the timer starts again, and if When unused had turned the
+  bottom screen off, it comes back.
+- Opening Search could leave Wayfinder Keyboard up but dead (Enter showed new line, A typed nothing). The keys now close
+  by themselves when the box they were typing into goes away, with Keep a thin bar on or off: press A on the box to type
+  again.
+- The quick panel's Add page on the bottom screen did not scroll with the controller, and the focus could slip to the
+  panel behind it (#153).
+- In the quick panel's Arrange, three pages could show as one name and dots with room to spare. The page names now
+  show whenever they fit; when they fit only that way, the controller key hints step aside while you browse (B is
+  still on Done). By touch the touch hints always stay.
+- Up from the quick panel's first row no longer lands on another page's name: it goes to the name of the page you are
+  on, and Arrange, the compass and Close stay reachable. In Arrange it always lands on that name (it could land on the
+  + and A then started a new page by surprise).
+- With no game, Details' frame rate showed "No game" in big letters like a number. It now says it needs a game, in
+  plain text, and a word in a number's place (the fan's mode, Idle, Charging, Muted) is never drawn as a big number.
+- Changing page in the quick panel showed the two pages over one another for a moment. The old page now fades out
+  first, then the new one fades in with a small shift toward where you are going. A D-pad press or a tap during the
+  change no longer lands on the page you cannot see yet.
+- Docked to a TV or glasses, the controller could stay on the bottom screen, which goes dark. It now moves to the main
+  screen when you dock (#162).
+- 8BitDo pads in DInput mode: Set up buttons skipped steps by itself (the pad's motion data was taken for presses), and
+  Y showed as L1. Motion and maker data are now ignored, and 8BitDo pads get their printed button order (#167).
+- A button set to Rapid now works as the first button of a combo (Rapid R2 + X): the combo fires every time, not only
+  about half the time, and holding it shows its combos.
+- Another app could block Wayfinder's combos and controller features by taking the name of its link to the system
+  helper first. The name is now new and private each time Wayfinder starts. Also a few other small security fixes.
+- In a translation, section headers, the Hub's status strip and some short words (a battery's "full", More's summary, a
+  controller's battery for TalkBack) stayed in English (#128). They now follow the language.
+- Texts with a unit in them (the Volume boost and Speaker fix texts, "+6 dB, with the speaker fix", the battery's
+  "mAh now vs mAh design") were missing from the translation template, so they stayed in English. They can now be translated.
+- With a headphones EQ on, the Volume boost line said "with the usb EQ" or "with the bluetooth EQ". It now reads "with
+  the USB audio EQ" and "with the Bluetooth EQ", and can be translated.
+- Wayfinder Keyboard on a TV could fill the whole TV after a password box, or after changing how the keys look. It stays
+  on half the screen.
+
+**Known limits**
+- Gentler memory killer: after an uninstall it stays on until the Thor restarts.
+- Gentler memory killer can't be used together with another memory tool, such as Thor Guard's Memory.
+- Half-screen keys are not yet checked on a real TV. Docked with the TV showing its own apps, a text box on the dark top
+  screen still gets the usual keyboard there.
+- Home opens the quick panel: in an app with combos Off, Home still goes home. With a controller playing as the Thor's,
+  the Thor's own Home tap opens the panel too.
+- A backup or shared profile with a higher gyro Speed opens in an older Wayfinder at that version's top speed.
+- Japanese: words are still scored one at a time (kanji gives 感じ before 漢字). A short reading typed alone can put a
+  rarer or older form first, with the usual one close behind: jin 腎 before 人, koku 石 before 国, kon 根 before 今,
+  satsu 册 before 冊, rai 來 before 来, nemu 睡 before 眠, yuku 征く before 行く, hiro 弘 before 広.
+- The Media card's seek bar and its fix for Android 14 and later are not yet checked on a device. If a player can't be
+  read, the bar stays hidden.
+- Album art on the Media card and the quick panel on a real TV are not yet checked on a device.
+- The other 1.5 limits below still apply (all but the Japanese and ClusterTune ones): Wayfinder Keyboard on a TV is
+  still lightly tested, Mouse mode clicks as a mouse, swipe gives German nouns in lower case, More › Language lists
+  English only, other apps' tiles can't go in the panel, and the two uninstall notes.
+
 ## 1.5, December 2026
 
 The full release of 1.5. Below is what is new since 1.5-beta3. 1.5 also has everything in the 1.5-beta3, 1.5-beta2

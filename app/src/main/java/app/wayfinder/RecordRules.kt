@@ -187,7 +187,7 @@ object RecordWords {
     const val MIC_REFUSED = "Sound stays off: the audio permission wasn't allowed"
     const val STARTED = "● Recording the top screen with sound: stop it from the quick panel or the notification"
     /** b3za (SCR-201): started by a combo: the same combo stops it (the quick panel and the notification too). */
-    const val STARTED_COMBO = "● Recording the top screen: the same combo stops it"
+    const val STARTED_COMBO = "● Recording the top screen with no sound: the same combo stops it"
     const val STARTED_SOUND_COMBO = "● Recording the top screen with sound: the same combo stops it"
     const val NO_MIC = "● Recording without sound: the audio permission is off. Stop it from the quick panel"
     const val NO_NOTIF = "● Recording without sound: Wayfinder's notifications are off. Stop it from the quick panel"

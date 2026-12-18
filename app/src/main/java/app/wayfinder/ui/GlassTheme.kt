@@ -98,7 +98,7 @@ data class GlassColors(
     // 1.5-beta3 (Plain look): no glass — solid cards and a solid 1 dp outline, no lens, no
     // light bevel, no gloss on a selected fill (glassSurface, modalSurface, selectedFill and the keys read it)
     val plain: Boolean = false,
-    // 1.5-beta3 (PLAIN_LOOK_PLAN "Existing problems" 3): the light bevel (glassLight) is drawn — off in Plain and in Your own
+    // 1.5-beta3 (Plain look, existing problem 3): the light bevel (glassLight) is drawn — off in Plain and in Your own
     // colours, which promised "no glass" but kept the bevel while Light refraction was on
     val bevel: Boolean = true,
     // b3za (GSL-203): a colour set's accent as a button's words on a dark side ([accentInk]); null = the accent itself
@@ -168,10 +168,13 @@ internal val GlassColors.glyphRim: Color get() = surfaces.glyphRim
 internal val GlassColors.frost: Color get() = surfaces.frost
 /** 1.5-beta3 (token pass): a slider's empty track (it must read on light glass too: white on white vanished). */
 internal val GlassColors.track: Color get() = surfaces.track
+/** 1.5.1 (panel polish B2, spec change 3): a graph's second series (the GPU beside the accent's CPU): a violet no state
+ *  uses ([TokenArgb.seriesB]). */
+val GlassColors.seriesB: Color get() = Color(TokenArgb.seriesB(dark))
 
 /**
- * 1.5-beta3 (token pass): the tokens a window may give its own (the keyboards' colours, themes
- * Part B) and a colour set moves with its base (Part A), held in [GlassColors] as one value. [surfacesFor] fills them; for
+ * 1.5-beta3 (token pass): the tokens a window may give its own (the keyboards' colours
+ * too) and a colour set moves with its base, held in [GlassColors] as one value. [surfacesFor] fills them; for
  * Wayfinder blue they are exactly the extension tokens' values of before (TokensGoldenTest).
  */
 data class GlassSurfaces(
@@ -297,7 +300,7 @@ data class ColourSet(val dark: SetSide, val light: SetSide, val id: String = "",
 }
 
 /**
- * 1.5-beta3 (step L, themes Part A with its corrections; the owner's sets: blue, violet, ember, forest,
+ * 1.5-beta3 (step L; the owner's sets: blue, violet, ember, forest,
  * ocean). Each side's accent sits where the contrast rules hold (ColourSetsTest): on a dark side bright enough for dark text
  * on it (4.5 : 1) and dim enough for the white ring around it (3 : 1); on a light side dark enough for white text on it and
  * for reading as text on its pale base (3.3 : 1). Forest's accent is a teal, away from the green of "All set".
@@ -471,7 +474,7 @@ fun glassColorsFor(look: Look): GlassColors {
         // 1.5-beta3 (token pass): the boards, fills and keys follow their background's light or dark, as the extension tokens did
         surfaces = surfacesFor(!lightBg, (if (lightBg) l else d).base),
         faces = look.faces,
-        // 1.5-beta3 (step L, PLAIN_LOOK_PLAN problem 3): fully flat — no light bevel (it drew while Light refraction was on,
+        // 1.5-beta3 (step L, Plain look problem 3): fully flat — no light bevel (it drew while Light refraction was on,
         // a switch this theme hides)
         bevel = false,
     ).let { plainOf(it, look, null) }
